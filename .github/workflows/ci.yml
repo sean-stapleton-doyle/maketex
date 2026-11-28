@@ -122,10 +122,11 @@ jobs:
 
       - name: Check PR diff coverage (diff-cover)
         if: github.event_name == 'pull_request'
+        shell: bash
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
           diff-cover coverage-cobertura.xml \
             --compare-branch="origin/$BASE_REF" \
             --fail-under=80 \
@@ -143,10 +144,11 @@ jobs:
 
       - name: Static analysis on changed C++ files (clang-tidy)
         if: github.event_name == 'pull_request'
+        shell: bash
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
           mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "origin/$BASE_REF...HEAD" -- 'src/*.cpp' 'src/**/*.cpp' 'cli/*.cpp' 'cli/**/*.cpp')
           if [ "${#changed[@]}" -eq 0 ]; then
             echo "No C++ source files changed."
