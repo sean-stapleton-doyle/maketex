@@ -3,6 +3,10 @@
 # maketex
 
 [![CI](https://github.com/sean-stapleton-doyle/maketex/actions/workflows/ci.yml/badge.svg)](https://github.com/sean-stapleton-doyle/maketex/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/sean-stapleton-doyle/maketex/actions/workflows/codeql.yml/badge.svg)](https://github.com/sean-stapleton-doyle/maketex/actions/workflows/codeql.yml)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=sean-stapleton-doyle_maketex&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=sean-stapleton-doyle_maketex)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=sean-stapleton-doyle_maketex&metric=coverage)](https://sonarcloud.io/summary/new_code?id=sean-stapleton-doyle_maketex)
+[![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=sean-stapleton-doyle_maketex&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=sean-stapleton-doyle_maketex)
 [![Release](https://img.shields.io/github/v/release/sean-stapleton-doyle/maketex)](https://github.com/sean-stapleton-doyle/maketex/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 

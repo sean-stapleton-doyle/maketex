@@ -11,6 +11,8 @@ Checks: >
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-exception-escape,
+  cert-*,
+  -cert-err58-cpp,
   clang-analyzer-*,
   misc-*,
   -misc-const-correctness,

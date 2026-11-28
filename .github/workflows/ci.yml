@@ -120,6 +120,47 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Check PR diff coverage (diff-cover)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          diff-cover coverage-cobertura.xml \
+            --compare-branch="origin/$BASE_REF" \
+            --fail-under=80 \
+            --markdown-report diff-cover.md || {
+              if [ -s diff-cover.md ]; then
+                echo "### PR Diff Coverage (failed)" >> "$GITHUB_STEP_SUMMARY"
+                cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+              fi
+              exit 1
+            }
+          if [ -s diff-cover.md ]; then
+            echo "### PR Diff Coverage" >> "$GITHUB_STEP_SUMMARY"
+            cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Static analysis on changed C++ files (clang-tidy)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "origin/$BASE_REF...HEAD" -- 'src/*.cpp' 'src/**/*.cpp' 'cli/*.cpp' 'cli/**/*.cpp')
+          if [ "${#changed[@]}" -eq 0 ]; then
+            echo "No C++ source files changed."
+            exit 0
+          fi
+          printf 'Running clang-tidy on %d changed file(s):\n' "${#changed[@]}"
+          printf '  %s\n' "${changed[@]}"
+          printf '%s\0' "${changed[@]}" \
+            | xargs -0 -P 4 -n 1 clang-tidy -p build \
+                --extra-arg=-Wno-unknown-warning-option \
+                --warnings-as-errors='*'
+
       # Full SonarQube Cloud scan runs on main pushes to keep dashboard and
       # historical trends current without adding 4-8m latency to every PR.
       - name: Check SonarQube token
@@ -285,3 +326,12 @@ jobs:
 
       - name: Audit GitHub Actions workflows (zizmor)
         run: zizmor --config .github/zizmor.yml .github/workflows/
+
+      - name: Scan repository for secrets and misconfigurations (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: '1'
