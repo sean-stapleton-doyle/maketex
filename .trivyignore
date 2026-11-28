@@ -1,0 +1,4 @@
+# GitHub Actions container jobs require default root during container setup;
+# .github/workflows/ci.yml drops to UID 1001 via `options: --user 1001`.
+AVD-DS-0002
+DS002
