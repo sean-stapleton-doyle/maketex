@@ -21,6 +21,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+permissions:
+  contents: read
+
 jobs:
   # Unit tests plus the integration suite against a full TeX Live, so every
   # testdata/ fixture runs (a local BasicTeX skips several of them).
@@ -104,18 +107,30 @@ jobs:
             --exclude-throw-branches \
             --exclude-unreachable-branches \
             --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+            --fail-under-line 80 \
+            --fail-under-branch 70 \
             --sonarqube coverage.xml \
+            --xml coverage-cobertura.xml \
             --print-summary \
-            build
+            build | tee coverage-summary.txt
+          {
+            echo "### C++ Coverage Summary"
+            echo '```text'
+            cat coverage-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
+      # Full SonarQube Cloud scan runs on main pushes to keep dashboard and
+      # historical trends current without adding 4-8m latency to every PR.
       - name: Check SonarQube token
         id: sonar_check
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           HAS_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
         run: echo "enabled=${HAS_TOKEN}" >> "$GITHUB_OUTPUT"
 
       - name: Cache SonarQube scanner plugins
-        if: steps.sonar_check.outputs.enabled == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sonar_check.outputs.enabled == 'true'
         uses: actions/cache@v6
         with:
           path: ~/.sonar/cache
@@ -124,10 +139,69 @@ jobs:
             sonar-cache-${{ runner.os }}-${{ runner.arch }}-
 
       - name: SonarQube Cloud Scan
-        if: steps.sonar_check.outputs.enabled == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sonar_check.outputs.enabled == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  # Runtime memory/UB verification under ASan + UBSan (runs in parallel with
+  # linux/macos using the same prebuilt container image).
+  sanitize:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/sean-stapleton-doyle/maketex-ci:ubuntu-24.04
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user 1001
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache CPM sources
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cli/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-${{ runner.os }}-
+
+      - name: Cache ccache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-ci-${{ runner.os }}-${{ runner.arch }}-debug-asan-v1-${{ github.sha }}
+          restore-keys: |
+            ccache-ci-${{ runner.os }}-${{ runner.arch }}-debug-asan-v1-
+
+      - name: Configure (ASan + UBSan)
+        env:
+          CPM_SOURCE_CACHE: ~/.cache/CPM
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=gcc-14
+          -DCMAKE_CXX_COMPILER=g++-14
+          -DMAKETEX_SANITIZE=address,undefined
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build unit tests
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          export CCACHE_MAXSIZE=1G
+          export CCACHE_COMPRESS=true
+          ccache -z
+          cmake --build build --target maketex_tests
+          ccache -s
+
+      - name: Unit tests (ASan + UBSan)
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ./build/maketex_tests --gtest_brief=1
 
   # Unit tests on the primary development platform.
   macos:
@@ -183,21 +257,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Cache pipx tools (clang-format)
+      - name: Cache pipx tools (clang-format, zizmor)
         uses: actions/cache@v6
         with:
           path: |
             ~/.local/share/pipx
             ~/.local/bin
-          key: pipx-clang-format-22-${{ runner.os }}-${{ runner.arch }}-v1
+          key: pipx-format-lint-22-${{ runner.os }}-${{ runner.arch }}-v1
 
       # Pinned to the major used locally; formatting differs across majors.
-      - name: Install clang-format
+      - name: Install clang-format and zizmor
         run: |
           export PIPX_HOME="$HOME/.local/share/pipx"
           export PIPX_BIN_DIR="$HOME/.local/bin"
           if [ ! -x "$HOME/.local/bin/clang-format" ]; then
             pipx install 'clang-format>=22,<23'
+          fi
+          if [ ! -x "$HOME/.local/bin/zizmor" ]; then
+            pipx install zizmor
           fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -205,3 +282,6 @@ jobs:
         run: |
           find src include cli test \( -name '*.cpp' -o -name '*.h' \) -print0 \
             | xargs -0 clang-format --dry-run --Werror
+
+      - name: Audit GitHub Actions workflows (zizmor)
+        run: zizmor --config .github/zizmor.yml .github/workflows/

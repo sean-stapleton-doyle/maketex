@@ -6,13 +6,17 @@ ENV PIPX_BIN_DIR=/usr/local/bin
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git gnupg tar unzip xz-utils zstd \
-        gcc-14 g++-14 ninja-build ccache pipx \
+        gcc-14 g++-14 clang-tidy-20 ninja-build ccache pipx \
         texlive-latex-base texlive-latex-recommended texlive-latex-extra \
         texlive-bibtex-extra biber texlive-xetex texlive-luatex \
         texlive-pictures texlive-science texlive-extra-utils \
         texlive-fonts-recommended lmodern fonts-lmodern \
         python3-pygments python-is-python3 ghostscript texlive-font-utils \
+    && ln -sf /usr/bin/clang-tidy-20 /usr/local/bin/clang-tidy \
+    && ln -sf /usr/bin/run-clang-tidy-20 /usr/local/bin/run-clang-tidy \
     && pipx install cmake \
     && pipx install gcovr \
+    && pipx install diff-cover \
+    && pipx install zizmor \
     && useradd -m -u 1001 -s /bin/bash runner \
     && rm -rf /var/lib/apt/lists/* /root/.cache

@@ -1,0 +1,17 @@
+rules:
+  # First-party GitHub actions (actions/*) follow major version tags; all
+  # third-party actions must be pinned to full commit SHAs.
+  unpinned-uses:
+    config:
+      policies:
+        actions/*: ref-pin
+  # Build jobs do not upload .git as an artifact.
+  artipacked:
+    disable: true
+  # release.yml caches CPM sources and ccache, not release artifacts.
+  cache-poisoning:
+    ignore:
+      - release.yml
+  # Informational only (gh release vs softprops/action-gh-release).
+  superfluous-actions:
+    disable: true
