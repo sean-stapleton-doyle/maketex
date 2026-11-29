@@ -18,7 +18,7 @@
 namespace fs = std::filesystem;
 using namespace maketex::cli;
 
-static int run(int argc, char* argv[], std::stop_token stop)
+static int run(int argc, char* argv[], const std::stop_token& stop)
 {
     auto args = normalizeArgv(std::vector<std::string>(argv + 1, argv + argc));
 
