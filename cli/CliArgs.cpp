@@ -14,7 +14,7 @@ std::vector<std::string> normalizeArgv(std::vector<std::string> args)
     if (args.empty())
         return { "build" }; // the document is found in cwd or the config
 
-    static constexpr std::string_view kSubcommands[] = { "build", "watch", "clean", "doctor", "update" };
+    static constexpr std::string_view kSubcommands[] = { "build", "watch", "clean", "doctor", "update", "version" };
     auto isSubcommand = [](std::string_view arg) {
         return std::ranges::find(kSubcommands, arg) != std::ranges::end(kSubcommands);
     };
@@ -184,6 +184,9 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
     update->add_flag("--force", out.updateForce,
         "Reinstall the latest release even when already up to date");
 
+    auto* version = app.add_subcommand("version",
+        "Print the maketex version and the platform it was built for");
+
     try {
         // CLI11's vector overload consumes arguments from the back.
         std::vector<std::string> reversed(args.rbegin(), args.rend());
@@ -203,6 +206,8 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
         out.command = Command::Doctor;
     else if (app.got_subcommand(update))
         out.command = Command::Update;
+    else if (app.got_subcommand(version))
+        out.command = Command::Version;
     else
         out.command = Command::Build;
 

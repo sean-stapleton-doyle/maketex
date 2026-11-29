@@ -19,6 +19,7 @@ enum class Command {
     Clean,
     Doctor,
     Update,
+    Version,
 };
 
 // Raw command-line values. Every field the config file can also supply is an

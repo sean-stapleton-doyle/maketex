@@ -132,6 +132,23 @@ TEST(ParseCliArgs, updateFlags)
     EXPECT_TRUE(flagged.args->updateForce);
 }
 
+TEST(ParseCliArgs, versionSubcommand)
+{
+    auto result = parseCliArgs(args({ "version" }));
+    ASSERT_TRUE(result.args.has_value());
+    EXPECT_EQ(result.args->command, Command::Version);
+}
+
+TEST(ParseCliArgs, versionTakesNoBuildFlags)
+{
+    EXPECT_FALSE(parseCliArgs(args({ "version", "--engine", "xelatex" })).args.has_value());
+}
+
+TEST(NormalizeArgv, versionIsASubcommand)
+{
+    EXPECT_EQ(normalizeArgv(args({ "version" })), args({ "version" }));
+}
+
 TEST(NormalizeArgv, updateIsASubcommand)
 {
     EXPECT_EQ(normalizeArgv(args({ "update" }))[0], "update");
