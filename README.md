@@ -30,10 +30,26 @@ brew install sean-stapleton-doyle/tap/maketex
 curl -fsSL https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.sh | sh
 ```
 
-Prebuilt `.deb`, `.rpm`, and `.tar.gz` packages are on [GitHub Releases](https://github.com/sean-stapleton-doyle/maketex/releases). To build from source (C++26, CMake 3.25+):
+Prebuilt `.deb`, `.rpm`, and `.tar.gz` packages are on [GitHub Releases](https://github.com/sean-stapleton-doyle/maketex/releases).
+
+### Building from source
+
+**Prerequisites:**
+- **C++26 compiler**: GCC 14+ (`gcc-14` & `g++-14`), Clang 19+, or Xcode 16+ / Command Line Tools on macOS
+- **CMake 3.25+** (CMake **3.29+** required when building with GCC 14 for C++26 support)
+- **`make`** and **`git`** (C++ dependencies are fetched automatically via CPM on first configure; **`ninja`** is optional and used automatically when installed)
+- **TeX Live / MacTeX** at runtime to compile documents and run integration/e2e tests (`make test-unit` requires no TeX install)
 
 ```sh
+# macOS (with Xcode Command Line Tools installed)
+brew install cmake ninja
 make release && make install PREFIX=/usr/local
+
+# Ubuntu 24.04 (apt's CMake 3.28 predates GCC 14 C++26 support)
+sudo apt install gcc-14 g++-14 ninja-build git make pipx
+pipx install cmake && export PATH="$HOME/.local/bin:$PATH"
+make release CMAKE_EXTRA_ARGS="-DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14"
+make install PREFIX="$HOME/.local" # or: sudo env "PATH=$PATH" make install PREFIX=/usr/local
 ```
 
 ## Quick start
