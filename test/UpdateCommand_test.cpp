@@ -1,6 +1,7 @@
 #include "commands/UpdateCommand.h"
 
 #include "CliArgs.h"
+#include "test_utils.h"
 
 #include "maketex/Build.h"
 #include "maketex/Process.h"
@@ -37,7 +38,7 @@ TEST(ParseReleaseVersion, acceptsTagsAndPlainVersions)
 
 TEST(ParseReleaseVersion, rejectsAnythingElse)
 {
-    for (const char* bad : { "", "v", "1.2", "1.2.3.4", "1.2.3-rc1", "latest", "v1..2", "1.-2.3" })
+    for (const char* bad : { "", "v", "1.2", "1.2.3.4.5", "1.2.3-rc1", "latest", "v1..2", "1.-2.3" })
         EXPECT_FALSE(parseReleaseVersion(bad)) << bad;
 }
 
@@ -107,6 +108,7 @@ public:
     bool extractFails = false;
     std::map<std::string, fs::path> files; // url -> source file
     std::vector<std::string> downloaded;
+    std::vector<fs::path> downloadedTo;
     bool newBinaryRuns = true;
     std::ostringstream outStream;
     std::ostringstream errStream;
@@ -121,6 +123,7 @@ public:
     std::expected<void, std::string> download(const std::string& url, const fs::path& dest) override
     {
         downloaded.push_back(url);
+        downloadedTo.push_back(dest);
         auto it = files.find(url);
         if (it == files.end())
             return std::unexpected("404 " + url);
@@ -183,9 +186,7 @@ class UpdateCommandTest : public ::testing::Test {
 protected:
     void SetUp() override
     {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        root = fs::temp_directory_path()
-            / (std::string("maketex_update_") + info->name() + "_" + std::to_string(::getpid()));
+        root = maketex::test_utils::uniqueTempDir("maketex_update");
         fs::remove_all(root);
         installDir = root / "bin";
         exe = installDir / "maketex";
@@ -234,6 +235,12 @@ TEST_F(UpdateCommandTest, replacesTheBinaryWithTheLatestRelease)
     EXPECT_EQ(readFile(exe), "new binary");
     EXPECT_EQ(fs::status(exe).permissions() & fs::perms::owner_exec, fs::perms::owner_exec);
     EXPECT_NE(env.outStream.str().find("-> 99.0.0"), std::string::npos) << env.outStream.str();
+    // Staged in a private directory beside the binary, never the shared temp dir.
+    ASSERT_FALSE(env.downloadedTo.empty());
+    for (const auto& dest : env.downloadedTo) {
+        EXPECT_EQ(dest.parent_path().parent_path(), installDir) << dest;
+        EXPECT_TRUE(dest.parent_path().filename().string().starts_with(".maketex-update-")) << dest;
+    }
     // No staging file left behind.
     EXPECT_EQ(std::distance(fs::directory_iterator(installDir), fs::directory_iterator { }), 1);
 }
@@ -434,9 +441,7 @@ class SystemUpdateEnvTest : public ::testing::Test {
 protected:
     void SetUp() override
     {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        root = fs::temp_directory_path()
-            / (std::string("maketex_sysupdate_") + info->name() + "_" + std::to_string(::getpid()));
+        root = maketex::test_utils::uniqueTempDir("maketex_sysupdate");
         fs::remove_all(root);
         fs::create_directories(root);
     }

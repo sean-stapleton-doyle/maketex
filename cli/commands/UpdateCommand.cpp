@@ -110,12 +110,12 @@ std::optional<std::string> packageManagerHint(const fs::path& exe)
 
 namespace {
 
-    // A fresh directory under the system temp dir, removed on scope exit.
+    // A fresh private (0700) directory inside `parent`, removed on scope exit.
     class TempDir {
     public:
-        TempDir()
+        explicit TempDir(const fs::path& parent)
         {
-            auto tmpl = (fs::temp_directory_path() / "maketex-update-XXXXXX").string();
+            auto tmpl = (parent / ".maketex-update-XXXXXX").string();
             if (::mkdtemp(tmpl.data()) == nullptr)
                 throw std::system_error(errno, std::generic_category(), "mkdtemp");
             m_path = tmpl;
@@ -148,26 +148,21 @@ namespace {
         return std::string(std::istreambuf_iterator<char>(in), { });
     }
 
-    // Renames `newBinary` over `exe` atomically: copy it beside exe first so
-    // the rename stays on one filesystem. A running binary may be replaced
-    // this way on macOS and Linux; the old inode lives until this process exits.
+    // Renames `newBinary` over `exe` atomically; both must be on one
+    // filesystem (the download is staged beside exe for that). A running
+    // binary may be replaced this way on macOS and Linux; the old inode lives
+    // until this process exits.
     std::expected<void, std::string> replaceExecutable(const fs::path& newBinary, const fs::path& exe)
     {
-        auto staged = exe.parent_path() / std::format(".maketex-update-{}", ::getpid());
         std::error_code ec;
-        fs::copy_file(newBinary, staged, fs::copy_options::overwrite_existing, ec);
+        fs::permissions(newBinary,
+            fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec
+                | fs::perms::others_read | fs::perms::others_exec,
+            ec);
         if (!ec)
-            fs::permissions(staged,
-                fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec
-                    | fs::perms::others_read | fs::perms::others_exec,
-                ec);
-        if (!ec)
-            fs::rename(staged, exe, ec);
-        if (ec) {
-            std::error_code ignored;
-            fs::remove(staged, ignored);
+            fs::rename(newBinary, exe, ec);
+        if (ec)
             return std::unexpected(std::format("cannot replace {}: {}", exe.string(), ec.message()));
-        }
         return { };
     }
 
@@ -341,7 +336,10 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
     const std::string base = std::format("https://github.com/{}/releases/download/{}", kReleaseRepo, *tag);
 
     try {
-        TempDir tmp;
+        // Beside the binary, not in the shared /tmp: the download never sits
+        // in a world-writable directory, and the final rename stays on one
+        // filesystem.
+        TempDir tmp(exe->parent_path());
         env.out() << "Downloading maketex " << latestText << " (" << *target << ")...\n"
                   << std::flush;
         if (auto r = env.download(base + "/SHA256SUMS.txt", tmp.path() / "SHA256SUMS.txt"); !r)
