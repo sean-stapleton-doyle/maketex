@@ -10,7 +10,9 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <sstream>
+#include <stop_token>
 #include <string>
 #include <unistd.h>
 
@@ -19,6 +21,7 @@ using maketex::cli::checksumFor;
 using maketex::cli::IUpdateEnv;
 using maketex::cli::kExitEnvironment;
 using maketex::cli::kExitSuccess;
+using maketex::cli::makeSystemUpdateEnv;
 using maketex::cli::packageManagerHint;
 using maketex::cli::parseReleaseVersion;
 using maketex::cli::releaseArchiveName;
@@ -92,13 +95,16 @@ namespace {
 // sha256 run the real tools on them.
 class FakeUpdateEnv : public IUpdateEnv {
 public:
-    explicit FakeUpdateEnv(fs::path exe)
+    explicit FakeUpdateEnv(std::optional<fs::path> exe)
         : exe(std::move(exe))
     {
     }
 
-    fs::path exe;
-    std::string latestTag = "v99.0.0";
+    std::optional<fs::path> exe;
+    std::expected<std::string, std::string> latestTag = "v99.0.0";
+    int tagLookups = 0;
+    bool sha256Fails = false;
+    bool extractFails = false;
     std::map<std::string, fs::path> files; // url -> source file
     std::vector<std::string> downloaded;
     bool newBinaryRuns = true;
@@ -106,7 +112,11 @@ public:
     std::ostringstream errStream;
 
     std::optional<fs::path> currentExecutable() override { return exe; }
-    std::expected<std::string, std::string> latestReleaseTag() override { return latestTag; }
+    std::expected<std::string, std::string> latestReleaseTag() override
+    {
+        ++tagLookups;
+        return latestTag;
+    }
 
     std::expected<void, std::string> download(const std::string& url, const fs::path& dest) override
     {
@@ -120,6 +130,8 @@ public:
 
     std::expected<std::string, std::string> sha256(const fs::path& file) override
     {
+        if (sha256Fails)
+            return std::unexpected("shasum is broken");
         auto r = run({ "sh", "-c", "sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\"", "sh", file.string() });
         if (!r)
             return r;
@@ -128,6 +140,8 @@ public:
 
     std::expected<void, std::string> extract(const fs::path& archive, const fs::path& intoDir) override
     {
+        if (extractFails)
+            return std::unexpected("tar is broken");
         if (auto r = run({ "tar", "-xzf", archive.string(), "-C", intoDir.string() }); !r)
             return std::unexpected(r.error());
         return { };
@@ -184,11 +198,11 @@ protected:
     // A release archive for `version` holding `binaryText` as bin/maketex,
     // registered with env under the URLs runUpdateCommand fetches.
     void publishRelease(FakeUpdateEnv& env, const std::string& version, const std::string& binaryText,
-        bool corruptChecksum = false)
+        bool corruptChecksum = false, const std::string& binaryPath = "bin/maketex")
     {
         auto pkg = "maketex-" + version + "-" + target;
         auto stage = root / "stage";
-        writeFile(stage / pkg / "bin" / "maketex", binaryText);
+        writeFile(stage / pkg / binaryPath, binaryText);
         auto archive = root / "dist" / (pkg + ".tar.gz");
         fs::create_directories(archive.parent_path());
         auto tar = maketex::Process(std::vector<std::string> { "tar", "-czf", archive.string(), "-C", stage.string(), pkg }).wait();
@@ -292,8 +306,109 @@ TEST_F(UpdateCommandTest, packageManagedInstallsAreLeftAlone)
     FakeUpdateEnv env("/opt/homebrew/Cellar/maketex/0.0.1/bin/maketex");
 
     EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
-    EXPECT_TRUE(env.downloaded.empty());
+    EXPECT_EQ(env.tagLookups, 0);
     EXPECT_NE(env.errStream.str().find("brew upgrade maketex"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, checkOnlyNamesThePackageManagerToUse)
+{
+    FakeUpdateEnv env("/opt/homebrew/Cellar/maketex/0.0.1/bin/maketex");
+
+    EXPECT_EQ(runUpdateCommand({ .checkOnly = true }, env), kExitSuccess);
+    EXPECT_NE(env.outStream.str().find("99.0.0 is available"), std::string::npos);
+    EXPECT_NE(env.outStream.str().find("brew upgrade maketex"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, checkOnlyWithForceStillReportsUpToDate)
+{
+    FakeUpdateEnv env(exe);
+    env.latestTag = "v" + std::string(maketex::version());
+
+    EXPECT_EQ(runUpdateCommand({ .checkOnly = true, .force = true }, env), kExitSuccess);
+    EXPECT_TRUE(env.downloaded.empty());
+    EXPECT_NE(env.outStream.str().find("is up to date"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, unknownExecutableFails)
+{
+    FakeUpdateEnv env(std::nullopt);
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_NE(env.errStream.str().find("cannot locate"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, tagLookupFailureIsReported)
+{
+    FakeUpdateEnv env(exe);
+    env.latestTag = std::unexpected("curl failed (exit 6): could not resolve host");
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_NE(env.errStream.str().find("could not resolve host"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, nonVersionTagIsRejected)
+{
+    FakeUpdateEnv env(exe);
+    env.latestTag = "nightly";
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_NE(env.errStream.str().find("`nightly` is not a version"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, archiveMissingFromChecksumsFails)
+{
+    FakeUpdateEnv env(exe);
+    publishRelease(env, "99.0.0", "new binary");
+    writeFile(root / "dist" / "SHA256SUMS.txt", "abc  some-other-file.tar.gz\n");
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_EQ(readFile(exe), "old binary");
+    EXPECT_NE(env.errStream.str().find("not listed in SHA256SUMS.txt"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, checksumToolFailureKeepsTheOldBinary)
+{
+    FakeUpdateEnv env(exe);
+    publishRelease(env, "99.0.0", "new binary");
+    env.sha256Fails = true;
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_EQ(readFile(exe), "old binary");
+    EXPECT_NE(env.errStream.str().find("shasum is broken"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, extractFailureKeepsTheOldBinary)
+{
+    FakeUpdateEnv env(exe);
+    publishRelease(env, "99.0.0", "new binary");
+    env.extractFails = true;
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_EQ(readFile(exe), "old binary");
+    EXPECT_NE(env.errStream.str().find("tar is broken"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, archiveWithoutBinaryFails)
+{
+    FakeUpdateEnv env(exe);
+    publishRelease(env, "99.0.0", "misplaced binary", false, "maketex");
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_EQ(readFile(exe), "old binary");
+    EXPECT_NE(env.errStream.str().find("has no bin/maketex"), std::string::npos);
+}
+
+TEST_F(UpdateCommandTest, failedReplaceLeavesNoStagingFile)
+{
+    // A non-empty directory where the binary should be: rename can't replace it.
+    fs::remove(exe);
+    writeFile(exe / "occupied", "x");
+    FakeUpdateEnv env(exe);
+    publishRelease(env, "99.0.0", "new binary");
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_NE(env.errStream.str().find("cannot replace"), std::string::npos);
+    EXPECT_EQ(std::distance(fs::directory_iterator(installDir), fs::directory_iterator { }), 1);
 }
 
 TEST_F(UpdateCommandTest, unwritableDirectoryFailsBeforeDownloading)
@@ -306,6 +421,114 @@ TEST_F(UpdateCommandTest, unwritableDirectoryFailsBeforeDownloading)
 
     EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
     fs::permissions(installDir, fs::perms::owner_all);
+    EXPECT_EQ(env.tagLookups, 0);
     EXPECT_TRUE(env.downloaded.empty());
     EXPECT_NE(env.errStream.str().find("sudo maketex update"), std::string::npos);
+}
+
+namespace {
+
+// The real environment, minus the network: curl, tar, and the checksum
+// tool run for real on local files.
+class SystemUpdateEnvTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
+        root = fs::temp_directory_path()
+            / (std::string("maketex_sysupdate_") + info->name() + "_" + std::to_string(::getpid()));
+        fs::remove_all(root);
+        fs::create_directories(root);
+    }
+
+    void TearDown() override { fs::remove_all(root); }
+
+    fs::path script(const std::string& name, const std::string& body)
+    {
+        auto path = root / name;
+        writeFile(path, "#!/bin/sh\n" + body + "\n");
+        fs::permissions(path, fs::perms::owner_all);
+        return path;
+    }
+
+    fs::path root;
+    std::unique_ptr<IUpdateEnv> env = makeSystemUpdateEnv({ });
+};
+
+} // namespace
+
+TEST_F(SystemUpdateEnvTest, currentExecutableIsThisBinary)
+{
+    auto exe = env->currentExecutable();
+    ASSERT_TRUE(exe);
+    EXPECT_TRUE(exe->is_absolute());
+    EXPECT_TRUE(fs::is_regular_file(*exe));
+    EXPECT_EQ(exe->filename(), "maketex_tests");
+}
+
+TEST_F(SystemUpdateEnvTest, sha256MatchesKnownDigest)
+{
+    writeFile(root / "abc", "abc");
+    EXPECT_EQ(env->sha256(root / "abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+TEST_F(SystemUpdateEnvTest, extractUnpacksAnArchive)
+{
+    writeFile(root / "src" / "pkg" / "hello.txt", "hi");
+    auto tar = maketex::Process(std::vector<std::string> { "tar", "-czf", (root / "a.tar.gz").string(),
+                                    "-C", (root / "src").string(), "pkg" })
+                   .wait();
+    ASSERT_EQ(tar.exitCode, 0) << tar.stderrOutput;
+    fs::create_directories(root / "out");
+
+    ASSERT_TRUE(env->extract(root / "a.tar.gz", root / "out"));
+    EXPECT_EQ(readFile(root / "out" / "pkg" / "hello.txt"), "hi");
+}
+
+TEST_F(SystemUpdateEnvTest, extractReportsACorruptArchive)
+{
+    writeFile(root / "bad.tar.gz", "not gzip");
+    auto r = env->extract(root / "bad.tar.gz", root);
+    ASSERT_FALSE(r);
+    EXPECT_NE(r.error().find("tar failed"), std::string::npos) << r.error();
+}
+
+TEST_F(SystemUpdateEnvTest, runVersionReturnsTrimmedOutput)
+{
+    EXPECT_EQ(env->runVersion(script("ok", "echo 9.9.9")), "9.9.9");
+}
+
+TEST_F(SystemUpdateEnvTest, runVersionReportsAFailingBinary)
+{
+    auto r = env->runVersion(script("broken", "echo 'dyld: missing symbol' >&2; exit 4"));
+    ASSERT_FALSE(r);
+    EXPECT_NE(r.error().find("exit 4"), std::string::npos) << r.error();
+    EXPECT_NE(r.error().find("dyld: missing symbol"), std::string::npos) << r.error();
+}
+
+TEST_F(SystemUpdateEnvTest, runVersionReportsAMissingBinary)
+{
+    auto r = env->runVersion(root / "absent");
+    ASSERT_FALSE(r);
+    EXPECT_NE(r.error().find("cannot run"), std::string::npos) << r.error();
+}
+
+TEST_F(SystemUpdateEnvTest, downloadRefusesPlainHttp)
+{
+    // --proto =https: curl refuses before opening any connection.
+    auto r = env->download("http://127.0.0.1:9/maketex.tar.gz", root / "x");
+    ASSERT_FALSE(r);
+    EXPECT_NE(r.error().find("curl failed"), std::string::npos) << r.error();
+    EXPECT_FALSE(fs::exists(root / "x"));
+}
+
+TEST_F(SystemUpdateEnvTest, stopInterruptsARunningTool)
+{
+    std::stop_source stop;
+    auto stoppable = makeSystemUpdateEnv(stop.get_token());
+    stop.request_stop();
+    auto r = stoppable->runVersion(script("slow", "sleep 30"));
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error(), "interrupted");
 }

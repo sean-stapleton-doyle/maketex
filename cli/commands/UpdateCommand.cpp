@@ -300,6 +300,16 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
     if (!exe)
         return fail("cannot locate the running maketex executable");
 
+    // Refuse before touching the network when the binary can't be replaced.
+    auto managed = packageManagerHint(*exe);
+    if (!options.checkOnly) {
+        if (managed)
+            return fail(*managed);
+        if (::access(exe->parent_path().c_str(), W_OK) != 0)
+            return fail(std::format("{} is not writable; rerun as `sudo maketex update`",
+                exe->parent_path().string()));
+    }
+
     const std::string currentText(maketex::version());
     auto tag = env.latestReleaseTag();
     if (!tag)
@@ -312,7 +322,6 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
     // An unparseable current version (a dev build) always counts as older.
     auto current = parseReleaseVersion(currentText);
     bool newer = !current || *latest > *current;
-    auto managed = packageManagerHint(*exe);
 
     if (!newer && !options.force) {
         env.out() << "maketex " << currentText << " is up to date\n";
@@ -328,14 +337,6 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
             env.out() << "maketex " << currentText << " is up to date\n";
         return kExitSuccess;
     }
-    if (managed)
-        return fail(*managed);
-
-    // Fail before downloading anything when the binary can't be replaced.
-    const fs::path dir = exe->parent_path();
-    if (::access(dir.c_str(), W_OK) != 0)
-        return fail(std::format("{} is not writable; rerun as `sudo maketex update`", dir.string()));
-
     const std::string archive = releaseArchiveName(latestText, *target);
     const std::string base = std::format("https://github.com/{}/releases/download/{}", kReleaseRepo, *tag);
 
@@ -383,10 +384,14 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
     return kExitSuccess;
 }
 
+std::unique_ptr<IUpdateEnv> makeSystemUpdateEnv(std::stop_token stop)
+{
+    return std::make_unique<SystemUpdateEnv>(std::move(stop));
+}
+
 int runUpdateCommand(const UpdateOptions& options)
 {
-    SystemUpdateEnv env(options.stop);
-    return runUpdateCommand(options, env);
+    return runUpdateCommand(options, *makeSystemUpdateEnv(options.stop));
 }
 
 } // namespace maketex::cli

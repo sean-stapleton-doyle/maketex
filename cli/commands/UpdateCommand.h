@@ -3,6 +3,7 @@
 #include <expected>
 #include <filesystem>
 #include <iosfwd>
+#include <memory>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -64,6 +65,10 @@ public:
     virtual std::ostream& out() = 0;
     virtual std::ostream& err() = 0;
 };
+
+// The real environment: curl, tar, and sha256sum/shasum on PATH. `stop`
+// interrupts whichever of them is running.
+std::unique_ptr<IUpdateEnv> makeSystemUpdateEnv(std::stop_token stop);
 
 // Replaces the running maketex with the latest GitHub release: downloads
 // the archive for this platform, verifies it against SHA256SUMS.txt, checks
