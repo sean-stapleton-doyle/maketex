@@ -14,7 +14,7 @@ std::vector<std::string> normalizeArgv(std::vector<std::string> args)
     if (args.empty())
         return { "build" }; // the document is found in cwd or the config
 
-    static constexpr std::string_view kSubcommands[] = { "build", "watch", "clean", "doctor" };
+    static constexpr std::string_view kSubcommands[] = { "build", "watch", "clean", "doctor", "update" };
     auto isSubcommand = [](std::string_view arg) {
         return std::ranges::find(kSubcommands, arg) != std::ranges::end(kSubcommands);
     };
@@ -177,6 +177,13 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
     addCommonOptions(*doctor, out);
     addInstallMissing(*doctor, out);
 
+    auto* update = app.add_subcommand("update",
+        "Replace this maketex with the latest GitHub release");
+    update->add_flag("--check", out.updateCheck,
+        "Only report whether a newer release exists");
+    update->add_flag("--force", out.updateForce,
+        "Reinstall the latest release even when already up to date");
+
     try {
         // CLI11's vector overload consumes arguments from the back.
         std::vector<std::string> reversed(args.rbegin(), args.rend());
@@ -194,6 +201,8 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
         out.command = Command::Clean;
     else if (app.got_subcommand(doctor))
         out.command = Command::Doctor;
+    else if (app.got_subcommand(update))
+        out.command = Command::Update;
     else
         out.command = Command::Build;
 

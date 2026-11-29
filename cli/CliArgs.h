@@ -18,6 +18,7 @@ enum class Command {
     Watch,
     Clean,
     Doctor,
+    Update,
 };
 
 // Raw command-line values. Every field the config file can also supply is an
@@ -55,6 +56,10 @@ struct CliArgs {
     // clean
     bool cleanAll = false;
     bool dryRun = false;
+
+    // update
+    bool updateCheck = false;
+    bool updateForce = false;
 };
 
 // latexmk-style default command: when the first argument names no subcommand

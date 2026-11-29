@@ -118,6 +118,26 @@ TEST(ParseCliArgs, cleanFlags)
     EXPECT_TRUE(result.args->dryRun);
 }
 
+TEST(ParseCliArgs, updateFlags)
+{
+    auto plain = parseCliArgs(args({ "update" }));
+    ASSERT_TRUE(plain.args.has_value());
+    EXPECT_EQ(plain.args->command, Command::Update);
+    EXPECT_FALSE(plain.args->updateCheck);
+    EXPECT_FALSE(plain.args->updateForce);
+
+    auto flagged = parseCliArgs(args({ "update", "--check", "--force" }));
+    ASSERT_TRUE(flagged.args.has_value());
+    EXPECT_TRUE(flagged.args->updateCheck);
+    EXPECT_TRUE(flagged.args->updateForce);
+}
+
+TEST(NormalizeArgv, updateIsASubcommand)
+{
+    EXPECT_EQ(normalizeArgv(args({ "update" }))[0], "update");
+    EXPECT_EQ(normalizeArgv(args({ "update", "--check" })), args({ "update", "--check" }));
+}
+
 TEST(ParseCliArgs, unknownFlagFails)
 {
     auto result = parseCliArgs(args({ "build", "--frobnicate" }));

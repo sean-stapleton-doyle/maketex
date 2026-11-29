@@ -7,6 +7,7 @@ maketex [build] [file.tex] [options]   # build once (default)
 maketex watch   [file.tex] [options]   # rebuild on file changes
 maketex clean   [file.tex] [options]   # remove generated files
 maketex doctor  [file.tex] [options]   # check TeX engines, tools, and packages
+maketex update  [--check] [--force]    # upgrade to the latest GitHub release
 ```
 
 ## Root document discovery
@@ -118,6 +119,18 @@ maketex doctor thesis.tex --install-missing
 ```
 
 Lists your TeX distribution, engines, and tools. With a `.tex` file, also checks its class, packages, required tools, and whether `--shell-escape` is needed. Exits `0` if everything needed is installed, or `3` otherwise.
+
+## Updating
+
+```sh
+maketex update           # install the latest release over this binary
+maketex update --check   # report whether a newer release exists
+maketex update --force   # reinstall the latest release even if up to date
+```
+
+Downloads the release archive for your platform from [GitHub Releases](https://github.com/sean-stapleton-doyle/maketex/releases), checks it against the release's `SHA256SUMS.txt`, and atomically replaces the running `maketex` (symlinks are followed). Needs `curl`, `tar`, and `sha256sum` or `shasum`. If the binary's directory is not writable, run `sudo maketex update`.
+
+`maketex update` refuses to replace a binary that a package manager owns (Homebrew, Nix, or the `.deb`/`.rpm`/AUR packages in `/usr/bin`) and names the command to use instead. Exits `0` on success or when already up to date, and `3` if the update failed. On failure, the installed binary is unchanged.
 
 ## Cleaning
 
