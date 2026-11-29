@@ -5,6 +5,7 @@
 #include "commands/BuildCommand.h"
 #include "commands/CleanCommand.h"
 #include "commands/DoctorCommand.h"
+#include "commands/UpdateCommand.h"
 #include "commands/WatchCommand.h"
 
 #include <exception>
@@ -24,6 +25,12 @@ static int run(int argc, char* argv[], std::stop_token stop)
     auto parsed = parseCliArgs(args);
     if (!parsed.args)
         return parsed.exitCode;
+
+    // Needs no document or config.
+    if (parsed.args->command == Command::Update)
+        return runUpdateCommand({ .checkOnly = parsed.args->updateCheck,
+            .force = parsed.args->updateForce,
+            .stop = stop });
 
     std::optional<Config> config;
     if (!parsed.args->noConfig) {
@@ -63,6 +70,8 @@ static int run(int argc, char* argv[], std::stop_token stop)
         return runCleanCommand(*options);
     case Command::Doctor:
         return runDoctorCommand(*options);
+    case Command::Update:
+        break; // handled above
     }
     return 1;
 }

@@ -9,6 +9,7 @@ add_library(maketex_cli_core STATIC
     PackageInstaller.cpp
     SignalStop.cpp
     commands/DoctorCommand.cpp
+    commands/UpdateCommand.cpp
     render/InlineReport.cpp
     render/JsonReport.cpp
     render/GithubReport.cpp

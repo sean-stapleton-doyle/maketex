@@ -32,6 +32,8 @@ curl -fsSL https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/s
 
 Prebuilt `.deb`, `.rpm`, and `.tar.gz` packages are on [GitHub Releases](https://github.com/sean-stapleton-doyle/maketex/releases).
 
+To upgrade a shell-installer or manual install, run `maketex update`. Homebrew, `.deb`, `.rpm`, and AUR installs upgrade through their package manager.
+
 ### Building from source
 
 **Prerequisites:**
@@ -61,6 +63,7 @@ maketex --preamble-cache   # cache pdflatex preamble (.fmt) for faster edits
 maketex watch              # rebuild on save (kqueue / inotify)
 maketex doctor             # check engines, tools, and packages
 maketex clean              # remove aux files (keep PDF; --all removes everything)
+maketex update             # upgrade to the latest release
 ```
 
 ## Features

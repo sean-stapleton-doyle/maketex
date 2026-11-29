@@ -1,0 +1,392 @@
+#include "commands/UpdateCommand.h"
+
+#include "CliArgs.h"
+#include "PathUtil.h"
+
+#include "maketex/Build.h"
+#include "maketex/Process.h"
+
+#include <charconv>
+#include <cstdlib>
+#include <format>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <system_error>
+#include <unistd.h>
+#include <vector>
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace maketex::cli {
+
+std::optional<ReleaseVersion> parseReleaseVersion(std::string_view text)
+{
+    if (text.starts_with('v'))
+        text.remove_prefix(1);
+    ReleaseVersion v;
+    int* parts[] = { &v.major, &v.minor, &v.patch };
+    const char* p = text.data();
+    const char* end = text.data() + text.size();
+    for (std::size_t i = 0; i < std::size(parts); ++i) {
+        if (i > 0) {
+            if (p == end || *p != '.')
+                return std::nullopt;
+            ++p;
+        }
+        auto [next, ec] = std::from_chars(p, end, *parts[i]);
+        if (ec != std::errc { } || *parts[i] < 0)
+            return std::nullopt;
+        p = next;
+    }
+    if (p != end)
+        return std::nullopt;
+    return v;
+}
+
+std::optional<std::string> releaseTarget()
+{
+#if defined(__APPLE__)
+    constexpr std::string_view os = "macos";
+#elif defined(__linux__)
+    constexpr std::string_view os = "linux";
+#else
+    return std::nullopt;
+#endif
+#if defined(__aarch64__) || defined(__arm64__)
+    constexpr std::string_view arch = "arm64";
+#elif defined(__x86_64__)
+    constexpr std::string_view arch = "x86_64";
+#else
+    return std::nullopt;
+#endif
+    return std::format("{}-{}", os, arch);
+}
+
+std::string releaseArchiveName(std::string_view version, std::string_view target)
+{
+    return std::format("maketex-{}-{}.tar.gz", version, target);
+}
+
+std::optional<std::string> checksumFor(std::string_view sums, std::string_view file)
+{
+    // sha256sum format: "<hex>  <name>", or "<hex> *<name>" in binary mode.
+    while (!sums.empty()) {
+        auto nl = sums.find('\n');
+        auto line = sums.substr(0, nl);
+        sums = nl == std::string_view::npos ? std::string_view { } : sums.substr(nl + 1);
+        if (line.ends_with('\r'))
+            line.remove_suffix(1);
+        auto space = line.find(' ');
+        if (space == std::string_view::npos)
+            continue;
+        auto hash = line.substr(0, space);
+        auto name = line.substr(line.find_first_not_of(' ', space));
+        if (name.starts_with('*'))
+            name.remove_prefix(1);
+        if (name == file && !hash.empty())
+            return std::string(hash);
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> packageManagerHint(const fs::path& exe)
+{
+    const std::string s = exe.generic_string();
+    if (s.find("/Cellar/") != std::string::npos || s.starts_with("/home/linuxbrew/"))
+        return "maketex was installed with Homebrew; update it with `brew upgrade maketex`";
+    if (s.starts_with("/nix/store/"))
+        return "maketex was installed with Nix; update it through Nix";
+    // The .deb, .rpm, and AUR maketex-bin packages all install here; install.sh never does.
+    if (exe.parent_path() == "/usr/bin" || exe.parent_path() == "/bin")
+        return "maketex in /usr/bin belongs to your system package manager (.deb, .rpm, or "
+               "AUR maketex-bin); update it there";
+    return std::nullopt;
+}
+
+namespace {
+
+    // A fresh directory under the system temp dir, removed on scope exit.
+    class TempDir {
+    public:
+        TempDir()
+        {
+            auto tmpl = (fs::temp_directory_path() / "maketex-update-XXXXXX").string();
+            if (::mkdtemp(tmpl.data()) == nullptr)
+                throw std::system_error(errno, std::generic_category(), "mkdtemp");
+            m_path = tmpl;
+        }
+        TempDir(const TempDir&) = delete;
+        TempDir& operator=(const TempDir&) = delete;
+        ~TempDir()
+        {
+            std::error_code ec;
+            fs::remove_all(m_path, ec);
+        }
+        const fs::path& path() const { return m_path; }
+
+    private:
+        fs::path m_path;
+    };
+
+    std::string trimmed(std::string s)
+    {
+        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' '))
+            s.pop_back();
+        return s;
+    }
+
+    std::expected<std::string, std::string> readFile(const fs::path& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (!in)
+            return std::unexpected(std::format("cannot read {}", path.string()));
+        return std::string(std::istreambuf_iterator<char>(in), { });
+    }
+
+    // Renames `newBinary` over `exe` atomically: copy it beside exe first so
+    // the rename stays on one filesystem. A running binary may be replaced
+    // this way on macOS and Linux; the old inode lives until this process exits.
+    std::expected<void, std::string> replaceExecutable(const fs::path& newBinary, const fs::path& exe)
+    {
+        auto staged = exe.parent_path() / std::format(".maketex-update-{}", ::getpid());
+        std::error_code ec;
+        fs::copy_file(newBinary, staged, fs::copy_options::overwrite_existing, ec);
+        if (!ec)
+            fs::permissions(staged,
+                fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec
+                    | fs::perms::others_read | fs::perms::others_exec,
+                ec);
+        if (!ec)
+            fs::rename(staged, exe, ec);
+        if (ec) {
+            std::error_code ignored;
+            fs::remove(staged, ignored);
+            return std::unexpected(std::format("cannot replace {}: {}", exe.string(), ec.message()));
+        }
+        return { };
+    }
+
+    class SystemUpdateEnv final : public IUpdateEnv {
+    public:
+        explicit SystemUpdateEnv(std::stop_token stop)
+            : m_stop(std::move(stop))
+        {
+        }
+
+        std::optional<fs::path> currentExecutable() override
+        {
+            fs::path raw;
+#if defined(__APPLE__)
+            uint32_t size = 0;
+            _NSGetExecutablePath(nullptr, &size);
+            std::string buf(size, '\0');
+            if (_NSGetExecutablePath(buf.data(), &size) != 0)
+                return std::nullopt;
+            raw = buf.c_str();
+#else
+            raw = "/proc/self/exe";
+#endif
+            std::error_code ec;
+            auto resolved = fs::canonical(raw, ec);
+            if (ec)
+                return std::nullopt;
+            return resolved;
+        }
+
+        std::expected<std::string, std::string> latestReleaseTag() override
+        {
+            // Follow the /releases/latest redirect: no API token, no rate limit.
+            auto r = run({ "curl", "--proto", "=https", "--tlsv1.2", "-fsSL", "-o", "/dev/null",
+                             "-w", "%{url_effective}",
+                             std::format("https://github.com/{}/releases/latest", kReleaseRepo) },
+                std::chrono::seconds(60));
+            if (!r)
+                return std::unexpected(r.error());
+            auto url = trimmed(r->stdoutOutput);
+            auto tag = url.substr(url.rfind('/') + 1);
+            if (tag.empty() || tag == "latest")
+                return std::unexpected(std::format("cannot find the latest release tag in {}", url));
+            return tag;
+        }
+
+        std::expected<void, std::string> download(const std::string& url, const fs::path& dest) override
+        {
+            auto r = run({ "curl", "--proto", "=https", "--tlsv1.2", "-fsSL", "-o", dest.string(), url },
+                std::chrono::minutes(10));
+            if (!r)
+                return std::unexpected(r.error());
+            return { };
+        }
+
+        std::expected<std::string, std::string> sha256(const fs::path& file) override
+        {
+            std::vector<std::string> args;
+            if (findProgram("sha256sum"))
+                args = { "sha256sum", file.string() };
+            else if (findProgram("shasum"))
+                args = { "shasum", "-a", "256", file.string() };
+            else
+                return std::unexpected("neither sha256sum nor shasum is installed to verify the download");
+            auto r = run(args, std::chrono::minutes(1));
+            if (!r)
+                return std::unexpected(r.error());
+            auto out = r->stdoutOutput;
+            return out.substr(0, out.find(' '));
+        }
+
+        std::expected<void, std::string> extract(const fs::path& archive, const fs::path& intoDir) override
+        {
+            auto r = run({ "tar", "-xzf", archive.string(), "-C", intoDir.string() },
+                std::chrono::minutes(2));
+            if (!r)
+                return std::unexpected(r.error());
+            return { };
+        }
+
+        std::expected<std::string, std::string> runVersion(const fs::path& binary) override
+        {
+            auto r = run({ binary.string(), "--version" }, std::chrono::seconds(30));
+            if (!r)
+                return std::unexpected(r.error());
+            return trimmed(r->stdoutOutput);
+        }
+
+        std::ostream& out() override { return std::cout; }
+        std::ostream& err() override { return std::cerr; }
+
+    private:
+        // Runs argv to completion; a failure carries its stderr.
+        std::expected<ProcessResult, std::string> run(
+            const std::vector<std::string>& args, std::chrono::milliseconds timeout)
+        {
+            try {
+                auto r = Process(args).wait({ .timeout = timeout, .stop = m_stop });
+                if (r.cancelled)
+                    return std::unexpected("interrupted");
+                if (r.timedOut)
+                    return std::unexpected(std::format("{} timed out", args.front()));
+                if (r.exitCode != 0) {
+                    auto detail = trimmed(r.stderrOutput);
+                    return std::unexpected(std::format("{} failed (exit {}){}{}", args.front(),
+                        r.exitCode, detail.empty() ? "" : ": ", detail));
+                }
+                return r;
+            } catch (const std::system_error& e) {
+                return std::unexpected(std::format("cannot run {}: {}", args.front(), e.what()));
+            }
+        }
+
+        std::stop_token m_stop;
+    };
+
+} // namespace
+
+int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
+{
+    auto fail = [&env](const std::string& message) {
+        env.err() << "maketex: update: " << message << "\n";
+        return kExitEnvironment;
+    };
+
+    auto target = releaseTarget();
+    if (!target)
+        return fail("no prebuilt release exists for this platform; build from source instead");
+    auto exe = env.currentExecutable();
+    if (!exe)
+        return fail("cannot locate the running maketex executable");
+
+    const std::string currentText(maketex::version());
+    auto tag = env.latestReleaseTag();
+    if (!tag)
+        return fail(tag.error());
+    auto latest = parseReleaseVersion(*tag);
+    if (!latest)
+        return fail(std::format("the latest release tag `{}` is not a version", *tag));
+    const std::string latestText = std::format("{}.{}.{}", latest->major, latest->minor, latest->patch);
+
+    // An unparseable current version (a dev build) always counts as older.
+    auto current = parseReleaseVersion(currentText);
+    bool newer = !current || *latest > *current;
+    auto managed = packageManagerHint(*exe);
+
+    if (!newer && !options.force) {
+        env.out() << "maketex " << currentText << " is up to date\n";
+        return kExitSuccess;
+    }
+    if (options.checkOnly) {
+        if (newer)
+            env.out() << "maketex " << latestText << " is available (installed: " << currentText
+                      << ")\n"
+                      << (managed ? *managed : std::string("run `maketex update` to install it"))
+                      << "\n";
+        else
+            env.out() << "maketex " << currentText << " is up to date\n";
+        return kExitSuccess;
+    }
+    if (managed)
+        return fail(*managed);
+
+    // Fail before downloading anything when the binary can't be replaced.
+    const fs::path dir = exe->parent_path();
+    if (::access(dir.c_str(), W_OK) != 0)
+        return fail(std::format("{} is not writable; rerun as `sudo maketex update`", dir.string()));
+
+    const std::string archive = releaseArchiveName(latestText, *target);
+    const std::string base = std::format("https://github.com/{}/releases/download/{}", kReleaseRepo, *tag);
+
+    try {
+        TempDir tmp;
+        env.out() << "Downloading maketex " << latestText << " (" << *target << ")...\n"
+                  << std::flush;
+        if (auto r = env.download(base + "/SHA256SUMS.txt", tmp.path() / "SHA256SUMS.txt"); !r)
+            return fail(r.error());
+        if (auto r = env.download(base + "/" + archive, tmp.path() / archive); !r)
+            return fail(r.error());
+
+        auto sums = readFile(tmp.path() / "SHA256SUMS.txt");
+        if (!sums)
+            return fail(sums.error());
+        auto expected = checksumFor(*sums, archive);
+        if (!expected)
+            return fail(std::format("{} is not listed in SHA256SUMS.txt", archive));
+        auto actual = env.sha256(tmp.path() / archive);
+        if (!actual)
+            return fail(actual.error());
+        if (*actual != *expected)
+            return fail(std::format("checksum mismatch for {} (expected {}, got {})", archive,
+                *expected, *actual));
+
+        if (auto r = env.extract(tmp.path() / archive, tmp.path()); !r)
+            return fail(r.error());
+        auto newBinary = tmp.path() / std::format("maketex-{}-{}", latestText, *target) / "bin" / "maketex";
+        if (!fs::is_regular_file(newBinary))
+            return fail(std::format("{} has no bin/maketex", archive));
+        auto reported = env.runVersion(newBinary);
+        if (!reported)
+            return fail(std::format("the downloaded binary does not run: {}", reported.error()));
+
+        if (auto r = replaceExecutable(newBinary, *exe); !r)
+            return fail(r.error());
+    } catch (const std::system_error& e) {
+        return fail(e.what());
+    }
+
+    if (newer)
+        env.out() << "Updated maketex " << currentText << " -> " << latestText << " (" << exe->string() << ")\n";
+    else
+        env.out() << "Installed maketex " << latestText << " (" << exe->string() << ")\n";
+    return kExitSuccess;
+}
+
+int runUpdateCommand(const UpdateOptions& options)
+{
+    SystemUpdateEnv env(options.stop);
+    return runUpdateCommand(options, env);
+}
+
+} // namespace maketex::cli
