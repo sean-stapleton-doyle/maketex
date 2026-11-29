@@ -6,6 +6,7 @@
 #include "commands/CleanCommand.h"
 #include "commands/DoctorCommand.h"
 #include "commands/UpdateCommand.h"
+#include "commands/VersionCommand.h"
 #include "commands/WatchCommand.h"
 
 #include <exception>
@@ -26,7 +27,9 @@ static int run(int argc, char* argv[], const std::stop_token& stop)
     if (!parsed.args)
         return parsed.exitCode;
 
-    // Needs no document or config.
+    // These need no document or config.
+    if (parsed.args->command == Command::Version)
+        return runVersionCommand(std::cout);
     if (parsed.args->command == Command::Update)
         return runUpdateCommand({ .checkOnly = parsed.args->updateCheck,
             .force = parsed.args->updateForce,
@@ -71,6 +74,7 @@ static int run(int argc, char* argv[], const std::stop_token& stop)
     case Command::Doctor:
         return runDoctorCommand(*options);
     case Command::Update:
+    case Command::Version:
         break; // handled above
     }
     return 1;

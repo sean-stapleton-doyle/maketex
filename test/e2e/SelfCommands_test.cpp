@@ -14,8 +14,8 @@ namespace fs = std::filesystem;
 using maketex::e2e::CliRunner;
 using maketex::e2e::contains;
 
-// `maketex update` refuses before any network access when it can't replace
-// itself, so these run offline.
+// Commands about maketex itself. All run offline: `update` refuses before
+// any network access when it can't replace itself.
 TEST(UpdateCli, unwritableInstallDirectoryFailsWithoutDownloading)
 {
     if (::geteuid() == 0)
@@ -37,4 +37,21 @@ TEST(UpdateCli, unwritableInstallDirectoryFailsWithoutDownloading)
     EXPECT_FALSE(contains(r.stdoutOutput, "Downloading")) << r.stdoutOutput;
     EXPECT_EQ(fs::file_size(exe), before);
     fs::remove_all(dir);
+}
+
+TEST(VersionCli, printsVersionAndPlatform)
+{
+    auto r = maketex::Process(std::vector<std::string> { CliRunner::binary().string(), "version" })
+                 .wait({ .timeout = std::chrono::seconds(30) });
+    EXPECT_EQ(r.exitCode, 0) << r.stderrOutput;
+    EXPECT_EQ(r.stdoutOutput.rfind("maketex ", 0), 0u) << r.stdoutOutput;
+    EXPECT_TRUE(contains(r.stdoutOutput, "(")) << r.stdoutOutput;
+
+    // --version stays the bare number scripts parse.
+    auto bare = maketex::Process(std::vector<std::string> { CliRunner::binary().string(), "--version" })
+                    .wait({ .timeout = std::chrono::seconds(30) });
+    EXPECT_EQ(bare.exitCode, 0);
+    EXPECT_FALSE(contains(bare.stdoutOutput, "maketex")) << bare.stdoutOutput;
+    EXPECT_TRUE(contains(r.stdoutOutput, bare.stdoutOutput.substr(0, bare.stdoutOutput.find('\n'))))
+        << r.stdoutOutput << " vs " << bare.stdoutOutput;
 }
