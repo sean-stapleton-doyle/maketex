@@ -213,7 +213,10 @@ PackageLookup tlmgrLookup(fs::path cacheDir)
         // name on its own line ending in ':' followed by indented paths.
         // Anchor with '$' because --file takes a Perl regex: without it,
         // `/foo.sty` would match `/foo.sty.bak` or doc files first.
-        auto out = run({ "tlmgr", "search", "--global", "--file", "/" + file + "$" }, 12s);
+        // tlmgr picks a random CTAN mirror and downloads its package database
+        // on every search: ~2s usually, but a slow mirror can take 15s+.
+        // Answers are cached on disk, so the wait is paid once per file.
+        auto out = run({ "tlmgr", "search", "--global", "--file", "/" + file + "$" }, 30s);
         if (!out) {
             std::lock_guard lock(failedMutex);
             failedThisProcess.emplace(cacheFile, file);

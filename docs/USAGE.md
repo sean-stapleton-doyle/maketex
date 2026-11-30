@@ -37,8 +37,9 @@ By default, build files (`.aux`, `.log`, `.fls`, `.maketex.db`) go into `.makete
 Unless you pass `--engine`, `maketex` picks the engine automatically:
 
 1. `% !TeX program = xelatex` near the top of the file.
-2. Preamble packages: `luacode` / `\directlua` / TikZ `graphdrawing` → `lualatex`; `xeCJK` / `mathspec` → `xelatex`; `fontspec` / `unicode-math` / `polyglossia` → `lualatex`.
-3. Otherwise, `pdflatex`.
+2. TeXstudio's `% !TeX TXS-program:compile = txs:///xelatex` (or a `txs:///latexmk/...` command with `-xelatex`, `-lualatex`, `-pdfxe`, or `-pdflua`).
+3. Preamble packages: `luacode` / `\directlua` / TikZ `graphdrawing` → `lualatex`; `xeCJK` / `mathspec` → `xelatex`; `fontspec` / `unicode-math` / `polyglossia` → `lualatex`. Packages inside an engine test (`\ifxetex`, `\ifluatex`, `\ifxetexorluatex`, `\iftutex`, `\ifPDFTeX`, ... up to its `\fi`) don't count: a document that tests the engine already supports each one.
+4. Otherwise, `pdflatex`.
 
 If a custom class requires XeLaTeX or LuaLaTeX, `maketex` detects the failure message, retries with that engine, and saves the choice in `.maketex.db`.
 

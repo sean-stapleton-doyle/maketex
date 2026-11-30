@@ -342,18 +342,21 @@ bool BuildDriver::finalizeXdv(RuleNode& latexRule,
         return true;
 
     notify({ .kind = BuildEvent::Kind::ToolStarted, .toolName = "xdvipdfmx" });
+    // Run from the source directory, where the engine ran: the .xdv records
+    // image names as written, and kpathsea never searches for "./fig.png",
+    // so only the engine's working directory resolves them.
+    const auto sourceDir = m_inv.texFile.parent_path();
     ToolInvocation xdvInv {
-        .workingDir = m_inv.outputDir,
+        .workingDir = sourceDir,
         .jobName = m_inv.resolvedJobName(),
         .outputDir = m_inv.outputDir,
-        .sourceDir = m_inv.texFile.parent_path(),
+        .sourceDir = sourceDir,
     };
     std::vector<std::string> xdvArgs {
-        "xdvipdfmx", "-o", m_inv.resolvedJobName() + ".pdf",
-        m_inv.resolvedJobName() + ".xdv"
+        "xdvipdfmx", "-o", m_inv.jobFile(".pdf").string(), xdv.string()
     };
-    auto xdvEnv = toolSearchEnv(m_inv.texFile.parent_path(), m_inv.extraEnv);
-    auto xdvRes = launchProcess(m_processRunner, xdvArgs, m_inv.outputDir,
+    auto xdvEnv = toolSearchEnv(sourceDir, m_inv.extraEnv);
+    auto xdvRes = launchProcess(m_processRunner, xdvArgs, sourceDir,
         InvokerKind::Xdvipdfmx, std::move(xdvInv), xdvEnv, m_processLimits);
     notify({ .kind = BuildEvent::Kind::ToolFinished,
         .toolName = "xdvipdfmx",

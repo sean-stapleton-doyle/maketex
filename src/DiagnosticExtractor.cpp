@@ -6,19 +6,100 @@
 #include "maketex/diagnostics/SourceResolver.h"
 #include "maketex/diagnostics/ToolOutput.h"
 
+#include "maketex/diagnostics/LogLines.h"
+
 #include <algorithm>
+#include <array>
+#include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace maketex::diagnostics {
 
 namespace {
 
-    Diagnostic makeFallback(const std::string& output)
+    // For messages when the run did not record its argv[0].
+    std::string_view toolName(InvokerKind kind)
+    {
+        switch (kind) {
+        case InvokerKind::Xdvipdfmx:
+            return "xdvipdfmx";
+        case InvokerKind::Bibtex:
+            return "bibtex";
+        case InvokerKind::Biber:
+            return "biber";
+        case InvokerKind::Makeindex:
+            return "makeindex";
+        case InvokerKind::Makeglossaries:
+            return "makeglossaries";
+        case InvokerKind::Bib2gls:
+            return "bib2gls";
+        case InvokerKind::Pythontex:
+            return "pythontex";
+        case InvokerKind::PdfLaTeX:
+        case InvokerKind::XeLaTeX:
+        case InvokerKind::LuaLaTeX:
+        case InvokerKind::Custom:
+            break;
+        }
+        return "the tool";
+    }
+
+    std::string_view trimmed(std::string_view s)
+    {
+        auto first = s.find_first_not_of(" \t\r");
+        if (first == std::string_view::npos)
+            return { };
+        return s.substr(first, s.find_last_not_of(" \t\r") - first + 1);
+    }
+
+    // Lines TeX prints around every run, success or not: none of them says
+    // why a run failed.
+    bool isBoilerplate(std::string_view line)
+    {
+        constexpr std::array<std::string_view, 9> kPrefixes = { "This is ", "restricted \\write18",
+            "\\write18 enabled", "entering extended mode", "Transcript written on",
+            "No pages of output", "Output written on", "Emergency stop", "(see the transcript file" };
+        while (!line.empty() && (line.front() == ' ' || line.front() == '*'))
+            line.remove_prefix(1);
+        return line.empty() || line.front() == '(' || line.front() == ')'
+            || std::ranges::any_of(kPrefixes, [&](auto p) { return line.starts_with(p); });
+    }
+
+    std::string exitedSilently(const std::string& program, int exitCode, std::string_view fallbackName)
+    {
+        return std::format("{} exited with code {} without reporting an error",
+            program.empty() ? fallbackName : std::string_view { program }, exitCode);
+    }
+
+    // An engine failure no parser recognised: the last line that is not
+    // boilerplate is usually TeX's own last word ("Ouch---my internal
+    // constants have been clobbered!"); the log holds the rest.
+    Diagnostic engineFallback(const RunResult<EngineInvocation>& result)
+    {
+        Diagnostic d {
+            .severity = Diagnostic::Severity::Error,
+            .rawContext = result.stdoutOutput,
+        };
+        auto lines = splitLines(result.stdoutOutput);
+        auto last = std::ranges::find_if(lines.rbegin(), lines.rend(),
+            [](const std::string& line) { return !isBoilerplate(line); });
+        d.message = last != lines.rend()
+            ? std::string(trimmed(*last))
+            : exitedSilently(result.program, result.exitCode, "the TeX engine");
+        auto log = result.invocation.jobFile(".log");
+        if (auto texDir = result.invocation.texFile.parent_path(); !texDir.empty() && log.is_absolute())
+            log = log.lexically_relative(texDir);
+        d.hint = "full log: " + log.generic_string();
+        return d;
+    }
+
+    Diagnostic toolFallback(const RunResult<ToolInvocation>& result, const std::string& output)
     {
         return Diagnostic {
             .severity = Diagnostic::Severity::Error,
-            .message = "build failed — run with --verbose to see full engine output",
+            .message = exitedSilently(result.program, result.exitCode, toolName(result.kind)),
             .rawContext = output,
         };
     }
@@ -90,7 +171,7 @@ std::vector<Diagnostic> extract(
     }
 
     if (!result.success() && diags.empty())
-        diags.push_back(makeFallback(result.stdoutOutput));
+        diags.push_back(engineFallback(result));
 
     return diags;
 }
@@ -123,7 +204,7 @@ std::vector<Diagnostic> extract(const RunResult<ToolInvocation>& result)
     if (std::ranges::none_of(diags, [](const Diagnostic& d) {
             return d.severity == Diagnostic::Severity::Error;
         }))
-        diags.insert(diags.begin(), makeFallback(output));
+        diags.insert(diags.begin(), toolFallback(result, output));
     return diags;
 }
 

@@ -263,6 +263,36 @@ TEST(DiagnosticExtractorChar, failedEngineWithOnlyWarningDoesNotAddFallback)
     EXPECT_EQ(diags[0].category, "undefined-reference");
 }
 
+TEST(DiagnosticExtractorChar, unparsedEngineFailureShowsTheLastMeaningfulLine)
+{
+    // A format/memory mismatch: TeX aborts before any "!" error line.
+    auto res = engineRes(
+        "This is pdfTeX, Version 3.141592653-2.6-1.40.29 (TeX Live 2026) (preloaded format=pdflatex)\n"
+        " restricted \\write18 enabled.\n"
+        "Ouch---my internal constants have been clobbered!---case 14\n"
+        "\n",
+        1);
+    res.program = "pdflatex";
+    res.invocation.outputDir = ".maketex";
+    auto diags = diagnostics::extract(res);
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_EQ(diags[0].severity, Diagnostic::Severity::Error);
+    EXPECT_EQ(diags[0].message, "Ouch---my internal constants have been clobbered!---case 14");
+    EXPECT_EQ(diags[0].hint, "full log: .maketex/main.log");
+    EXPECT_EQ(diags[0].message.find("--verbose"), std::string::npos);
+}
+
+TEST(DiagnosticExtractorChar, silentEngineFailureNamesTheProgramAndExitCode)
+{
+    auto res = engineRes("This is XeTeX, Version 3.141592653-2.6-0.999998\n"
+                         "Transcript written on main.log.\n",
+        3, InvokerKind::XeLaTeX);
+    res.program = "xelatex";
+    auto diags = diagnostics::extract(res);
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_EQ(diags[0].message, "xelatex exited with code 3 without reporting an error");
+}
+
 TEST(DiagnosticExtractorChar, unknownEngineKindFallbackOnlyOnFailure)
 {
     EXPECT_TRUE(diagnostics::extract(engineRes("ok\n", 0, InvokerKind::Custom)).empty());
@@ -284,7 +314,7 @@ TEST(DiagnosticExtractorChar, bibtexSuccessFailureAndFallbackBehaviour)
         2));
     ASSERT_EQ(warnOnlyFail.size(), 2u);
     EXPECT_EQ(warnOnlyFail[0].severity, Diagnostic::Severity::Error);
-    EXPECT_EQ(warnOnlyFail[0].message, "build failed — run with --verbose to see full engine output");
+    EXPECT_EQ(warnOnlyFail[0].message, "bibtex exited with code 2 without reporting an error");
     EXPECT_EQ(warnOnlyFail[1].severity, Diagnostic::Severity::Warning);
     EXPECT_EQ(warnOnlyFail[1].message, "empty year in knuth");
 
