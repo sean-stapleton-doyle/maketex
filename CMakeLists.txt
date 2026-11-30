@@ -101,6 +101,13 @@ endif()
 # An older CMake that doesn't know how to request this standard from the
 # compiler would silently build with the compiler's default (C++17 for GCC
 # 14 under Ubuntu 24.04's CMake 3.28). Fail loudly instead.
+#
+# MSVC is the exception: it has no /std:c++26 yet, so CMake has no flag for
+# it, but /std:c++latest enables the C++26 features MSVC implements.
+if(MSVC AND NOT CMAKE_CXX${CMAKE_CXX_STANDARD}_STANDARD_COMPILE_OPTION)
+    set(CMAKE_CXX${CMAKE_CXX_STANDARD}_STANDARD_COMPILE_OPTION "-std:c++latest")
+    set(CMAKE_CXX${CMAKE_CXX_STANDARD}_EXTENSION_COMPILE_OPTION "-std:c++latest")
+endif()
 if(NOT CMAKE_CXX${CMAKE_CXX_STANDARD}_STANDARD_COMPILE_OPTION)
     message(FATAL_ERROR
         "CMake ${CMAKE_VERSION} doesn't know how to enable C++${CMAKE_CXX_STANDARD} for "
