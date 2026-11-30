@@ -36,6 +36,9 @@ testdata/**/*.log
 testdata/**/*.pdf
 testdata/**/*.stdout
 
+# Real-world projects fetched by `make fetch-realworld`
+/testdata/realworld/
+
 # macOS
 .DS_Store
 
