@@ -96,7 +96,8 @@ namespace {
                     found.insert(fs::path(line).filename().string());
                 rest = nl == std::string_view::npos ? std::string_view { } : rest.substr(nl + 1);
             }
-        } catch (const std::system_error&) {
+        } catch (const std::system_error&) { // NOLINT(bugprone-empty-catch)
+            // kpsewhich unavailable: report every file as not found.
         }
         return found;
     }
@@ -127,6 +128,11 @@ namespace {
         {
             return distro == TexDistribution::TexLive ? tlmgrLookup(userCacheDir())
                                                       : PackageLookup { };
+        }
+
+        std::optional<bool> tlmgrSelfUpdatePending() override
+        {
+            return maketex::cli::tlmgrSelfUpdatePending();
         }
 
         DocumentRequirements analyzeRequirements(const fs::path& texFile) override
@@ -256,6 +262,21 @@ namespace {
         return gaps;
     }
 
+    // A TeX Live older than its package repository installs nothing until
+    // tlmgr updates itself, so every missing-package install would fail.
+    void checkTlmgrCurrent(Report& report, IDoctorEnv& env, InstallCapability::Access access)
+    {
+        auto pending = env.tlmgrSelfUpdatePending();
+        if (!pending)
+            report.info("tlmgr updates", "could not reach the package repository to check");
+        else if (*pending)
+            report.warn("tlmgr needs updating", "it refuses to install packages until it updates itself",
+                access == InstallCapability::Access::Direct ? "run: tlmgr update --self"
+                                                            : "run: sudo tlmgr update --self");
+        else
+            report.ok("tlmgr", "up to date with its package repository");
+    }
+
     TexDistribution checkTexInstallation(Report& report, IDoctorEnv& env, bool interactive)
     {
         report.section("TeX installation");
@@ -276,6 +297,8 @@ namespace {
                 report.info("package installs", capability.reason);
                 break;
             }
+            if (distro == TexDistribution::TexLive)
+                checkTlmgrCurrent(report, env, capability.access);
         } else {
             report.fail("no TeX installation on PATH", { },
                 "install TeX Live (MacTeX or BasicTeX on macOS), or add its bin directory to PATH");

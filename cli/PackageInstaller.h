@@ -5,8 +5,10 @@
 #include "maketex/Build.h"
 
 #include <functional>
+#include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace maketex::cli {
@@ -55,6 +57,25 @@ struct InstallPolicy {
     // on an interactive terminal. Unset answers no.
     std::function<bool(const std::string& question)> confirm;
 };
+
+// Whether tlmgr must update itself before it will install anything (its
+// TeX Live is older than the package repository). Asks the repository
+// without changing anything and without root; nullopt when tlmgr could not
+// answer (not installed, offline).
+std::optional<bool> tlmgrSelfUpdatePending();
+// Reads the output of `tlmgr --machine-readable update --list --self`.
+std::optional<bool> parseSelfUpdateListing(std::string_view listing);
+
+// After `tlmgr install packages` failed: when tlmgr refused because it must
+// update itself first (a TeX Live older than its package repository), offer
+// `tlmgr update --self` on an interactive terminal and retry the install.
+// `note` says what happened, for the build's diagnostics.
+struct InstallRecovery {
+    bool installed = false;
+    Diagnostic note;
+};
+InstallRecovery recoverFailedInstall(const std::vector<std::string>& packages,
+    InstallCapability::Access access, const InstallPolicy& policy, std::ostream& log);
 
 // Asks `question [Y/n]` on stderr and reads the answer from stdin; an
 // empty answer is yes.

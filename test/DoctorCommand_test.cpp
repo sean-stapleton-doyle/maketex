@@ -49,6 +49,7 @@ public:
     EngineChoice engineChoice { .kind = EngineKind::PdfLaTeX };
     std::set<std::string> texFiles;
     bool interactive = false;
+    std::optional<bool> selfUpdatePending = false;
     bool installSucceeds = true;
     // When true, installPackages adds installed `<pkg>.sty` to texFiles.
     bool installPopulatesTexFiles = false;
@@ -85,6 +86,8 @@ public:
             return it == packageMap.end() ? std::nullopt : std::optional { it->second };
         };
     }
+
+    std::optional<bool> tlmgrSelfUpdatePending() override { return selfUpdatePending; }
 
     DocumentRequirements analyzeRequirements(const fs::path&) override
     {
@@ -285,4 +288,50 @@ TEST(DoctorCommandTest, installMissingInstallsWhenAvailableAndSkipsWhenUnavailab
         EXPECT_TRUE(env.installedBatches.empty());
         EXPECT_NE(env.outStream.str().find("1 problem found"), std::string::npos);
     }
+}
+
+TEST(DoctorCommandTest, warnsWhenTlmgrMustUpdateItself)
+{
+    FakeDoctorEnv env;
+    env.selfUpdatePending = true;
+    env.capability = { .access = InstallCapability::Access::Sudo };
+    EffectiveOptions opts;
+
+    int code = runDoctorCommand(opts, env);
+
+    // Builds still work with what is installed: a warning, not a problem.
+    EXPECT_EQ(code, kExitSuccess);
+    auto out = env.outStream.str();
+    EXPECT_NE(out.find("! tlmgr needs updating  it refuses to install packages until it updates itself"),
+        std::string::npos)
+        << out;
+    EXPECT_NE(out.find("hint: run: sudo tlmgr update --self"), std::string::npos) << out;
+}
+
+TEST(DoctorCommandTest, reportsTlmgrCurrentOrUncheckable)
+{
+    FakeDoctorEnv current;
+    EffectiveOptions opts;
+    runDoctorCommand(opts, current);
+    EXPECT_NE(current.outStream.str().find("✓ tlmgr  up to date"), std::string::npos)
+        << current.outStream.str();
+
+    FakeDoctorEnv offline;
+    offline.selfUpdatePending = std::nullopt;
+    runDoctorCommand(opts, offline);
+    EXPECT_NE(offline.outStream.str().find("- tlmgr updates  could not reach"), std::string::npos)
+        << offline.outStream.str();
+
+    FakeDoctorEnv direct;
+    direct.selfUpdatePending = true;
+    runDoctorCommand(opts, direct);
+    EXPECT_NE(direct.outStream.str().find("hint: run: tlmgr update --self"), std::string::npos)
+        << direct.outStream.str();
+
+    FakeDoctorEnv miktex;
+    miktex.distro = TexDistribution::MiKTeX;
+    miktex.selfUpdatePending = true;
+    runDoctorCommand(opts, miktex);
+    EXPECT_EQ(miktex.outStream.str().find("tlmgr needs updating"), std::string::npos)
+        << miktex.outStream.str();
 }

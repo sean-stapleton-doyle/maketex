@@ -30,6 +30,9 @@ public:
     virtual InstallCapability installCapability(TexDistribution distro,
         bool interactive) = 0;
     virtual PackageLookup packageLookup(TexDistribution distro) = 0;
+    // tlmgr must update itself before it installs anything; nullopt when
+    // tlmgr could not say (offline).
+    virtual std::optional<bool> tlmgrSelfUpdatePending() = 0;
     virtual DocumentRequirements analyzeRequirements(
         const std::filesystem::path& texFile) = 0;
     virtual EngineChoice chooseEngine(const BuildOptions& build) = 0;
