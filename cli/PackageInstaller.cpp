@@ -189,23 +189,37 @@ bool installPackages(const std::vector<std::string>& packages,
     }
 }
 
-namespace {
+std::optional<bool> parseSelfUpdateListing(std::string_view listing)
+{
+    // `tlmgr --machine-readable update --list` prints one line per pending
+    // update between these markers.
+    constexpr std::string_view kHeaderEnd = "end-of-header\n";
+    constexpr std::string_view kUpdatesEnd = "end-of-updates";
+    auto header = listing.find(kHeaderEnd);
+    if (header == std::string_view::npos)
+        return std::nullopt;
+    auto body = listing.substr(header + kHeaderEnd.size());
+    auto end = body.find(kUpdatesEnd);
+    if (end == std::string_view::npos)
+        return std::nullopt;
+    body = body.substr(0, end);
+    return body.find_first_not_of(" \t\r\n") != std::string_view::npos;
+}
 
-    // tlmgr refuses every install while it is older than the repository it
-    // installs from. An unprivileged dry run reports that without sudo (the
-    // real install ran under sudo, straight on the terminal, so its output
-    // never reached us).
-    bool tlmgrNeedsSelfUpdate(const std::vector<std::string>& packages)
-    {
-        std::vector<std::string> args { "tlmgr", "install", "--dry-run" };
-        args.insert(args.end(), packages.begin(), packages.end());
-        try {
-            auto r = Process(args).wait({ .timeout = std::chrono::minutes(2) });
-            return (r.stdoutOutput + r.stderrOutput).contains("tlmgr itself needs to be updated");
-        } catch (const std::system_error&) {
-            return false;
-        }
+std::optional<bool> tlmgrSelfUpdatePending()
+{
+    try {
+        auto r = Process(std::vector<std::string> { "tlmgr", "--machine-readable", "update", "--list", "--self" })
+                     .wait({ .timeout = std::chrono::minutes(1) });
+        if (r.exitCode != 0)
+            return std::nullopt;
+        return parseSelfUpdateListing(r.stdoutOutput);
+    } catch (const std::system_error&) {
+        return std::nullopt;
     }
+}
+
+namespace {
 
     bool updateTlmgr(InstallCapability::Access access, std::ostream& log)
     {
@@ -242,7 +256,7 @@ namespace {
 InstallRecovery recoverFailedInstall(const std::vector<std::string>& packages,
     InstallCapability::Access access, const InstallPolicy& policy, std::ostream& log)
 {
-    if (!tlmgrNeedsSelfUpdate(packages))
+    if (tlmgrSelfUpdatePending() != true)
         return { .note = installNote(std::format(
                      "tlmgr install {} failed (see its output above)", joined(packages))) };
 

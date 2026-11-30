@@ -16,9 +16,11 @@ using maketex::cli::InstallCapability;
 using maketex::cli::installCapability;
 using maketex::cli::InstallPolicy;
 using maketex::cli::PackageLookup;
+using maketex::cli::parseSelfUpdateListing;
 using maketex::cli::planInstall;
 using maketex::cli::recoverFailedInstall;
 using maketex::cli::TexDistribution;
+using maketex::cli::tlmgrSelfUpdatePending;
 namespace fs = std::filesystem;
 
 namespace {
@@ -135,12 +137,20 @@ protected:
         auto tlmgr = m_dir / "bin" / "tlmgr";
         auto updated = (m_dir / "updated").string();
         auto calls = (m_dir / "calls").string();
+        // The self-update listing tlmgr prints with --machine-readable.
+        const std::string listing = "    echo 'location-url\thttps://example.org'\n"
+                                    "    echo 'end-of-header'\n"
+            + (outdated ? "    [ -f '" + updated + "' ] || printf 'texlive.infra\\tu\\t1\\t2\\n'\n"
+                        : std::string())
+            + "    echo 'end-of-updates'\n";
         std::ofstream(tlmgr)
             << "#!/bin/sh\n"
             << "echo \"$*\" >> '" << calls << "'\n"
-            << "case \"$1\" in\n"
-            << "  update) touch '" << updated << "'; exit 0 ;;\n"
-            << "  install)\n"
+            << "case \"$*\" in\n"
+            << "  '--machine-readable update --list --self')\n"
+            << listing << "    exit 0 ;;\n"
+            << "  'update --self'|'sudo update --self') touch '" << updated << "'; exit 0 ;;\n"
+            << "  install*)\n"
             << (outdated
                        ? "    [ -f '" + updated + "' ] && exit 0\n"
                                                   "    echo 'tlmgr itself needs to be updated.'\n"
@@ -183,7 +193,7 @@ TEST_F(OutdatedTlmgrTest, offersTheSelfUpdateThenInstalls)
     EXPECT_EQ(r.note.message, "updated tlmgr (tlmgr update --self), then installed enumitem");
     ASSERT_EQ(m_questions.size(), 1u);
     EXPECT_NE(m_questions[0].find("Run `tlmgr update --self` now?"), std::string::npos) << m_questions[0];
-    EXPECT_EQ(calls(), (std::vector<std::string> { "install --dry-run enumitem", "update --self", "install enumitem" }));
+    EXPECT_EQ(calls(), (std::vector<std::string> { "--machine-readable update --list --self", "update --self", "install enumitem" }));
 }
 
 TEST_F(OutdatedTlmgrTest, declinedUpdateSaysWhatToRun)
@@ -193,7 +203,7 @@ TEST_F(OutdatedTlmgrTest, declinedUpdateSaysWhatToRun)
     EXPECT_EQ(r.note.message,
         "tlmgr must update itself before it can install enumitem: "
         "run `sudo tlmgr update --self`, then build again");
-    EXPECT_EQ(calls(), (std::vector<std::string> { "install --dry-run enumitem" }));
+    EXPECT_EQ(calls(), (std::vector<std::string> { "--machine-readable update --list --self" }));
 }
 
 TEST_F(OutdatedTlmgrTest, withoutATerminalNothingIsAsked)
@@ -215,4 +225,25 @@ TEST_F(OutdatedTlmgrTest, otherInstallFailuresAreReportedAsBefore)
     EXPECT_FALSE(r.installed);
     EXPECT_TRUE(m_questions.empty());
     EXPECT_EQ(r.note.message, "tlmgr install enumitem failed (see its output above)");
+}
+
+TEST_F(OutdatedTlmgrTest, selfUpdatePendingAsksTheRepository)
+{
+    EXPECT_EQ(tlmgrSelfUpdatePending(), true);
+    writeTlmgr(false);
+    EXPECT_EQ(tlmgrSelfUpdatePending(), false);
+}
+
+TEST(SelfUpdateListing, readsThePendingUpdatesBetweenTheMarkers)
+{
+    // Real output from an up-to-date BasicTeX 2026.
+    EXPECT_EQ(parseSelfUpdateListing("location-url\thttps://mirror.example/tlnet\n"
+                                     "total-bytes\t0\nend-of-header\nend-of-updates\n"),
+        false);
+    EXPECT_EQ(parseSelfUpdateListing("total-bytes\t812\nend-of-header\n"
+                                     "texlive.infra\tu\t77000\t77450\t812\t-\t-\tupdate\n"
+                                     "end-of-updates\n"),
+        true);
+    EXPECT_EQ(parseSelfUpdateListing("tlmgr: cannot contact the repository\n"), std::nullopt);
+    EXPECT_EQ(parseSelfUpdateListing("end-of-header\ntruncated"), std::nullopt);
 }
