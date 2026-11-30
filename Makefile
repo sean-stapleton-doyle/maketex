@@ -23,7 +23,7 @@ CPP_FILES = find src include cli test \( -name '*.cpp' -o -name '*.h' \) -print0
 .DEFAULT_GOAL := build
 
 .PHONY: help configure build release install test test-unit test-integration test-e2e \
-        coverage format format-check clean tag-release
+        coverage format format-check clean tag-release fetch-realworld
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "; printf "\nUsage:\n  make <target> [VAR=value]\n\nTargets:\n"} \
@@ -35,7 +35,8 @@ help: ## Show available targets
 	@printf "  PREFIX             Install prefix for 'install' (default: %s)\n" "$(PREFIX)"
 	@printf "  SANITIZE           Sanitizers, e.g. address,undefined (default: empty)\n"
 	@printf "  VERSION            Release version for 'tag-release' (e.g. 0.2.0)\n"
-	@printf "  PUSH               Set PUSH=1 with 'tag-release' to push branch & tag\n\n"
+	@printf "  PUSH               Set PUSH=1 with 'tag-release' to push branch & tag\n"
+	@printf "  REALWORLD          Projects for 'fetch-realworld' (default: all; see scripts/fetch-realworld.sh --list)\n\n"
 
 configure: ## Configure the default CMake build tree
 	@if [ ! -f "$(BUILD_DIR)/CMakeCache.txt" ]; then \
@@ -96,6 +97,9 @@ format: ## Format all C++ sources with clang-format
 
 format-check: ## Verify formatting with clang-format (matches CI)
 	@$(CPP_FILES) | xargs -0 clang-format --dry-run --Werror
+
+fetch-realworld: ## Download pinned real-world LaTeX projects into testdata/realworld (gitignored; REALWORLD="a b" for a subset)
+	scripts/fetch-realworld.sh $(REALWORLD)
 
 clean: ## Remove build directories
 	rm -rf "$(BUILD_DIR)" "$(RELEASE_BUILD_DIR)" "$(COVERAGE_BUILD_DIR)" coverage.xml

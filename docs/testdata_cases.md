@@ -53,3 +53,25 @@ and checks the first diagnostic's category, file, and line.
 | `failures/warn-overfull-hbox` | pdflatex | 1 | Overfull `\hbox` | `Overfull \hbox (Xpt too wide) in paragraph at lines N--M` |
 | `failures/warn-undefined-citation` | pdflatex | 1 | Undefined citation | `LaTeX Warning: Citation 'nosuchkey2026' ... undefined` → category `undefined-citation`, key kept in message |
 | `failures/warn-package-warning` | pdflatex | 2 | Multi-line package warning | `Package hyperref Warning: ...` with `(hyperref)` continuations folded into one diagnostic |
+
+## Real-world projects
+
+`testdata/realworld.tsv` lists 13 published LaTeX projects (theses, books, and
+templates) for manual testing against real documents. They are not part of the
+test suite and are not committed: run
+
+```sh
+make fetch-realworld                           # all of them (~400 MB)
+make fetch-realworld REALWORLD="mimosis kaobook"   # a subset
+scripts/fetch-realworld.sh --list              # names, root files, and needs
+```
+
+to download them into `testdata/realworld/<name>` (gitignored). Each project is
+pinned to a commit in the manifest; to move one forward, change its commit and
+fetch again. Then build a project with `maketex <root>` from its directory.
+
+The `notes` column records each project's engine, tools, and setup needs
+(shell-escape, CJK fonts, Java for bib2gls, Inkscape) as declared by its own
+`latexmkrc` or Makefile, so a failure can be checked against what the project
+expects. These projects have their own licences, and several state none, so
+do not copy their files into the repository.
