@@ -109,6 +109,25 @@ TEST(DiagnosticExtractor, biberToolErrors)
     ASSERT_EQ(diags.size(), 1u);
     EXPECT_EQ(diags[0].severity, Diagnostic::Severity::Error);
     EXPECT_EQ(diags[0].message, "Cannot find file 'refs.bib'");
+    EXPECT_EQ(diags[0].category, "missing-file");
+    EXPECT_EQ(diags[0].missingFile, "refs.bib");
+    EXPECT_NE(diags[0].hint.find("\\addbibresource{refs.bib}"), std::string::npos);
+}
+
+TEST(DiagnosticExtractor, biberMissingDatabaseFoldsUnresolvedCitations)
+{
+    RunResult<ToolInvocation> result {
+        .invocation = ToolInvocation { .jobName = "main" },
+        .kind = InvokerKind::Biber,
+        .exitCode = 2,
+        .stdoutOutput = "ERROR - Cannot find 'refs.bib'!\n"
+                        "WARN - I didn't find a database entry for 'a'\n",
+    };
+
+    auto diags = diagnostics::extract(result);
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_EQ(diags[0].missingFile, "refs.bib");
+    EXPECT_NE(diags[0].hint.find("(1 citation is unresolved until then)"), std::string::npos);
 }
 
 // ── file:line: error markers (-file-line-error) ──────────────────────────────
@@ -512,6 +531,35 @@ TEST(DiagnosticExtractor, bibtexMissingDatabaseNamesTheFile)
     EXPECT_EQ(diags[0].category, "missing-file");
     EXPECT_EQ(diags[0].missingFile, "refs.bib");
     EXPECT_EQ(diags[0].file, "refs.bib");
+    EXPECT_EQ(diags[0].hint,
+        "\\bibliography{refs} names a file that does not exist: add refs.bib "
+        "beside your .tex file, or correct the name");
+}
+
+TEST(DiagnosticExtractor, bibtexMissingDatabaseFoldsUnresolvedCitations)
+{
+    auto diags = diagnostics::extract(bibtexResult(
+        "I couldn't open database file biblio.bib\n"
+        "---line 3 of file main.aux\n"
+        "I found no database files---while reading file main.aux\n"
+        "Warning--I didn't find a database entry for \"dtw\"\n"
+        "Warning--I didn't find a database entry for \"hmm1\"\n",
+        2));
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_EQ(diags[0].missingFile, "biblio.bib");
+    EXPECT_EQ(diags[0].hint,
+        "\\bibliography{biblio} names a file that does not exist: add biblio.bib "
+        "beside your .tex file, or correct the name "
+        "(2 citations are unresolved until then)");
+}
+
+TEST(DiagnosticExtractor, bibtexUnresolvedCitationsStayWhenDatabaseExists)
+{
+    auto diags = diagnostics::extract(bibtexResult(
+        "Warning--I didn't find a database entry for \"typo\"\n", 0));
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_EQ(diags[0].category, "undefined-citation");
+    EXPECT_TRUE(diags[0].hint.empty());
 }
 
 TEST(DiagnosticExtractor, bibtexMissingAuxIsNotGarbled)

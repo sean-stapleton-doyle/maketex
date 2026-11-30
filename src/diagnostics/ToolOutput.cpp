@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <regex>
 
 namespace maketex::diagnostics {
@@ -134,6 +135,52 @@ namespace {
         return d;
     }
 
+    bool isMissingDatabase(const Diagnostic& d)
+    {
+        return d.category == "missing-file" && d.missingFile.ends_with(".bib");
+    }
+
+    enum class BibCommand { Bibliography,
+        AddBibResource };
+
+    // A missing .bib makes every citation in it "not found". Those warnings
+    // are consequences, not separate problems: fold them into the error's
+    // hint so the cause is what the user sees.
+    void foldMissingDatabase(std::vector<Diagnostic>& diags, BibCommand command)
+    {
+        auto missing = std::ranges::find_if(diags, isMissingDatabase);
+        if (missing == diags.end())
+            return;
+        auto unresolved = std::erase_if(diags, [](const Diagnostic& d) {
+            return d.category == "undefined-citation";
+        });
+        missing = std::ranges::find_if(diags, isMissingDatabase);
+        const auto& file = missing->missingFile;
+        auto source = command == BibCommand::Bibliography
+            ? std::format("\\bibliography{{{}}}", file.substr(0, file.size() - 4))
+            : std::format("\\addbibresource{{{}}}", file);
+        missing->hint = std::format(
+            "{} names a file that does not exist: add {} beside your .tex file, "
+            "or correct the name",
+            source, file);
+        if (unresolved == 1)
+            missing->hint += " (1 citation is unresolved until then)";
+        else if (unresolved > 1)
+            missing->hint += std::format(" ({} citations are unresolved until then)", unresolved);
+    }
+
+    // biber: "Cannot find 'refs.bib'!" / "Cannot find file 'refs.bib'".
+    void tagBiberMissingDatabase(Diagnostic& d)
+    {
+        static const std::regex kCannotFind { R"(^Cannot find (?:file )?'([^']+\.bib)')" };
+        std::smatch m;
+        if (!std::regex_search(d.message, m, kCannotFind))
+            return;
+        d.category = "missing-file";
+        d.missingFile = m[1].str();
+        d.file = d.missingFile;
+    }
+
 } // namespace
 
 std::vector<Diagnostic> extractByLinePatterns(
@@ -191,6 +238,7 @@ std::vector<Diagnostic> extractBibtex(std::string_view output)
         std::erase_if(diags, [](const Diagnostic& d) {
             return d.message.starts_with("I found no database files");
         });
+    foldMissingDatabase(diags, BibCommand::Bibliography);
     return diags;
 }
 
@@ -204,10 +252,14 @@ std::vector<Diagnostic> extractToolOutput(InvokerKind kind, const std::string& o
             continue;
         auto diags = extractByLinePatterns(output, entry.patterns);
         // "I didn't find a database entry for 'key'" — keep key, tag category.
-        if (kind == InvokerKind::Biber)
-            for (auto& d : diags)
+        if (kind == InvokerKind::Biber) {
+            for (auto& d : diags) {
                 if (d.message.find("didn't find a database entry") != std::string::npos)
                     d.category = "undefined-citation";
+                tagBiberMissingDatabase(d);
+            }
+            foldMissingDatabase(diags, BibCommand::AddBibResource);
+        }
         return diags;
     }
     return { };
