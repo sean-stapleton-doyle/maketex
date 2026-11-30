@@ -4,6 +4,14 @@ project(maketex VERSION 1.1.1 LANGUAGES C CXX ASM)
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# MSVC has no C++26 dialect CMake can request (there is no /std:c++26), and
+# CMake rejects targets that ask for one. Ask for C++23 instead, built with
+# /std:c++latest: that enables everything MSVC implements, C++26 included.
+if(MSVC)
+    set(CMAKE_CXX_STANDARD 23)
+    set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "-std:c++latest")
+    set(CMAKE_CXX23_EXTENSION_COMPILE_OPTION "-std:c++latest")
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ── Options ───────────────────────────────────────────────────────────────────
@@ -101,13 +109,6 @@ endif()
 # An older CMake that doesn't know how to request this standard from the
 # compiler would silently build with the compiler's default (C++17 for GCC
 # 14 under Ubuntu 24.04's CMake 3.28). Fail loudly instead.
-#
-# MSVC is the exception: it has no /std:c++26 yet, so CMake has no flag for
-# it, but /std:c++latest enables the C++26 features MSVC implements.
-if(MSVC AND NOT CMAKE_CXX${CMAKE_CXX_STANDARD}_STANDARD_COMPILE_OPTION)
-    set(CMAKE_CXX${CMAKE_CXX_STANDARD}_STANDARD_COMPILE_OPTION "-std:c++latest")
-    set(CMAKE_CXX${CMAKE_CXX_STANDARD}_EXTENSION_COMPILE_OPTION "-std:c++latest")
-endif()
 if(NOT CMAKE_CXX${CMAKE_CXX_STANDARD}_STANDARD_COMPILE_OPTION)
     message(FATAL_ERROR
         "CMake ${CMAKE_VERSION} doesn't know how to enable C++${CMAKE_CXX_STANDARD} for "
