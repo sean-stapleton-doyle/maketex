@@ -5,9 +5,9 @@
 
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <regex>
 #include <string>
-#include <sys/stat.h>
 #include <system_error>
 #include <unordered_map>
 
@@ -29,19 +29,28 @@ public:
     void setIgnorePattern(std::string extension, std::regex pattern);
 
     // Returns the current FileState for path.
-    // Fast path: if stat() mtime+size match the stored state, reuses stored hash.
+    // Fast path: if the mtime+size from statFile() match the stored state, reuses stored hash.
     // Cold path: reads the file and calls hasher.hashFile() with any registered
     // ignore pattern for the file's extension.
     // Success cases include "file does not exist" — that returns
     // FileState::absent(path). The error channel carries system errors from
-    // stat/open (permission denied, I/O error, etc.).
+    // statFile/open (permission denied, I/O error, etc.).
     std::expected<FileState, std::error_code> snapshot(
         const std::filesystem::path& path) const;
 
-    // Nanosecond-resolution modification time as stored in FileState::mtime.
+    // What the fast path compares: the modification time in nanoseconds
+    // since the Unix epoch (as stored in FileState::mtime) and the size.
     // Whole-second granularity would let a same-size rewrite within one
     // second falsely hit the fast path and return a stale hash.
-    static int64_t modificationTimeNanos(const struct stat& st);
+    struct FileStat {
+        int64_t mtimeNanos = 0;
+        int64_t size = 0;
+    };
+
+    // The file's FileStat, nullopt when it does not exist, or the system
+    // error (permission denied, I/O error) from stat / GetFileAttributesExW.
+    static std::expected<std::optional<FileStat>, std::error_code> statFile(
+        const std::filesystem::path& path);
 
 private:
     const StateDatabase& m_db;

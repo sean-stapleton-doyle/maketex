@@ -153,7 +153,7 @@ unset(CMAKE_REQUIRED_FLAGS)
 add_library(maketex STATIC
     src/StateDatabase.cpp
     src/PathCodec.cpp
-    src/Process.cpp
+    $<IF:$<BOOL:${WIN32}>,src/ProcessWindows.cpp,src/ProcessPosix.cpp>
     src/ProcessRunner.cpp
     src/EngineBase.cpp
     src/ToolContext.cpp

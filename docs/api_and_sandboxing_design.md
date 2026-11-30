@@ -108,7 +108,7 @@ Add `bool inheritEnv = true` (and optional explicit `baseEnv`) to `Process` and
 strictly from `baseEnv` + `extraEnv` instead of copying the host `environ`.
 
 ### 3. Process-group teardown (`POSIX_SPAWN_SETPGROUP`)
-In [src/Process.cpp](../src/Process.cpp), place each spawned child in its own
+In [src/ProcessPosix.cpp](../src/ProcessPosix.cpp), place each spawned child in its own
 process group (`POSIX_SPAWN_SETPGROUP`, `pgroup = 0`) and signal `-m_pid` in
 `kill()` and `terminateAndReap()`. This guarantees that timeouts and
 cancellations reap TeX *and* any grandchild processes (`epstopdf`, `gs`,
