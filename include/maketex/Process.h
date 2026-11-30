@@ -2,11 +2,11 @@
 
 #include <chrono>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
-#include <sys/types.h>
 #include <utility>
 
 namespace maketex {
@@ -54,21 +54,20 @@ public:
 
     ~Process();
 
-    // Drains stdout and stderr via poll(), then waits for the process to exit.
+    // Drains stdout and stderr, then waits for the process to exit.
     // Call at most once; behaviour is undefined if called twice.
     ProcessResult wait(const WaitLimits& limits = { });
 
-    // Sends SIGTERM. Safe to call multiple times or before wait().
+    // Asks the process to stop (SIGTERM on POSIX). Safe to call multiple
+    // times or before wait().
     void kill() noexcept;
 
 private:
-    // SIGTERM, a grace period for cleanup, then SIGKILL; reaps the child.
-    // Returns its wait status.
-    int terminateAndReap() noexcept;
-
-    pid_t m_pid { -1 };
-    int m_stdoutFd { -1 };
-    int m_stderrFd { -1 };
+    // The platform's handles (a pid and pipe fds on POSIX), defined in
+    // ProcessPosix.cpp / ProcessWindows.cpp so no system header leaks here.
+    // Its destructor terminates and reaps a process wait() never collected.
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
 };
 
 } // namespace maketex

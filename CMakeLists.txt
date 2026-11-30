@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(maketex VERSION 1.1.1 LANGUAGES C CXX ASM)
+project(maketex VERSION 1.2.0 LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -153,7 +153,7 @@ unset(CMAKE_REQUIRED_FLAGS)
 add_library(maketex STATIC
     src/StateDatabase.cpp
     src/PathCodec.cpp
-    src/Process.cpp
+    $<IF:$<BOOL:${WIN32}>,src/ProcessWindows.cpp,src/ProcessPosix.cpp>
     src/ProcessRunner.cpp
     src/EngineBase.cpp
     src/ToolContext.cpp
@@ -295,7 +295,9 @@ if(MAKETEX_BUILD_TESTS)
 
     # End-to-end: run the real `maketex` binary (args, cwd, env, exit code,
     # output). Shares the fixture-copy helpers with the integration suite.
-    if(MAKETEX_BUILD_CLI)
+    # The harness drives the binary through forkpty and POSIX spawning; on
+    # Windows it waits for the Win32 Process.
+    if(MAKETEX_BUILD_CLI AND NOT WIN32)
         file(GLOB E2E_SOURCES CONFIGURE_DEPENDS test/e2e/*.cpp)
         add_executable(maketex_e2e_tests ${E2E_SOURCES}
             test/integration/FixtureHarness.cpp)

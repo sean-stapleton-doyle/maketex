@@ -15,7 +15,6 @@
 #include <sstream>
 #include <stop_token>
 #include <string>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 using maketex::cli::checksumFor;
@@ -420,7 +419,7 @@ TEST_F(UpdateCommandTest, failedReplaceLeavesNoStagingFile)
 
 TEST_F(UpdateCommandTest, unwritableDirectoryFailsBeforeDownloading)
 {
-    if (::geteuid() == 0)
+    if (maketex::test_utils::runningAsRoot())
         GTEST_SKIP() << "root can write anywhere";
     FakeUpdateEnv env(exe);
     publishRelease(env, "99.0.0", "new binary");

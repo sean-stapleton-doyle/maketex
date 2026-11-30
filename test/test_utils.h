@@ -17,7 +17,12 @@
 #include <string>
 #include <system_error>
 
+#ifdef _WIN32
+#include <process.h> // _getpid
+#include <stdlib.h> // _putenv_s
+#else
 #include <unistd.h>
+#endif
 
 namespace maketex::test_utils {
 
@@ -55,6 +60,23 @@ private:
     mutable int m_callCount = 0;
 };
 
+// Process-environment and identity helpers that read the same on POSIX and
+// Windows.
+#ifdef _WIN32
+inline constexpr char kPathListSeparator = ';';
+inline int processId() { return ::_getpid(); }
+inline void setEnv(const char* name, const std::string& value) { ::_putenv_s(name, value.c_str()); }
+inline void unsetEnv(const char* name) { ::_putenv_s(name, ""); }
+// Windows administrators are still bound by ACLs; nothing can write anywhere.
+inline bool runningAsRoot() { return false; }
+#else
+inline constexpr char kPathListSeparator = ':';
+inline int processId() { return static_cast<int>(::getpid()); }
+inline void setEnv(const char* name, const std::string& value) { ::setenv(name, value.c_str(), 1); }
+inline void unsetEnv(const char* name) { ::unsetenv(name); }
+inline bool runningAsRoot() { return ::geteuid() == 0; }
+#endif
+
 // A temp path unique to the running test: ctest runs every discovered test
 // in its own process, in parallel under -j, so a per-fixture name would let
 // one test's TearDown delete a sibling's files mid-run.
@@ -67,7 +89,7 @@ inline fs::path uniqueTempDir(const std::string& stem)
         name += '.';
         name += info->name();
     }
-    name += '-' + std::to_string(::getpid());
+    name += '-' + std::to_string(processId());
     return fs::temp_directory_path() / name;
 }
 

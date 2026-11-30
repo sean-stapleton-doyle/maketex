@@ -2,7 +2,11 @@
 
 #include "maketex/Build.h"
 
+#ifdef _WIN32
+#include <process.h> // _getpid
+#else
 #include <unistd.h>
+#endif
 
 #include <array>
 #include <chrono>
@@ -31,6 +35,52 @@ namespace {
         "TEXMFCONFIG",
     };
 
+#ifdef _WIN32
+    constexpr char kPathListSeparator = ';';
+
+    int processId() { return ::_getpid(); }
+
+    // Windows runs a file by its extension, never a permission bit: try
+    // the name as given, then with each PATHEXT extension (kpsewhich.exe).
+    std::optional<fs::path> executableIn(const fs::path& dir, std::string_view program,
+        const EnvLookup& lookup)
+    {
+        std::error_code ec;
+        fs::path named = dir / program;
+        if (named.has_extension() && fs::is_regular_file(named, ec))
+            return named;
+        std::string extensions = lookup("PATHEXT").value_or(".COM;.EXE;.BAT;.CMD");
+        std::string_view rest(extensions);
+        while (!rest.empty()) {
+            auto semi = rest.find(';');
+            if (auto ext = rest.substr(0, semi); !ext.empty()) {
+                fs::path candidate = named;
+                candidate += std::string(ext);
+                if (fs::is_regular_file(candidate, ec))
+                    return candidate;
+            }
+            if (semi == std::string_view::npos)
+                break;
+            rest.remove_prefix(semi + 1);
+        }
+        return std::nullopt;
+    }
+#else
+    constexpr char kPathListSeparator = ':';
+
+    int processId() { return static_cast<int>(::getpid()); }
+
+    std::optional<fs::path> executableIn(const fs::path& dir, std::string_view program,
+        const EnvLookup& /*lookup*/)
+    {
+        std::error_code ec;
+        fs::path candidate = dir / program;
+        if (fs::is_regular_file(candidate, ec) && ::access(candidate.c_str(), X_OK) == 0)
+            return candidate;
+        return std::nullopt;
+    }
+#endif
+
 } // namespace
 
 std::optional<fs::path> findOnPath(std::string_view program, const EnvLookup& env)
@@ -40,18 +90,14 @@ std::optional<fs::path> findOnPath(std::string_view program, const EnvLookup& en
     if (!pathEnv)
         return std::nullopt;
     std::string_view rest(*pathEnv);
-    std::error_code ec;
     while (!rest.empty()) {
-        auto colon = rest.find(':');
-        auto dir = rest.substr(0, colon);
-        if (!dir.empty()) {
-            fs::path candidate = fs::path(dir) / program;
-            if (fs::is_regular_file(candidate, ec) && ::access(candidate.c_str(), X_OK) == 0)
-                return candidate;
-        }
-        if (colon == std::string_view::npos)
+        auto separator = rest.find(kPathListSeparator);
+        if (auto dir = rest.substr(0, separator); !dir.empty())
+            if (auto found = executableIn(fs::path(dir), program, lookup))
+                return found;
+        if (separator == std::string_view::npos)
             break;
-        rest.remove_prefix(colon + 1);
+        rest.remove_prefix(separator + 1);
     }
     return std::nullopt;
 }
@@ -146,7 +192,7 @@ void writeRootsCache(const fs::path& cacheFile, std::string_view key,
     std::error_code ec;
     fs::create_directories(cacheFile.parent_path(), ec);
     fs::path tmp = cacheFile;
-    tmp += ".tmp-" + std::to_string(::getpid());
+    tmp += ".tmp-" + std::to_string(processId());
     {
         std::ofstream out(tmp);
         out << key << '\n';

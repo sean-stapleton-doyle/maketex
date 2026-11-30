@@ -3,7 +3,11 @@
 #include "maketex/Build.h"
 #include "maketex/build/TexSystemRoots.h"
 
+#ifdef _WIN32
+#include <process.h> // _getpid
+#else
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -124,7 +128,11 @@ std::vector<fs::path> publishArtifacts(const fs::path& outDir,
         // never a torn file. The temp name carries the pid so two processes
         // publishing at once never write the same temp file.
         fs::path tmp = dest;
+#ifdef _WIN32
+        tmp += ".maketex-tmp-" + std::to_string(::_getpid());
+#else
         tmp += ".maketex-tmp-" + std::to_string(::getpid());
+#endif
         // copy_file returns bool; rename (ec overload) returns void, so check
         // ec explicitly after the call.
         bool copied = fs::copy_file(src, tmp, fs::copy_options::overwrite_existing, ec);

@@ -57,8 +57,8 @@ public:
 };
 
 // Watches a fixed set of files for mtime/size/existence changes using native
-// OS file notifications (kqueue on macOS, inotify on Linux) with a periodic
-// stat fallback so save-to-rebuild latency is near-instant while remaining
+// OS file notifications (kqueue on macOS, inotify on Linux; polling alone
+// elsewhere, Windows included) with a periodic stat fallback so save-to-rebuild latency is near-instant while remaining
 // reliable on network filesystems or large watch sets.
 class FileWatcher : public IFileWatcher {
 public:

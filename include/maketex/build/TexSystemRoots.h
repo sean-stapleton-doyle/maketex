@@ -12,7 +12,8 @@
 namespace maketex::build {
 
 // Searches PATH (from env, defaulting to processEnv()) for an executable
-// regular file named program.
+// regular file named program. On Windows PATH is ';'-separated and a
+// program is found by its PATHEXT extensions (program.exe).
 std::optional<std::filesystem::path> findOnPath(
     std::string_view program, const EnvLookup& env = { });
 

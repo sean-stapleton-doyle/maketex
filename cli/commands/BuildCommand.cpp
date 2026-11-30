@@ -2,6 +2,7 @@
 
 #include "PackageHints.h"
 #include "PackageInstaller.h"
+#include "Platform.h"
 #include "render/GithubReport.h"
 #include "render/InlineReport.h"
 #include "render/JsonReport.h"
@@ -10,8 +11,6 @@
 #include <cstdlib>
 #include <exception>
 #include <iostream>
-
-#include <unistd.h>
 
 namespace maketex::cli {
 
@@ -40,11 +39,11 @@ namespace {
             return askOnTerminal(question);
         }
 
-        bool isStdoutTty() const override { return ::isatty(STDOUT_FILENO) == 1; }
+        bool isStdoutTty() const override { return stdoutIsTerminal(); }
 
         bool isInteractiveTty() const override
         {
-            return ::isatty(STDIN_FILENO) == 1 && ::isatty(STDERR_FILENO) == 1;
+            return stdinIsTerminal() && stderrIsTerminal();
         }
 
         bool hasNoColor() const override { return std::getenv("NO_COLOR") != nullptr; }

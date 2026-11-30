@@ -2,6 +2,7 @@
 
 #include "CliArgs.h"
 #include "PathUtil.h"
+#include "Platform.h"
 
 #include "maketex/Build.h"
 #include "maketex/Process.h"
@@ -12,12 +13,15 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <random>
 #include <system_error>
-#include <unistd.h>
 #include <vector>
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#endif
+#ifndef _WIN32
+#include <unistd.h> // mkdtemp
 #endif
 
 namespace fs = std::filesystem;
@@ -50,20 +54,24 @@ std::optional<ReleaseVersion> parseReleaseVersion(std::string_view text)
 
 std::optional<std::string> releaseTarget()
 {
+    // Release archives exist for macOS and Linux only; anywhere else there
+    // is nothing to download.
 #if defined(__APPLE__)
     constexpr std::string_view os = "macos";
 #elif defined(__linux__)
     constexpr std::string_view os = "linux";
 #else
-    return std::nullopt;
+    constexpr std::string_view os;
 #endif
 #if defined(__aarch64__) || defined(__arm64__)
     constexpr std::string_view arch = "arm64";
 #elif defined(__x86_64__)
     constexpr std::string_view arch = "x86_64";
 #else
-    return std::nullopt;
+    constexpr std::string_view arch;
 #endif
+    if (os.empty() || arch.empty())
+        return std::nullopt;
     return std::format("{}-{}", os, arch);
 }
 
@@ -115,10 +123,28 @@ namespace {
     public:
         explicit TempDir(const fs::path& parent)
         {
+#ifdef _WIN32
+            // No mkdtemp: a random name, created exclusively (create_directory
+            // is false when it already exists).
+            std::random_device random;
+            for (int attempt = 0; attempt < 100; ++attempt) {
+                auto candidate = parent / std::format(".maketex-update-{:08x}", random());
+                std::error_code ec;
+                if (fs::create_directory(candidate, ec)) {
+                    m_path = candidate;
+                    return;
+                }
+                if (ec)
+                    throw std::system_error(ec, "creating " + candidate.string());
+            }
+            throw std::system_error(std::make_error_code(std::errc::file_exists),
+                "no free update directory name in " + parent.string());
+#else
             auto tmpl = (parent / ".maketex-update-XXXXXX").string();
             if (::mkdtemp(tmpl.data()) == nullptr)
                 throw std::system_error(errno, std::generic_category(), "mkdtemp");
             m_path = tmpl;
+#endif
         }
         TempDir(const TempDir&) = delete;
         TempDir& operator=(const TempDir&) = delete;
@@ -300,7 +326,7 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
     if (!options.checkOnly) {
         if (managed)
             return fail(*managed);
-        if (::access(exe->parent_path().c_str(), W_OK) != 0)
+        if (!isWritableDirectory(exe->parent_path()))
             return fail(std::format("{} is not writable; rerun as `sudo maketex update`",
                 exe->parent_path().string()));
     }
