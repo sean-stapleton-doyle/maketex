@@ -4,6 +4,14 @@ project(maketex VERSION 1.2.0 LANGUAGES C CXX ASM)
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# MSVC has no C++26 dialect CMake can request (there is no /std:c++26), and
+# CMake rejects targets that ask for one. Ask for C++23 instead, built with
+# /std:c++latest: that enables everything MSVC implements, C++26 included.
+if(MSVC)
+    set(CMAKE_CXX_STANDARD 23)
+    set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "-std:c++latest")
+    set(CMAKE_CXX23_EXTENSION_COMPILE_OPTION "-std:c++latest")
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ── Options ───────────────────────────────────────────────────────────────────
@@ -89,6 +97,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(maketex_build_settings INTERFACE --coverage -O0)
         target_link_options(maketex_build_settings INTERFACE --coverage)
     endif()
+elseif(MSVC)
+    # Standard conformance (two-phase lookup, the new preprocessor, a truthful
+    # __cplusplus) and UTF-8 sources; without /utf-8 MSVC reads them in the
+    # system code page.
+    target_compile_options(maketex_build_settings INTERFACE
+        /W4 /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor)
 endif()
 
 # ── Toolchain probes ──────────────────────────────────────────────────────────

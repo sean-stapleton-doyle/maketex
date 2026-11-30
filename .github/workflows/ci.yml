@@ -293,6 +293,39 @@ jobs:
       - name: Unit tests
         run: ctest --test-dir build --label-exclude "integration|e2e" --output-on-failure -j 4
 
+  # Windows support is in progress: this job reports what does not build or
+  # pass yet without blocking pull requests. Drop continue-on-error once the
+  # port is complete.
+  windows:
+    runs-on: windows-2025
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache CPM sources
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cli/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-${{ runner.os }}-
+
+      # The default generator is the newest installed Visual Studio, which
+      # sets up MSVC itself (no developer-prompt action needed).
+      - name: Configure (MSVC)
+        env:
+          CPM_SOURCE_CACHE: ~/.cache/CPM
+        run: cmake -S . -B build -A x64
+
+      # MSBuild keeps compiling the other projects after one fails, so a
+      # single run lists every file that does not build yet.
+      - name: Build
+        run: cmake --build build --config Debug --parallel
+
+      - name: Unit tests
+        run: ctest --test-dir build -C Debug --label-exclude "integration|e2e" --output-on-failure -j 4
+
   format:
     runs-on: ubuntu-24.04
     steps:
