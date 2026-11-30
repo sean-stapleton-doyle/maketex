@@ -75,6 +75,85 @@ TEST_F(DocumentProbeTest, programMagicCommentWins)
     EXPECT_EQ(choice.reason, "% !TeX program");
 }
 
+TEST_F(DocumentProbeTest, texstudioCompileCommandNamesTheEngine)
+{
+    struct Case {
+        const char* comment;
+        EngineKind engine;
+    };
+    for (auto [comment, engine] : {
+             Case { "% !TeX TXS-program:compile = txs:///xelatex", EngineKind::XeLaTeX },
+             Case { "% !TeX TXS-program:compile = txs:///lualatex/[--shell-escape]", EngineKind::LuaLaTeX },
+             Case { "% !TeX TXS-program:compile = txs:///pdflatex", EngineKind::PdfLaTeX },
+             // SJTUThesis: TeXstudio's latexmk command with latexmk's flags.
+             Case { "% !TeX TXS-program:compile = txs:///latexmk/{-pdf} -xelatex", EngineKind::XeLaTeX },
+             Case { "% !TeX TXS-program:quick = txs:///latexmk/{} -pdflua", EngineKind::LuaLaTeX },
+             Case { "% !TeX TXS-program:compile = txs:///latexmk/{-pdfxe}", EngineKind::XeLaTeX },
+         }) {
+        auto tex = writeFile("main.tex", std::string(comment) + "\n\\documentclass{article}\n");
+        auto choice = detectEngine(tex);
+        EXPECT_EQ(choice.kind, engine) << comment;
+        EXPECT_EQ(choice.reason, "% !TeX TXS-program") << comment;
+    }
+}
+
+TEST_F(DocumentProbeTest, texstudioCommandsThatNameNoEngineAreIgnored)
+{
+    // A bibliography command, and a compile command with no engine in it.
+    auto tex = writeFile("main.tex",
+        "% !TeX TXS-program:bibliography = txs:///biber\n"
+        "% !TeX TXS-program:compile = txs:///latexmk/{-pdf}\n"
+        "\\documentclass{article}\n\\usepackage{fontspec}\n");
+    EXPECT_FALSE(readMagicComments(tex).program.has_value());
+    EXPECT_EQ(detectEngine(tex).reason, "loads fontspec");
+}
+
+TEST_F(DocumentProbeTest, programMagicCommentBeatsTexstudioCommand)
+{
+    auto tex = writeFile("main.tex",
+        "% !TeX TXS-program:compile = txs:///xelatex\n% !TeX program = lualatex\n");
+    auto choice = detectEngine(tex);
+    EXPECT_EQ(choice.kind, EngineKind::LuaLaTeX);
+    EXPECT_EQ(choice.reason, "% !TeX program");
+}
+
+TEST_F(DocumentProbeTest, packagesInsideEngineConditionalsDoNotPickTheEngine)
+{
+    // kaobook: polyglossia only when the engine already supports it.
+    auto kaobook = writeFile("kaobook.tex",
+        "\\documentclass{book}\n"
+        "\\ifxetexorluatex\n\t\\usepackage{polyglossia}\n\t\\setmainlanguage{english}\n"
+        "\\else\n\t\\usepackage[english]{babel}\n\\fi\n");
+    EXPECT_EQ(detectEngine(kaobook).kind, EngineKind::PdfLaTeX);
+
+    for (const char* test : { "\\iftutex", "\\ifxetex", "\\ifluatex", "\\ifXeTeX", "\\ifLuaTeX" }) {
+        auto tex = writeFile("main.tex", std::string("\\documentclass{article}\n") + test + "\\usepackage{fontspec}\\else\\usepackage[T1]{fontenc}\\fi\n");
+        EXPECT_EQ(detectEngine(tex).kind, EngineKind::PdfLaTeX) << test;
+    }
+    auto pdftex = writeFile("pdftex.tex",
+        "\\documentclass{article}\n\\ifPDFTeX\\usepackage[T1]{fontenc}\\else\\usepackage{luacode}\\fi\n");
+    EXPECT_EQ(detectEngine(pdftex).kind, EngineKind::PdfLaTeX);
+}
+
+TEST_F(DocumentProbeTest, engineConditionalsSkipNestedIfsAndKeepWhatFollows)
+{
+    auto tex = writeFile("main.tex",
+        "\\documentclass{article}\n"
+        "\\ifxetex\n\\ifdefined\\foo\\usepackage{luacode}\\fi\n\\usepackage{xeCJK}\n\\fi\n"
+        "\\usepackage{fontspec}\n");
+    auto choice = detectEngine(tex);
+    EXPECT_EQ(choice.kind, EngineKind::LuaLaTeX);
+    EXPECT_EQ(choice.reason, "loads fontspec");
+}
+
+TEST_F(DocumentProbeTest, similarlyNamedConditionalsStillCount)
+{
+    // \ifxetexfoo is not an engine test; what it guards still counts.
+    auto tex = writeFile("main.tex",
+        "\\documentclass{article}\n\\newif\\ifxetexfoo\n\\ifxetexfoo\\usepackage{luacode}\\fi\n");
+    EXPECT_EQ(detectEngine(tex).kind, EngineKind::LuaLaTeX);
+}
+
 TEST_F(DocumentProbeTest, magicCommentsTolerateSpellings)
 {
     auto tex = writeFile("main.tex",

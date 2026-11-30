@@ -21,6 +21,7 @@ column tracks whether the fixture has been created on disk.
 | `minted` | pdflatex | 1 | pygmentize | `-shell-escape` required; syntax highlighting via minted | Added |
 | `pythontex` | pdflatex | 2 | pythontex | Inline Python; generates aux files that trigger a rerun | Added |
 | `xelatex-fontspec` | xelatex | 1 | — | XeLaTeX engine + fontspec; engine selection | Added |
+| `xelatex-relative-image` | xelatex | 1 | xdvipdfmx | Image named `./figs/…`: xdvipdfmx must run where the engine ran | Added |
 | `lualatex-luacode` | lualatex | 1 | — | LuaLaTeX engine + inline Lua; third engine path | Added |
 
 ## Failure Cases

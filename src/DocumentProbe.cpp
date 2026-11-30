@@ -17,7 +17,7 @@ namespace {
     // Editors only look at the first lines for magic comments; so do we.
     constexpr int kMagicCommentLines = 20;
     // A preamble longer than this is not plausible; stop reading there.
-    constexpr std::size_t kMaxPreambleBytes = 256 * 1024;
+    constexpr std::size_t kMaxPreambleBytes = std::size_t { 256 } * 1024;
     constexpr int kMaxRootHops = 8;
 
     std::string lowercase(std::string_view s)
@@ -160,11 +160,79 @@ namespace {
         return false;
     }
 
+    // The engine a TeXstudio command runs: "txs:///xelatex", or latexmk with
+    // an engine flag ("txs:///latexmk/{-pdf} -xelatex", "{-pdfxe}").
+    std::optional<EngineKind> texstudioEngine(std::string_view command)
+    {
+        auto has = [&](std::string_view word) { return command.contains(word); };
+        if (has("xelatex") || has("-pdfxe"))
+            return EngineKind::XeLaTeX;
+        if (has("lualatex") || has("-pdflua"))
+            return EngineKind::LuaLaTeX;
+        if (has("pdflatex"))
+            return EngineKind::PdfLaTeX;
+        return std::nullopt;
+    }
+
+    // The letters of the control sequence whose backslash is at text[pos].
+    std::string_view controlWord(std::string_view text, std::size_t pos)
+    {
+        auto end = pos + 1;
+        while (end < text.size() && std::isalpha(static_cast<unsigned char>(text[end])))
+            ++end;
+        return text.substr(pos + 1, end - pos - 1);
+    }
+
+    // The preamble without its engine-test blocks (\ifxetex ... \fi and
+    // friends): a document that tests the engine already works under each,
+    // so what it loads there says nothing about which engine it needs.
+    std::string withoutEngineConditionals(std::string_view text)
+    {
+        constexpr std::array<std::string_view, 9> kEngineTests = { "ifxetex", "ifluatex",
+            "ifxetexorluatex", "iftutex", "ifXeTeX", "ifLuaTeX", "ifPDFTeX", "ifpdftex", "ifpdf" };
+        std::string out;
+        std::size_t i = 0;
+        while (i < text.size()) {
+            auto bs = text.find('\\', i);
+            if (bs == std::string_view::npos) {
+                out += text.substr(i);
+                break;
+            }
+            out += text.substr(i, bs - i);
+            auto word = controlWord(text, bs);
+            if (std::ranges::find(kEngineTests, word) == kEngineTests.end()) {
+                // A control symbol (\\, \{) is two characters; keep both.
+                auto len = word.empty() ? std::min<std::size_t>(2, text.size() - bs) : word.size() + 1;
+                out += text.substr(bs, len);
+                i = bs + len;
+                continue;
+            }
+            // Skip to the matching \fi. \newif\iffoo declares, not opens.
+            int depth = 1;
+            std::size_t j = bs + word.size() + 1;
+            while (depth > 0 && (j = text.find('\\', j)) != std::string_view::npos) {
+                auto inner = controlWord(text, j);
+                j += std::max<std::size_t>(inner.size(), 1) + 1;
+                if (inner == "newif") {
+                    if (j < text.size() && text[j] == '\\')
+                        j += controlWord(text, j).size() + 1;
+                } else if (inner == "fi") {
+                    --depth;
+                } else if (inner.starts_with("if")) {
+                    ++depth;
+                }
+            }
+            i = j == std::string_view::npos ? text.size() : j;
+        }
+        return out;
+    }
+
 } // namespace
 
 MagicComments readMagicComments(const fs::path& texFile)
 {
     MagicComments magic;
+    std::optional<EngineKind> texstudio;
     std::ifstream in(texFile);
     std::string line;
     for (int i = 0; i < kMagicCommentLines && std::getline(in, line); ++i) {
@@ -184,7 +252,16 @@ MagicComments readMagicComments(const fs::path& texFile)
             magic.root = (texFile.parent_path() / fs::path(value)).lexically_normal();
         } else if ((keyText == "tex program" || keyText == "tex ts-program") && !magic.program) {
             magic.program = parseEngineKind(lowercase(value));
+            if (magic.program)
+                magic.programComment = "% !TeX program";
+        } else if ((keyText == "tex txs-program:compile" || keyText == "tex txs-program:quick")
+            && !texstudio) {
+            texstudio = texstudioEngine(lowercase(value));
         }
+    }
+    if (!magic.program && texstudio) {
+        magic.program = texstudio;
+        magic.programComment = "% !TeX TXS-program";
     }
     return magic;
 }
@@ -220,21 +297,20 @@ std::vector<fs::path> findRootDocuments(const fs::path& dir)
 
 EngineChoice detectEngine(const fs::path& texFile)
 {
-    if (auto program = readMagicComments(texFile).program)
-        return { .kind = *program, .reason = "% !TeX program" };
+    if (auto magic = readMagicComments(texFile); magic.program)
+        return { .kind = *magic.program, .reason = magic.programComment };
 
     auto preamble = readPreamble(texFile);
-    std::set<std::string> packages;
-    addPackages(packages, preamble);
     // Shared preambles are commonly \input from a file next to the root.
     for (const auto& name : argumentsOf(preamble, "\\input")) {
         fs::path included = texFile.parent_path() / trim(name);
         if (!included.has_extension())
             included += ".tex";
-        auto nested = readPreamble(included);
-        addPackages(packages, nested);
-        preamble += nested;
+        preamble += readPreamble(included);
     }
+    preamble = withoutEngineConditionals(preamble);
+    std::set<std::string> packages;
+    addPackages(packages, preamble);
 
     constexpr std::array kLuaOnly = { "luacode", "luatexbase", "luaotfload",
         "luatextra", "luamplib", "luatexja", "luatexja-fontspec", "luacolor",

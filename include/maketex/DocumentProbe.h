@@ -18,7 +18,12 @@ struct MagicComments {
     // The root document named by "!TEX root", resolved against the file's
     // directory. Not checked for existence.
     std::optional<std::filesystem::path> root;
+    // From "!TeX program" (or "TS-program"), else from the engine a
+    // TeXstudio "TXS-program:compile" / ":quick" command runs.
     std::optional<EngineKind> program;
+    // The comment the program came from: "% !TeX program" or
+    // "% !TeX TXS-program". Empty when program is unset.
+    std::string programComment;
 };
 
 // Reads magic comments from the leading lines of texFile. Returns an empty

@@ -213,7 +213,10 @@ PackageLookup tlmgrLookup(fs::path cacheDir)
         // name on its own line ending in ':' followed by indented paths.
         // Anchor with '$' because --file takes a Perl regex: without it,
         // `/foo.sty` would match `/foo.sty.bak` or doc files first.
-        auto out = run({ "tlmgr", "search", "--global", "--file", "/" + file + "$" }, 12s);
+        // tlmgr picks a random CTAN mirror and downloads its package database
+        // on every search: ~2s usually, but a slow mirror can take 15s+.
+        // Answers are cached on disk, so the wait is paid once per file.
+        auto out = run({ "tlmgr", "search", "--global", "--file", "/" + file + "$" }, 30s);
         if (!out) {
             std::lock_guard lock(failedMutex);
             failedThisProcess.emplace(cacheFile, file);
@@ -264,18 +267,18 @@ bool isInstallable(const Diagnostic& d)
 
 void addInstallHints(std::vector<Diagnostic>& diagnostics)
 {
-    std::optional<TexDistribution> distro;
-    std::optional<PackageLookup> lookup;
+    // Detected on the first diagnostic that needs it: both cost a subprocess.
+    std::optional<std::pair<TexDistribution, PackageLookup>> tex;
     for (auto& d : diagnostics) {
         // A missing \input'd .tex file is the user's, not a package.
         if (!d.hint.empty() || !isInstallable(d))
             continue;
-        if (!distro) {
-            distro = detectDistribution();
-            lookup = *distro == TexDistribution::TexLive ? tlmgrLookup(userCacheDir())
-                                                         : PackageLookup { };
+        if (!tex) {
+            auto distro = detectDistribution();
+            tex.emplace(distro,
+                distro == TexDistribution::TexLive ? tlmgrLookup(userCacheDir()) : PackageLookup { });
         }
-        d.hint = installHint(d.missingFile, *distro, *lookup);
+        d.hint = installHint(d.missingFile, tex->first, tex->second);
     }
 }
 

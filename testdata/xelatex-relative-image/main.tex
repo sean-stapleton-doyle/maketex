@@ -1,0 +1,20 @@
+% Fixture: xelatex-relative-image
+%
+% Purpose: verify that xdvipdfmx finds images named by an explicit "./" path.
+% XeLaTeX resolves such a name against its working directory (the source
+% directory) and records it as written in the .xdv; kpathsea never searches
+% for "./" names, so xdvipdfmx must run from the same directory.
+%
+% Expected maketex behaviour:
+%   - Engine: xelatex
+%   - Passes: 1  (xelatex -no-pdf → xdvipdfmx)
+%   - Aux tools: xdvipdfmx (once)
+%   - Output: main.pdf
+
+\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+An image by explicit relative path:
+
+\includegraphics[width=2cm]{./figs/sample.png}
+\end{document}
