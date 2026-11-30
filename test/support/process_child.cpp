@@ -1,0 +1,71 @@
+// A child process for the Process tests that behaves the same on every
+// platform, so they need no /bin/sh, echo or dd (and so run on Windows).
+//
+//   process_child exit N          exit with status N
+//   process_child out TEXT        TEXT and a newline on stdout
+//   process_child err TEXT        TEXT and a newline on stderr
+//   process_child both OUT ERR    OUT on stdout, ERR on stderr
+//   process_child env NAME        the variable's value, or <unset>
+//   process_child bytes N         N zero bytes on stdout
+//   process_child stdin           copies stdin to stdout until EOF
+//   process_child sleep MS        sleeps, then exits 0
+//   process_child args A...       each argument as [A] on its own line
+//   process_child cwd             the working directory
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <thread>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+int main(int argc, char* argv[])
+{
+#ifdef _WIN32
+    // Bytes through unchanged: no \n -> \r\n on output.
+    ::_setmode(::_fileno(stdout), _O_BINARY);
+    ::_setmode(::_fileno(stderr), _O_BINARY);
+    ::_setmode(::_fileno(stdin), _O_BINARY);
+#endif
+    if (argc < 2)
+        return 64;
+    std::string_view cmd = argv[1];
+    auto arg = [&](int i) { return i < argc ? std::string(argv[i]) : std::string(); };
+
+    if (cmd == "exit")
+        return std::atoi(argv[2]);
+    if (cmd == "out") {
+        std::cout << arg(2) << "\n";
+    } else if (cmd == "err") {
+        std::cerr << arg(2) << "\n";
+    } else if (cmd == "both") {
+        std::cout << arg(2) << "\n"
+                  << std::flush;
+        std::cerr << arg(3) << "\n";
+    } else if (cmd == "env") {
+        const char* v = std::getenv(argv[2]);
+        std::cout << (v ? v : "<unset>") << "\n";
+    } else if (cmd == "bytes") {
+        std::string zeros(static_cast<size_t>(std::atol(argv[2])), '\0');
+        std::cout.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+    } else if (cmd == "stdin") {
+        std::cout << std::cin.rdbuf();
+    } else if (cmd == "sleep") {
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::atol(argv[2])));
+    } else if (cmd == "args") {
+        for (int i = 2; i < argc; ++i)
+            std::cout << "[" << argv[i] << "]\n";
+    } else if (cmd == "cwd") {
+        std::cout << std::filesystem::current_path().string() << "\n";
+    } else {
+        return 64;
+    }
+    return 0;
+}
