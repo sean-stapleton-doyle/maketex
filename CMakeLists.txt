@@ -89,6 +89,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(maketex_build_settings INTERFACE --coverage -O0)
         target_link_options(maketex_build_settings INTERFACE --coverage)
     endif()
+elseif(MSVC)
+    # Standard conformance (two-phase lookup, the new preprocessor, a truthful
+    # __cplusplus) and UTF-8 sources; without /utf-8 MSVC reads them in the
+    # system code page.
+    target_compile_options(maketex_build_settings INTERFACE
+        /W4 /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor)
 endif()
 
 # ── Toolchain probes ──────────────────────────────────────────────────────────
