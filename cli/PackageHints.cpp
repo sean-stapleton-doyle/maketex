@@ -267,18 +267,18 @@ bool isInstallable(const Diagnostic& d)
 
 void addInstallHints(std::vector<Diagnostic>& diagnostics)
 {
-    std::optional<TexDistribution> distro;
-    std::optional<PackageLookup> lookup;
+    // Detected on the first diagnostic that needs it: both cost a subprocess.
+    std::optional<std::pair<TexDistribution, PackageLookup>> tex;
     for (auto& d : diagnostics) {
         // A missing \input'd .tex file is the user's, not a package.
         if (!d.hint.empty() || !isInstallable(d))
             continue;
-        if (!distro) {
-            distro = detectDistribution();
-            lookup = *distro == TexDistribution::TexLive ? tlmgrLookup(userCacheDir())
-                                                         : PackageLookup { };
+        if (!tex) {
+            auto distro = detectDistribution();
+            tex.emplace(distro,
+                distro == TexDistribution::TexLive ? tlmgrLookup(userCacheDir()) : PackageLookup { });
         }
-        d.hint = installHint(d.missingFile, *distro, *lookup);
+        d.hint = installHint(d.missingFile, tex->first, tex->second);
     }
 }
 

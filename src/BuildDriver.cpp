@@ -281,6 +281,10 @@ void BuildDriver::recordToolFailure(DriverResult& result, driver::ToolPassOutcom
         result.lastError = "snapshot failed: " + outcome.snapshotError->message();
         return;
     }
+    if (!outcome.failure) {
+        result.lastError = outcome.failedToolName + " failed";
+        return;
+    }
     result.lastError = driver::failureMessage(outcome.failedToolName, *outcome.failure);
     result.diagnostics = diagnostics::extract(*outcome.failure);
 }

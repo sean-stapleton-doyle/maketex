@@ -17,7 +17,7 @@ namespace {
     // Editors only look at the first lines for magic comments; so do we.
     constexpr int kMagicCommentLines = 20;
     // A preamble longer than this is not plausible; stop reading there.
-    constexpr std::size_t kMaxPreambleBytes = 256 * 1024;
+    constexpr std::size_t kMaxPreambleBytes = std::size_t { 256 } * 1024;
     constexpr int kMaxRootHops = 8;
 
     std::string lowercase(std::string_view s)
