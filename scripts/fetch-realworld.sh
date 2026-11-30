@@ -24,7 +24,7 @@ entries() {
 }
 
 if [ "${1:-}" = "--list" ]; then
-    entries | awk -F '\t' '{ printf "%-30s %-34s %s\n", $1, $4, $6 }'
+    entries | awk -F '\t' '{ printf "%-30s %-34s %s%s\n", $1, $4, ($6 == "-" ? "" : $6 "; "), $7 }'
     exit 0
 fi
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
@@ -56,7 +56,7 @@ tab="$(printf '\t')"
 
 # Read from a file descriptor other than stdin so git cannot consume the list.
 entries >"$DEST/.manifest"
-while IFS="$tab" read -r name repo commit root sparse notes <&3; do
+while IFS="$tab" read -r name repo commit root sparse env notes <&3; do
     if ! selected "$name" "$@"; then
         continue
     fi
@@ -99,7 +99,11 @@ while IFS="$tab" read -r name repo commit root sparse notes <&3; do
         mv "$staging" "$dir"
     ); then
         echo "    $(du -sh "$dir" | cut -f1) in $dir"
-        echo "    build: maketex $root   ($notes)"
+        if [ "$env" = "-" ]; then
+            echo "    build: maketex $root   ($notes)"
+        else
+            echo "    build: $env maketex $root   ($notes)"
+        fi
     else
         rm -rf "$staging"
         failed="$failed $name"
