@@ -1,9 +1,71 @@
 #include "SignalStop.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <cstdlib>
+#else
 #include <pthread.h>
 #include <unistd.h>
+#endif
 
 namespace maketex::cli {
+
+void SignalStop::deliver(int sig)
+{
+    if (m_signal.exchange(sig) != 0)
+        std::_Exit(128 + sig); // the second signal: stop waiting
+    m_source.request_stop();
+}
+
+#ifdef _WIN32
+
+namespace {
+
+    // The console handler is process-wide and takes no context.
+    std::atomic<SignalStop*> g_active { nullptr };
+
+} // namespace
+
+int __stdcall SignalStop::onConsoleEvent(unsigned long event)
+{
+    SignalStop* self = g_active.load();
+    if (!self)
+        return FALSE;
+    switch (event) {
+    case CTRL_C_EVENT:
+    case CTRL_BREAK_EVENT:
+        self->deliver(SIGINT);
+        return TRUE;
+    case CTRL_CLOSE_EVENT:
+        // Windows ends the process once this returns; the stop request
+        // lets the running build stop its tool first.
+        self->deliver(SIGTERM);
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+SignalStop::SignalStop()
+{
+    g_active = this;
+    ::SetConsoleCtrlHandler(&SignalStop::onConsoleEvent, TRUE);
+}
+
+SignalStop::~SignalStop()
+{
+    ::SetConsoleCtrlHandler(&SignalStop::onConsoleEvent, FALSE);
+    g_active = nullptr;
+}
+
+#else
 
 namespace {
 
@@ -34,9 +96,7 @@ SignalStop::SignalStop()
                     return;
                 continue;
             }
-            if (m_signal.exchange(sig) != 0)
-                ::_exit(128 + sig); // the second signal: stop waiting
-            m_source.request_stop();
+            deliver(sig);
         }
     });
 }
@@ -48,5 +108,7 @@ SignalStop::~SignalStop()
     m_thread.join();
     ::pthread_sigmask(SIG_SETMASK, &m_previous, nullptr);
 }
+
+#endif
 
 } // namespace maketex::cli

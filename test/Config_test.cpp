@@ -185,10 +185,10 @@ TEST_F(FindConfigFileTest, neverReadsTheHomeDirectory)
     std::ofstream(m_dir / "home" / "maketex.toml") << "main = \"other.tex\"\n";
     const char* savedHome = std::getenv("HOME");
     std::string saved = savedHome ? savedHome : "";
-    ::setenv("HOME", (m_dir / "home").c_str(), 1);
+    maketex::test_utils::setEnv("HOME", (m_dir / "home").string());
 
     auto found = findConfigFile(m_dir / "home" / "paper");
-    ::setenv("HOME", saved.c_str(), 1);
+    maketex::test_utils::setEnv("HOME", saved);
 
     EXPECT_FALSE(found.has_value());
 }

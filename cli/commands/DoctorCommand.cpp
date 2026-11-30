@@ -3,6 +3,7 @@
 #include "PackageHints.h"
 #include "PackageInstaller.h"
 #include "PathUtil.h"
+#include "Platform.h"
 
 #include "maketex/DocumentProbe.h"
 #include "maketex/Process.h"
@@ -14,7 +15,6 @@
 #include <iostream>
 #include <set>
 #include <string_view>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -159,7 +159,7 @@ namespace {
 
         bool isInteractive() const override
         {
-            return ::isatty(STDIN_FILENO) == 1 && ::isatty(STDERR_FILENO) == 1;
+            return stdinIsTerminal() && stderrIsTerminal();
         }
 
         std::ostream& out() override { return std::cout; }

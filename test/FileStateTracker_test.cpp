@@ -19,7 +19,6 @@ using maketex::Blake3Hasher;
 using maketex::FileState;
 using maketex::FileStateTracker;
 using maketex::Hash;
-using maketex::IFileHasher;
 using maketex::StateDatabase;
 
 namespace fs = std::filesystem;

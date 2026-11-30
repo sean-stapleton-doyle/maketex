@@ -23,6 +23,12 @@ namespace maketex {
 
 namespace {
 
+    // poll's revents is a short and its masks are ints: test them unsigned.
+    bool hasEvent(short revents, int mask)
+    {
+        return (static_cast<unsigned>(static_cast<unsigned short>(revents)) & static_cast<unsigned>(mask)) != 0;
+    }
+
     // Closes a raw fd on scope exit.
     // Replace with std::scope_exit once Apple's libc++ ships it (C++26).
     struct FdGuard {
@@ -115,13 +121,14 @@ Process::Process(std::span<const std::string> argv,
     for (int sig : { SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGUSR1 })
         sigaddset(&defaults, sig);
     posix_spawnattr_setsigdefault(&attr, &defaults);
-    short flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+    // The flag macros are plain ints; combine them unsigned.
+    auto flags = static_cast<unsigned>(POSIX_SPAWN_SETSIGMASK) | static_cast<unsigned>(POSIX_SPAWN_SETSIGDEF);
 #ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
     // macOS: the child gets only the descriptors set up above, never one
     // the parent happens to hold (the state database, a watched file).
-    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+    flags |= static_cast<unsigned>(POSIX_SPAWN_CLOEXEC_DEFAULT);
 #endif
-    posix_spawnattr_setflags(&attr, flags);
+    posix_spawnattr_setflags(&attr, static_cast<short>(flags));
 
     std::vector<char*> cargv;
     cargv.reserve(argv.size() + 1);
@@ -260,13 +267,13 @@ ProcessResult Process::wait(const WaitLimits& limits)
         for (int i = 0; i < 2; ++i) {
             if (fds[i].fd < 0)
                 continue;
-            if (fds[i].revents & (POLLIN | POLLHUP)) {
+            if (hasEvent(fds[i].revents, POLLIN | POLLHUP)) {
                 ssize_t r = ::read(fds[i].fd, buf.data(), buf.size());
                 if (r > 0)
                     bufs[i]->append(buf.data(), static_cast<size_t>(r));
                 else if (r == 0 || errno != EINTR)
                     closeEnd(i); // EOF, or a real read error
-            } else if (fds[i].revents & (POLLERR | POLLNVAL)) {
+            } else if (hasEvent(fds[i].revents, POLLERR | POLLNVAL)) {
                 closeEnd(i);
             }
         }

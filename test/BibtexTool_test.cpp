@@ -93,10 +93,10 @@ TEST_F(BibtexToolTest, outputIsTheBbl)
 
 TEST(ToolSearchEnvTest, prependsDocumentDirToExistingValue)
 {
-    ::setenv("BIBINPUTS", "/home/me/bib:", 1);
-    ::unsetenv("BSTINPUTS");
+    maketex::test_utils::setEnv("BIBINPUTS", "/home/me/bib:");
+    maketex::test_utils::unsetEnv("BSTINPUTS");
     auto env = maketex::toolSearchEnv("/doc");
-    ::unsetenv("BIBINPUTS");
+    maketex::test_utils::unsetEnv("BIBINPUTS");
 
     auto value = [&](const std::string& name) {
         for (const auto& [k, v] : env)

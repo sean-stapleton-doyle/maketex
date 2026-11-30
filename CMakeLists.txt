@@ -295,7 +295,9 @@ if(MAKETEX_BUILD_TESTS)
 
     # End-to-end: run the real `maketex` binary (args, cwd, env, exit code,
     # output). Shares the fixture-copy helpers with the integration suite.
-    if(MAKETEX_BUILD_CLI)
+    # The harness drives the binary through forkpty and POSIX spawning; on
+    # Windows it waits for the Win32 Process.
+    if(MAKETEX_BUILD_CLI AND NOT WIN32)
         file(GLOB E2E_SOURCES CONFIGURE_DEPENDS test/e2e/*.cpp)
         add_executable(maketex_e2e_tests ${E2E_SOURCES}
             test/integration/FixtureHarness.cpp)

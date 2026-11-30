@@ -1,0 +1,22 @@
+#pragma once
+
+#include <filesystem>
+
+namespace maketex::cli {
+
+// The handful of operating-system questions the CLI asks, answered the
+// same way on POSIX and Windows.
+
+// Whether a standard stream is attached to a terminal (a console on
+// Windows), not a pipe or file.
+bool stdinIsTerminal();
+bool stdoutIsTerminal();
+bool stderrIsTerminal();
+
+// Whether this process may create files in dir. On Windows permissions are
+// ACLs that no mode-bit check sees, so this tries creating a file.
+bool isWritableDirectory(const std::filesystem::path& dir);
+
+int processId();
+
+} // namespace maketex::cli
