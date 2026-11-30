@@ -7,13 +7,17 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
+#include <vector>
 
 using maketex::Diagnostic;
 using maketex::cli::InstallCapability;
 using maketex::cli::installCapability;
+using maketex::cli::InstallPolicy;
 using maketex::cli::PackageLookup;
 using maketex::cli::planInstall;
+using maketex::cli::recoverFailedInstall;
 using maketex::cli::TexDistribution;
 namespace fs = std::filesystem;
 
@@ -108,4 +112,107 @@ TEST_F(FakeTexTreeTest, rootOwnedTreeNeedsATerminalForSudo)
     auto noTerminal = installCapability(TexDistribution::TexLive, false);
     EXPECT_EQ(noTerminal.access, InstallCapability::Access::Unavailable);
     EXPECT_NE(noTerminal.reason.find("chown"), std::string::npos) << noTerminal.reason;
+}
+
+// ── tlmgr that must update itself first ──────────────────────────────────────
+// A TeX Live older than its package repository: tlmgr refuses every install
+// ("tlmgr itself needs to be updated") until `tlmgr update --self` runs.
+
+namespace {
+
+class OutdatedTlmgrTest : public FakeTexTreeTest {
+protected:
+    void SetUp() override
+    {
+        FakeTexTreeTest::SetUp();
+        writeTlmgr(true);
+    }
+
+    // outdated: refuse installs until `update --self` has run; otherwise
+    // fail every install for an unrelated reason.
+    void writeTlmgr(bool outdated)
+    {
+        auto tlmgr = m_dir / "bin" / "tlmgr";
+        auto updated = (m_dir / "updated").string();
+        auto calls = (m_dir / "calls").string();
+        std::ofstream(tlmgr)
+            << "#!/bin/sh\n"
+            << "echo \"$*\" >> '" << calls << "'\n"
+            << "case \"$1\" in\n"
+            << "  update) touch '" << updated << "'; exit 0 ;;\n"
+            << "  install)\n"
+            << (outdated
+                       ? "    [ -f '" + updated + "' ] && exit 0\n"
+                                                  "    echo 'tlmgr itself needs to be updated.'\n"
+                       : std::string("    echo 'cannot reach the repository'\n"))
+            << "    exit 1 ;;\n"
+            << "esac\n";
+        fs::permissions(tlmgr, fs::perms::owner_all);
+    }
+
+    std::vector<std::string> calls() const
+    {
+        std::ifstream in(m_dir / "calls");
+        std::vector<std::string> lines;
+        for (std::string line; std::getline(in, line);)
+            lines.push_back(line);
+        return lines;
+    }
+
+    InstallPolicy policy(bool answer)
+    {
+        return InstallPolicy {
+            .interactive = true,
+            .confirm = [this, answer](const std::string& q) {
+                m_questions.push_back(q);
+                return answer;
+            },
+        };
+    }
+
+    std::vector<std::string> m_questions;
+    std::ostringstream m_log;
+};
+
+} // namespace
+
+TEST_F(OutdatedTlmgrTest, offersTheSelfUpdateThenInstalls)
+{
+    auto r = recoverFailedInstall({ "enumitem" }, InstallCapability::Access::Direct, policy(true), m_log);
+    EXPECT_TRUE(r.installed);
+    EXPECT_EQ(r.note.message, "updated tlmgr (tlmgr update --self), then installed enumitem");
+    ASSERT_EQ(m_questions.size(), 1u);
+    EXPECT_NE(m_questions[0].find("Run `tlmgr update --self` now?"), std::string::npos) << m_questions[0];
+    EXPECT_EQ(calls(), (std::vector<std::string> { "install --dry-run enumitem", "update --self", "install enumitem" }));
+}
+
+TEST_F(OutdatedTlmgrTest, declinedUpdateSaysWhatToRun)
+{
+    auto r = recoverFailedInstall({ "enumitem" }, InstallCapability::Access::Sudo, policy(false), m_log);
+    EXPECT_FALSE(r.installed);
+    EXPECT_EQ(r.note.message,
+        "tlmgr must update itself before it can install enumitem: "
+        "run `sudo tlmgr update --self`, then build again");
+    EXPECT_EQ(calls(), (std::vector<std::string> { "install --dry-run enumitem" }));
+}
+
+TEST_F(OutdatedTlmgrTest, withoutATerminalNothingIsAsked)
+{
+    auto quiet = policy(true);
+    quiet.interactive = false;
+    auto r = recoverFailedInstall({ "enumitem", "xcolor" }, InstallCapability::Access::Direct, quiet, m_log);
+    EXPECT_FALSE(r.installed);
+    EXPECT_TRUE(m_questions.empty());
+    EXPECT_EQ(r.note.message,
+        "tlmgr must update itself before it can install enumitem xcolor: "
+        "run `tlmgr update --self`, then build again");
+}
+
+TEST_F(OutdatedTlmgrTest, otherInstallFailuresAreReportedAsBefore)
+{
+    writeTlmgr(false);
+    auto r = recoverFailedInstall({ "enumitem" }, InstallCapability::Access::Direct, policy(true), m_log);
+    EXPECT_FALSE(r.installed);
+    EXPECT_TRUE(m_questions.empty());
+    EXPECT_EQ(r.note.message, "tlmgr install enumitem failed (see its output above)");
 }

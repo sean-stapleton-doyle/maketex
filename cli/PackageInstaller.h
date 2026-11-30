@@ -56,6 +56,17 @@ struct InstallPolicy {
     std::function<bool(const std::string& question)> confirm;
 };
 
+// After `tlmgr install packages` failed: when tlmgr refused because it must
+// update itself first (a TeX Live older than its package repository), offer
+// `tlmgr update --self` on an interactive terminal and retry the install.
+// `note` says what happened, for the build's diagnostics.
+struct InstallRecovery {
+    bool installed = false;
+    Diagnostic note;
+};
+InstallRecovery recoverFailedInstall(const std::vector<std::string>& packages,
+    InstallCapability::Access access, const InstallPolicy& policy, std::ostream& log);
+
 // Asks `question [Y/n]` on stderr and reads the answer from stdin; an
 // empty answer is yes.
 bool askOnTerminal(const std::string& question);

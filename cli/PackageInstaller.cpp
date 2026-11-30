@@ -58,7 +58,7 @@ namespace {
                     if (!found.contains(f) && !fs::is_regular_file(docDir / f, ec))
                         missing.push_back({ .category = "missing-file", .missingFile = f });
                 }
-            } catch (const std::system_error&) {
+            } catch (const std::system_error&) { // NOLINT(bugprone-empty-catch)
                 // kpsewhich unavailable; rely on the engine's own diagnostic.
             }
         }
@@ -189,6 +189,78 @@ bool installPackages(const std::vector<std::string>& packages,
     }
 }
 
+namespace {
+
+    // tlmgr refuses every install while it is older than the repository it
+    // installs from. An unprivileged dry run reports that without sudo (the
+    // real install ran under sudo, straight on the terminal, so its output
+    // never reached us).
+    bool tlmgrNeedsSelfUpdate(const std::vector<std::string>& packages)
+    {
+        std::vector<std::string> args { "tlmgr", "install", "--dry-run" };
+        args.insert(args.end(), packages.begin(), packages.end());
+        try {
+            auto r = Process(args).wait({ .timeout = std::chrono::minutes(2) });
+            return (r.stdoutOutput + r.stderrOutput).contains("tlmgr itself needs to be updated");
+        } catch (const std::system_error&) {
+            return false;
+        }
+    }
+
+    bool updateTlmgr(InstallCapability::Access access, std::ostream& log)
+    {
+        std::vector<std::string> args;
+        if (access == InstallCapability::Access::Sudo)
+            args.emplace_back("sudo");
+        args.insert(args.end(), { "tlmgr", "update", "--self" });
+        log << "maketex: updating tlmgr (" << joined(args) << ")\n";
+        log.flush();
+        if (access == InstallCapability::Access::Sudo)
+            return runOnTerminal(args) == 0;
+        try {
+            auto r = Process(args).wait({ .timeout = std::chrono::minutes(10) });
+            if (r.exitCode != 0)
+                log << r.stdoutOutput << r.stderrOutput;
+            return r.exitCode == 0;
+        } catch (const std::system_error& e) {
+            log << "maketex: cannot run tlmgr: " << e.what() << "\n";
+            return false;
+        }
+    }
+
+    Diagnostic installNote(std::string message)
+    {
+        return Diagnostic {
+            .severity = Diagnostic::Severity::Info,
+            .message = std::move(message),
+            .category = "install",
+        };
+    }
+
+} // namespace
+
+InstallRecovery recoverFailedInstall(const std::vector<std::string>& packages,
+    InstallCapability::Access access, const InstallPolicy& policy, std::ostream& log)
+{
+    if (!tlmgrNeedsSelfUpdate(packages))
+        return { .note = installNote(std::format(
+                     "tlmgr install {} failed (see its output above)", joined(packages))) };
+
+    const std::string update = access == InstallCapability::Access::Sudo
+        ? "sudo tlmgr update --self"
+        : "tlmgr update --self";
+    if (policy.interactive && policy.confirm
+        && policy.confirm(std::format("maketex: tlmgr must update itself before it can install "
+                                      "packages. Run `{}` now?",
+            update))
+        && updateTlmgr(access, log) && installPackages(packages, access, log))
+        return { .installed = true,
+            .note = installNote(std::format("updated tlmgr ({}), then installed {}", update, joined(packages))) };
+    return { .note = installNote(std::format(
+                 "tlmgr must update itself before it can install {}: run `{}`, then build again",
+                 joined(packages), update)) };
+}
+
 bool askOnTerminal(const std::string& question)
 {
     std::cerr << question << " [Y/n] " << std::flush;
@@ -267,11 +339,10 @@ BuildResult buildInstallingMissing(const BuildOptions& options, const InstallPol
         for (const auto& p : plan.packages)
             attempted.insert(p);
         if (!installPackages(plan.packages, capability->access, log)) {
-            notes.push_back(Diagnostic {
-                .severity = Diagnostic::Severity::Info,
-                .message = std::format("tlmgr install {} failed (see its output above)", joined(plan.packages)),
-                .category = "install",
-            });
+            auto recovery = recoverFailedInstall(plan.packages, capability->access, policy, log);
+            notes.push_back(std::move(recovery.note));
+            if (recovery.installed)
+                continue;
             break;
         }
         notes.push_back(Diagnostic {
