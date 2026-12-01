@@ -17,6 +17,11 @@
 #include <thread>
 #include <vector>
 
+#ifndef _WIN32
+#include <csignal>
+#include <sys/types.h>
+#endif
+
 using maketex::Process;
 namespace fs = std::filesystem;
 
@@ -179,6 +184,69 @@ TEST(Process, cleanEnvironmentWithNoVariablesStillRuns)
     EXPECT_EQ(r.exitCode, 0);
     EXPECT_EQ(r.stdoutOutput, "<unset>\n");
 }
+
+#ifndef _WIN32
+namespace {
+
+// Gone, or dead and waiting to be reaped. A killed orphan is reparented to
+// PID 1, and in a container whose PID 1 never reaps (GitHub's job
+// containers run `tail -f /dev/null`) it stays a zombie, which kill(pid, 0)
+// still finds.
+bool processStopped(pid_t pid)
+{
+    if (::kill(pid, 0) != 0)
+        return true;
+#ifdef __linux__
+    std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+    std::string line;
+    std::getline(stat, line);
+    auto close = line.rfind(')'); // the command name may hold spaces
+    return close != std::string::npos && close + 2 < line.size() && line[close + 2] == 'Z';
+#else
+    return false;
+#endif
+}
+
+} // namespace
+
+TEST(ProcessTest, timeoutAlsoStopsWhatTheProcessStarted)
+{
+    // TeX's shell-escape commands (epstopdf, gs, pygmentize) must not
+    // outlive a timed-out build. The shell prints its background child's
+    // pid, then waits on it.
+    using namespace std::chrono_literals;
+    std::vector<std::string> args { "/bin/sh", "-c", "sleep 30 & echo $!; wait" };
+    auto r = Process(args).wait({ .timeout = 500ms });
+    ASSERT_TRUE(r.timedOut);
+    const pid_t grandchild = std::stoi(r.stdoutOutput);
+
+    auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!processStopped(grandchild) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(20ms);
+    EXPECT_TRUE(processStopped(grandchild)) << "grandchild " << grandchild << " survived";
+}
+
+TEST(ProcessTest, cancellationKillsAGroupThatIgnoresSigterm)
+{
+    // The shell and its sleep both ignore SIGTERM, so only the SIGKILL
+    // after the grace period stops them.
+    using namespace std::chrono_literals;
+    std::vector<std::string> args { "/bin/sh", "-c", "trap '' TERM; sleep 30 & echo $!; wait" };
+    Process p(args);
+    std::stop_source stop;
+    std::jthread canceller([&] {
+        std::this_thread::sleep_for(300ms);
+        stop.request_stop();
+    });
+    auto r = p.wait({ .stop = stop.get_token() });
+    ASSERT_TRUE(r.cancelled);
+    const pid_t grandchild = std::stoi(r.stdoutOutput);
+    auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!processStopped(grandchild) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(20ms);
+    EXPECT_TRUE(processStopped(grandchild)) << "grandchild " << grandchild << " survived";
+}
+#endif
 
 TEST(ProcessTest, timeoutKillsAHungProcess)
 {
