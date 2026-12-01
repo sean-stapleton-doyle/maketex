@@ -249,16 +249,100 @@ to `BuildDriver`.
 }
 ```
 
-### Workspace & Cache Lifecycle
-- Each project gets an isolated directory `/var/lib/maketex-api/projects/<id>/`
-  with its own `.maketex/` subdirectory holding `.maketex.db`, `.aux`/`.bbl`,
-  and precompiled `.fmt` preamble caches.
-- Keeping `.maketex/` warm between edits is what delivers sub-second live
-  previews — paired with an LRU background reaper that cleans `.maketex/` for
-  projects idle longer than N days to cap storage growth.
-- Because `StateDatabase` stores paths **relative to `projectRoot`**, moving or
-  restoring a project workspace (e.g. from object storage to an ephemeral compile
-  node) preserves incremental cache hits automatically.
+---
+
+## Workspace Lifecycle & Warm Starts
+
+The usual session is a person editing one document for an hour or so and
+then leaving. The first compile of that session, and the first after a
+break, should be as fast as the hundredth. This section is about what has
+to exist for that, and who keeps it.
+
+### What "warm" means
+
+With bwrap or nsjail, a sandbox is created per program and costs about
+5–15 ms, so there is no box to keep alive. What is slow when cold is the
+state around it:
+
+| State | Cold cost | Scope |
+|---|---|---|
+| The project's `.maketex/`: `.maketex.db`, `.aux`/`.bbl`, the precompiled preamble `.fmt` | A full multi-pass rebuild instead of one incremental pass | Per project, writable |
+| luaotfload's font database and other `TEXMFVAR` caches | Seconds to minutes on a first LuaLaTeX run | Shared, read-only |
+| TeX Live's files in the page cache | Slower first passes | The host |
+| A gVisor or Firecracker sandbox (Layer 3 only) | Hundreds of milliseconds to boot | Per session |
+
+Warm therefore means: the project's workspace is on local disk with its
+`.maketex/` intact, and the shared caches were built before anyone
+arrived.
+
+### Keep it out of the runner
+
+The sandbox runner stays stateless: given a launch spec and a workspace,
+it runs one program. Warmth is a separate **workspace lifecycle** layer
+above it that decides what exists when a build arrives. The runner only
+sees what a lease hands it:
+
+```
+Workspace lifecycle (policy)                 Sandbox runner (stateless)
+  acquire(projectId) -> Lease                 run(spec, lease.workspace, lease.profile)
+    restores the workspace, starts warm-up      bwrap: workspace at /work,
+  release on disconnect, then idle timers       shared caches mounted read-only
+  evicts cold workspaces to object storage
+```
+
+The runner never decides whether a workspace exists or should be kept,
+and the lifecycle never knows how programs are isolated. Moving from bwrap
+to microVMs changes what a lease holds, not the policy.
+
+### Building shared caches into the image
+
+luaotfload's font names database, font maps and format files are built
+when the image is built and mounted read-only into every sandbox
+(`TEXMFVAR` pointing at a writable per-session overlay for anything
+genuinely new). No user pays for building them, and no tenant can write
+into what another reads. This is the largest single win and costs nothing
+at runtime.
+
+### Three states per project
+
+| State | When | Where the workspace is | A build |
+|---|---|---|---|
+| **Hot** | An editor is connected | Local disk | Runs at once, incrementally |
+| **Warm** | Everyone disconnected, idle less than the warm timeout | Local disk | Still incremental: someone back from lunch waits for one pass |
+| **Cold** | Idle past the warm timeout | Object storage, including `.maketex/` | Restored first, then incremental |
+
+- **The disconnect is the signal.** Closing the editor closes its
+  WebSocket, which starts the idle timer; gaps between compiles say little,
+  since people read and think between saves. Starting values: hot to warm
+  after 30–60 minutes without a connection, warm to cold after a day.
+  Phase 4's metrics should replace these with measured ones.
+- **Warm up on open, not on first compile.** When an editor connects, the
+  lifecycle restores a cold workspace and starts a background build, which
+  also rebuilds the preamble `.fmt` if needed. By the first save the build
+  is a single warm pass.
+- **Cold storage keeps incremental state.** `StateDatabase` stores paths
+  relative to the project root, so a workspace restored onto any compile
+  node, under any path, keeps its cache hits.
+- **Eviction is LRU under a disk budget,** not only by age: a burst of
+  new projects evicts the longest-idle warm ones first, and a hot
+  workspace is never evicted.
+
+### With microVMs (Layer 3)
+
+There a sandbox does cost something to start, so "hot" also means one
+live VM per connected session: acquired with the lease, kept while the
+editor is connected, and shut down by the same idle timer. The runner
+sends work to whichever VM its lease names.
+
+### Where each part lands
+
+- **Phase 2:** shared caches built into the sandbox image; the runner
+  takes its workspace and mounts from a lease rather than finding them.
+- **Phase 3:** the lifecycle layer itself (leases, the three states,
+  warm-up on connect), beside the per-project coordinator.
+- **Phase 4:** cold storage and LRU eviction under a disk budget, and the
+  metrics (cold vs warm build time, time to first PDF after connect, cache
+  hit rate) that tune the timers.
 
 ---
 
