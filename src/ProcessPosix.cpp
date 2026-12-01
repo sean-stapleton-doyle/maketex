@@ -122,8 +122,13 @@ Process::Process(std::span<const std::string> argv,
     for (int sig : { SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGUSR1 })
         sigaddset(&defaults, sig);
     posix_spawnattr_setsigdefault(&attr, &defaults);
+    // The child leads a process group of its own, so stopping it also stops
+    // whatever it started (a shell-escape command, epstopdf, gs). It never
+    // needs the terminal: stdin is /dev/null and its output goes to pipes.
+    posix_spawnattr_setpgroup(&attr, 0);
     // The flag macros are plain ints; combine them unsigned.
-    auto flags = static_cast<unsigned>(POSIX_SPAWN_SETSIGMASK) | static_cast<unsigned>(POSIX_SPAWN_SETSIGDEF);
+    auto flags = static_cast<unsigned>(POSIX_SPAWN_SETSIGMASK) | static_cast<unsigned>(POSIX_SPAWN_SETSIGDEF)
+        | static_cast<unsigned>(POSIX_SPAWN_SETPGROUP);
 #ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
     // macOS: the child gets only the descriptors set up above, never one
     // the parent happens to hold (the state database, a watched file).
@@ -199,28 +204,32 @@ int Process::id() const noexcept
 void Process::kill() noexcept
 {
     if (m_impl && m_impl->pid != -1)
-        ::kill(m_impl->pid, SIGTERM);
+        ::kill(-m_impl->pid, SIGTERM); // the child's whole process group
 }
 
 int Process::Impl::terminateAndReap() noexcept
 {
     using namespace std::chrono_literals;
     int status = 0;
-    ::kill(pid, SIGTERM);
-    // TeX and the tools exit promptly on SIGTERM; something wedged (a
-    // shell-escape child ignoring signals) gets SIGKILL after the grace.
+    // Signals go to the child's process group (-pid): TeX and anything it
+    // started. TeX and the tools exit promptly on SIGTERM; something wedged
+    // (a shell-escape child ignoring signals) gets SIGKILL after the grace.
+    ::kill(-pid, SIGTERM);
     auto deadline = std::chrono::steady_clock::now() + 2s;
     while (true) {
         pid_t r = ::waitpid(pid, &status, WNOHANG);
         if (r == pid || (r < 0 && errno != EINTR))
             break;
         if (std::chrono::steady_clock::now() >= deadline) {
-            ::kill(pid, SIGKILL);
+            ::kill(-pid, SIGKILL);
             while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
             break;
         }
         ::usleep(10'000);
     }
+    // A grandchild that outlived its parent (one ignoring SIGTERM) is still
+    // in the group; the group id cannot be reused while it is.
+    ::kill(-pid, SIGKILL);
     pid = -1;
     return status;
 }
