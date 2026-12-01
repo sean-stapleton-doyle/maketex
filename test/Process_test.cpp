@@ -186,6 +186,29 @@ TEST(Process, cleanEnvironmentWithNoVariablesStillRuns)
 }
 
 #ifndef _WIN32
+namespace {
+
+// Gone, or dead and waiting to be reaped. A killed orphan is reparented to
+// PID 1, and in a container whose PID 1 never reaps (GitHub's job
+// containers run `tail -f /dev/null`) it stays a zombie, which kill(pid, 0)
+// still finds.
+bool processStopped(pid_t pid)
+{
+    if (::kill(pid, 0) != 0)
+        return true;
+#ifdef __linux__
+    std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+    std::string line;
+    std::getline(stat, line);
+    auto close = line.rfind(')'); // the command name may hold spaces
+    return close != std::string::npos && close + 2 < line.size() && line[close + 2] == 'Z';
+#else
+    return false;
+#endif
+}
+
+} // namespace
+
 TEST(ProcessTest, timeoutAlsoStopsWhatTheProcessStarted)
 {
     // TeX's shell-escape commands (epstopdf, gs, pygmentize) must not
@@ -197,11 +220,10 @@ TEST(ProcessTest, timeoutAlsoStopsWhatTheProcessStarted)
     ASSERT_TRUE(r.timedOut);
     const pid_t grandchild = std::stoi(r.stdoutOutput);
 
-    // Reparented to init once the shell died, which reaps it soon after.
     auto deadline = std::chrono::steady_clock::now() + 5s;
-    while (::kill(grandchild, 0) == 0 && std::chrono::steady_clock::now() < deadline)
+    while (!processStopped(grandchild) && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(20ms);
-    EXPECT_NE(::kill(grandchild, 0), 0) << "grandchild " << grandchild << " survived";
+    EXPECT_TRUE(processStopped(grandchild)) << "grandchild " << grandchild << " survived";
 }
 
 TEST(ProcessTest, cancellationKillsAGroupThatIgnoresSigterm)
@@ -220,9 +242,9 @@ TEST(ProcessTest, cancellationKillsAGroupThatIgnoresSigterm)
     ASSERT_TRUE(r.cancelled);
     const pid_t grandchild = std::stoi(r.stdoutOutput);
     auto deadline = std::chrono::steady_clock::now() + 5s;
-    while (::kill(grandchild, 0) == 0 && std::chrono::steady_clock::now() < deadline)
+    while (!processStopped(grandchild) && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(20ms);
-    EXPECT_NE(::kill(grandchild, 0), 0) << "grandchild " << grandchild << " survived";
+    EXPECT_TRUE(processStopped(grandchild)) << "grandchild " << grandchild << " survived";
 }
 #endif
 
