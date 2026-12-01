@@ -18,7 +18,7 @@ std::optional<std::filesystem::path> findOnPath(
     std::string_view program, const EnvLookup& env = { });
 
 // Cache directory for maketex metadata: $XDG_CACHE_HOME/maketex, else
-// $HOME/.cache/maketex, else empty.
+// %LOCALAPPDATA%\maketex on Windows, else $HOME/.cache/maketex, else empty.
 std::filesystem::path defaultCacheDir(const EnvLookup& env = { });
 
 // Returns "<size>:<mtime_ns>" for path, or empty on stat failure.

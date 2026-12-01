@@ -1,5 +1,7 @@
 #include "Config.h"
 
+#include "Platform.h"
+
 #include <toml++/toml.hpp>
 
 #include <cstdlib>
@@ -25,9 +27,9 @@ std::optional<fs::path> findConfigFile(const fs::path& startDir)
     // (a directory holding .git, .hg, or .svn) and never reaches the home
     // directory, so a stray ~/maketex.toml with `main` set cannot hijack
     // builds of unrelated documents.
-    fs::path home;
-    if (const char* h = std::getenv("HOME"); h && *h)
-        home = fs::weakly_canonical(h, ec);
+    fs::path home = homeDirectory();
+    if (!home.empty())
+        home = fs::weakly_canonical(home, ec);
     while (true) {
         if (!home.empty() && fs::weakly_canonical(dir, ec) == home)
             return std::nullopt;

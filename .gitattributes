@@ -1,0 +1,4 @@
+# Test fixtures are checked out byte for byte on every platform: Git for
+# Windows would otherwise give them CRLF line endings, and tools report
+# positions in them (bibtex counts each CR as a line).
+testdata/** -text

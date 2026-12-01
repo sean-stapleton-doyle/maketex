@@ -5,7 +5,6 @@
 #include "maketex/Process.h"
 
 #include <chrono>
-#include <csignal>
 #include <thread>
 
 using namespace maketex::e2e;
@@ -59,11 +58,10 @@ TEST_F(FailureModesTest, stoppedBuildExitsWithTheSignalAndLeavesNoEngine)
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (!fs::exists(dir / ".maketex" / "main.log") && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    build.kill(); // SIGTERM to maketex alone
+    stopMaketexAlone(build);
     auto result = build.wait();
 
-    EXPECT_EQ(result.exitCode, 128 + SIGTERM);
+    EXPECT_EQ(result.exitCode, stoppedExitCode());
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    auto left = maketex::Process(std::vector<std::string> { "pgrep", "-f", "latex.*" + dir.string() }).wait();
-    EXPECT_NE(left.exitCode, 0) << "engine still running: " << left.stdoutOutput;
+    EXPECT_FALSE(engineRunningIn(dir)) << "the engine outlived maketex";
 }

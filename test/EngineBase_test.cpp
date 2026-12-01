@@ -335,6 +335,20 @@ TEST_F(EngineBaseTest, preambleRunsBeforeTheDocumentWithAnExplicitJobName)
     EXPECT_NE(std::ranges::find(args, "-jobname=my paper"), args.end());
 }
 
+#ifdef _WIN32
+TEST_F(EngineBaseTest, pathsInsideTeXCodeUseForwardSlashesOnWindows)
+{
+    // In \input{"C:\docs\paper.tex"} TeX would read \docs and \paper as
+    // commands; TeX on Windows accepts '/'.
+    PdfLatexEngine engine;
+    EngineInvocation inv;
+    inv.texFile = "C:\\docs\\my paper.tex";
+    inv.preamble = "\\PassOptionsToPackage{outputdir=.maketex}{minted}";
+    auto args = engine.buildArgs(inv);
+    EXPECT_EQ(args.back(), "\\PassOptionsToPackage{outputdir=.maketex}{minted}\\input{\"C:/docs/my paper.tex\"}");
+}
+#endif
+
 TEST_F(EngineBaseTest, noPreambleKeepsThePlainInvocation)
 {
     PdfLatexEngine engine;

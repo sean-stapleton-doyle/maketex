@@ -89,7 +89,8 @@ public:
         //   section costs a pass even in a document with no contents list.
         std::vector<std::pair<std::string, std::regex>> contentFilters {
             { "eps", std::regex { R"(^%%CreationDate: )" } },
-            { "aux", std::regex { R"(^\\@writefile\{)" } },
+            // minted 3's cache checksum: see build::mergeContentFilters.
+            { "aux", std::regex { R"(^\\@writefile\{|^\\xdef \\mintedoldcachechecksum\{)" } },
         };
         DiagnosticPolicy diagnosticPolicy;
         // Computed lazily only when an engine pass is actually needed (skipped

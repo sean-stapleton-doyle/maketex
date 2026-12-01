@@ -166,6 +166,25 @@ TEST_F(AuxParserTest, packageDataIsUnchecked)
     EXPECT_TRUE(rec->hasUncheckedContent);
 }
 
+TEST_F(AuxParserTest, minted3CacheChecksumAndLinenoColumnAreChecked)
+{
+    auto aux = writeAux("main.aux",
+        "\\relax \n\\def\\@LN@column{1}\n\\xdef \\mintedoldcachechecksum{\\detokenize{59C1F4D8:3}}\n"
+        "\\gdef \\@abspage@last{1}\n");
+    auto rec = AuxParser { }.parse(aux);
+    ASSERT_TRUE(rec.has_value());
+    EXPECT_FALSE(rec->hasUncheckedContent);
+}
+
+TEST_F(AuxParserTest, linenoLineRecordsAreNotChecked)
+{
+    // A document that numbers its lines needs the pass that reads them.
+    auto aux = writeAux("main.aux", "\\relax \n\\def\\@LN@column{1}\n\\@LN@col{1}\n\\@LN{0}{1}\n");
+    auto rec = AuxParser { }.parse(aux);
+    ASSERT_TRUE(rec.has_value());
+    EXPECT_TRUE(rec->hasUncheckedContent);
+}
+
 TEST_F(AuxParserTest, mintedCacheListIsChecked)
 {
     auto aux = writeAux("main.aux",

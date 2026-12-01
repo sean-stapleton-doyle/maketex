@@ -1,5 +1,6 @@
 #include "Platform.h"
 
+#include <cstdlib>
 #include <format>
 #include <fstream>
 
@@ -46,5 +47,23 @@ bool isWritableDirectory(const fs::path& dir)
 int processId() { return static_cast<int>(::getpid()); }
 
 #endif
+
+namespace {
+    fs::path fromEnv(const char* name)
+    {
+        const char* value = std::getenv(name);
+        return value && *value ? fs::path(value) : fs::path { };
+    }
+}
+
+fs::path homeDirectory()
+{
+    auto home = fromEnv("HOME");
+#ifdef _WIN32
+    if (home.empty())
+        home = fromEnv("USERPROFILE");
+#endif
+    return home;
+}
 
 } // namespace maketex::cli

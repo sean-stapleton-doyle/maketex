@@ -5,6 +5,8 @@
 
 #include "maketex/DocumentProbe.h"
 #include "maketex/Process.h"
+#include "maketex/build/TexSystemRoots.h"
+#include "maketex/diagnostics/LogLines.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -48,14 +50,10 @@ namespace {
             try {
                 auto r = Process(args, docDir).wait({ .timeout = std::chrono::seconds(30) });
                 std::set<std::string> found;
-                std::string_view rest = r.stdoutOutput;
-                while (!rest.empty()) {
-                    auto nl = rest.find('\n');
-                    auto line = rest.substr(0, nl);
+                // splitLines drops the \r of Windows' CRLF output.
+                for (const auto& line : diagnostics::splitLines(r.stdoutOutput))
                     if (!line.empty())
                         found.insert(fs::path(line).filename().string());
-                    rest = nl == std::string_view::npos ? std::string_view { } : rest.substr(nl + 1);
-                }
                 for (const auto& f : files) {
                     std::error_code ec;
                     if (!found.contains(f) && !fs::is_regular_file(docDir / f, ec))
@@ -328,7 +326,7 @@ BuildResult buildInstallingMissing(const BuildOptions& options, const InstallPol
         if (!distro) {
             distro = detectDistribution();
             if (*distro == TexDistribution::TexLive)
-                lookup = tlmgrLookup(userCacheDir());
+                lookup = tlmgrLookup(build::defaultCacheDir());
         }
 
         // On the first missing-package failure, also scan the preamble so all

@@ -151,7 +151,8 @@ std::vector<std::string> formatDumpArgs(std::string_view bin,
     if (shellEscape)
         args.emplace_back("-shell-escape");
     args.emplace_back("&pdflatex");
-    args.emplace_back("\\input{\"" + preambleTex.string() + "\"}");
+    // '/' even on Windows: TeX reads a backslash in C:\dir as a command.
+    args.emplace_back("\\input{\"" + preambleTex.generic_string() + "\"}");
     return args;
 }
 

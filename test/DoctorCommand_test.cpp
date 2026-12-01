@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <expected>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -42,6 +43,8 @@ public:
 
     std::map<std::string, fs::path> programs;
     std::map<std::string, std::string> versions;
+    // Programs that exit non-zero, with the first line they print.
+    std::map<std::string, std::string> broken;
     TexDistribution distro = TexDistribution::TexLive;
     InstallCapability capability { .access = InstallCapability::Access::Direct };
     std::map<std::string, std::string> packageMap;
@@ -64,8 +67,10 @@ public:
         return it == programs.end() ? std::nullopt : std::optional { it->second };
     }
 
-    std::string programVersion(const fs::path& program, std::string_view flag) override
+    std::expected<std::string, std::string> programVersion(const fs::path& program, std::string_view flag) override
     {
+        if (auto failure = broken.find(program.filename().string()); failure != broken.end())
+            return std::unexpected(failure->second);
         if (flag.empty())
             return { };
         auto it = versions.find(program.filename().string());
@@ -138,6 +143,40 @@ TEST(DoctorCommandTest, healthyEnvironmentWithNoDocumentSucceedsAndShowsTip)
     EXPECT_NE(env.outStream.str().find("pass a document"), std::string::npos);
     EXPECT_NE(env.outStream.str().find("maketex doctor: everything needed is installed"),
         std::string::npos);
+}
+
+TEST(DoctorCommandTest, toolThatFailsWhenRunIsNotReportedAsWorking)
+{
+    FakeDoctorEnv env;
+    env.broken["bib2gls"] = "program not found (not part of TeX Live): java.exe";
+    EffectiveOptions opts;
+
+    int code = runDoctorCommand(opts, env);
+
+    // Not needed by any document: a warning, not a problem.
+    EXPECT_EQ(code, kExitSuccess);
+    auto out = env.outStream.str();
+    EXPECT_NE(out.find("! bib2gls  installed, but fails when run: program not found (not part of TeX "
+                       "Live): java.exe"),
+        std::string::npos)
+        << out;
+    EXPECT_EQ(out.find("\u2713 bib2gls"), std::string::npos) << out;
+}
+
+TEST(DoctorCommandTest, brokenEngineTheDocumentNeedsIsAProblem)
+{
+    FakeDoctorEnv env;
+    env.broken["pdflatex"] = "";
+    env.requirements = DocumentRequirements { .documentClass = "article" };
+    env.texFiles = { "article.cls" };
+    EffectiveOptions opts;
+    opts.build.texFile = "/project/thesis.tex";
+
+    int code = runDoctorCommand(opts, env);
+
+    EXPECT_EQ(code, kExitEnvironment);
+    EXPECT_NE(env.outStream.str().find("pdflatex  installed, but fails when run"), std::string::npos)
+        << env.outStream.str();
 }
 
 TEST(DoctorCommandTest, missingTexInstallationAndNoEnginesReportsProblems)
@@ -305,7 +344,11 @@ TEST(DoctorCommandTest, warnsWhenTlmgrMustUpdateItself)
     EXPECT_NE(out.find("! tlmgr needs updating  it refuses to install packages until it updates itself"),
         std::string::npos)
         << out;
+#ifdef _WIN32
+    EXPECT_NE(out.find("hint: run: tlmgr update --self"), std::string::npos) << out;
+#else
     EXPECT_NE(out.find("hint: run: sudo tlmgr update --self"), std::string::npos) << out;
+#endif
 }
 
 TEST(DoctorCommandTest, reportsTlmgrCurrentOrUncheckable)

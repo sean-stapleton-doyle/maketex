@@ -175,12 +175,20 @@ TEST_F(CliTest, timeoutStopsALoopingDocument)
 TEST_F(CliTest, customToolRunsOnTriggerAndConverges)
 {
     auto dir = project("customtool");
+#ifdef _WIN32
+    auto script = dir / "gen.bat";
+    write(script,
+        "@echo off\r\n"
+        "<nul set /p \"=Generated from: \" > \"%~1.gen\"\r\n"
+        "type \"%~1.raw\" >> \"%~1.gen\"\r\n");
+#else
     auto script = dir / "gen.sh";
     write(script,
         "#!/bin/sh\n"
         "printf 'Generated from: ' > \"$1.gen\"\n"
         "cat \"$1.raw\" >> \"$1.gen\"\n");
     fs::permissions(script, fs::perms::owner_all);
+#endif
 
     write(dir / "main.tex",
         "\\documentclass{article}\n"
@@ -194,8 +202,9 @@ TEST_F(CliTest, customToolRunsOnTriggerAndConverges)
     write(dir / "maketex.toml",
         "[[tool]]\n"
         "name = \"gen\"\n"
-        "command = [\""
-            + script.string() + "\", \"$job\"]\n"
+        // A TOML literal string: Windows paths keep their backslashes.
+        "command = ['"
+            + script.string() + "', \"$job\"]\n"
                                 "triggers = [\".raw\"]\n"
                                 "outputs = [\".gen\"]\n");
 

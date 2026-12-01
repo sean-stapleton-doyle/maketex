@@ -1,6 +1,7 @@
 #include "maketex/build/PreambleHooks.h"
 
 #include "maketex/DocumentProbe.h"
+#include "maketex/diagnostics/LogLines.h"
 
 #include <algorithm>
 #include <charconv>
@@ -25,7 +26,9 @@ namespace {
                 .limits = { .timeout = std::chrono::seconds(5) },
             };
             auto r = runner ? runner(spec) : runSystemProcess(spec);
-            sty = r.stdoutOutput.substr(0, r.stdoutOutput.find('\n'));
+            // The first line, without the \r Windows' kpsewhich ends it with.
+            if (auto lines = diagnostics::splitLines(r.stdoutOutput); !lines.empty())
+                sty = lines.front();
         } catch (const std::system_error&) {
         }
         std::ifstream in(sty);

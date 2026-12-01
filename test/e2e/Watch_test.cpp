@@ -6,7 +6,6 @@
 #include "maketex/Process.h"
 
 #include <chrono>
-#include <csignal>
 #include <fstream>
 #include <optional>
 #include <thread>
@@ -118,22 +117,19 @@ TEST_F(WatchTest, saveDuringABuildTriggersAnotherBuild)
 
 TEST_F(WatchTest, stoppingWatchStopsTheRunningEngine)
 {
-    // An engine pass that never ends; SIGTERM to maketex alone (what an
-    // editor plugin or process supervisor sends) must not orphan it.
+    // An engine pass that never ends; stopping maketex alone (an editor
+    // plugin or supervisor's SIGTERM, Task Manager's End task) must not
+    // orphan it.
     auto dir = project("forever");
     write(dir / "main.tex",
         "\\documentclass{article}\n\\begin{document}\n\\def\\x{\\x}\\x\n\\end{document}\n");
     auto watch = startWatch(dir);
     ASSERT_TRUE(eventually([&] { return fs::exists(dir / ".maketex" / "main.log"); }));
 
-    watch->kill(); // SIGTERM to maketex only
+    stopMaketexAlone(*watch);
     watch->wait();
 
-    auto engineAlive = [&] {
-        auto r = maketex::Process(std::vector<std::string> { "pgrep", "-f", "latex.*" + dir.string() }).wait();
-        return r.exitCode == 0; // pgrep found a process mentioning the project
-    };
-    EXPECT_TRUE(eventually([&] { return !engineAlive(); }, 10s))
+    EXPECT_TRUE(eventually([&] { return !engineRunningIn(dir); }, 10s))
         << "pdflatex kept running after maketex was stopped";
 }
 

@@ -19,4 +19,8 @@ bool isWritableDirectory(const std::filesystem::path& dir);
 
 int processId();
 
+// The user's home directory: HOME, or on Windows (where HOME is usually
+// unset) USERPROFILE. Empty when neither is set.
+std::filesystem::path homeDirectory();
+
 } // namespace maketex::cli

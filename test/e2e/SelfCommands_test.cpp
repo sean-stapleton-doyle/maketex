@@ -7,7 +7,6 @@
 
 #include <filesystem>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -18,7 +17,10 @@ using maketex::e2e::contains;
 // any network access when it can't replace itself.
 TEST(UpdateCli, unwritableInstallDirectoryFailsWithoutDownloading)
 {
-    if (::geteuid() == 0)
+#ifdef _WIN32
+    GTEST_SKIP() << "Windows has no read-only directories to test with";
+#endif
+    if (maketex::test_utils::runningAsRoot())
         GTEST_SKIP() << "root can write anywhere";
     auto dir = maketex::test_utils::uniqueTempDir("maketex_e2e_update");
     fs::create_directories(dir / "bin");
@@ -52,6 +54,7 @@ TEST(VersionCli, printsVersionAndPlatform)
                     .wait({ .timeout = std::chrono::seconds(30) });
     EXPECT_EQ(bare.exitCode, 0);
     EXPECT_FALSE(contains(bare.stdoutOutput, "maketex")) << bare.stdoutOutput;
-    EXPECT_TRUE(contains(r.stdoutOutput, bare.stdoutOutput.substr(0, bare.stdoutOutput.find('\n'))))
+    // The first line, without the \r of Windows' text-mode stdout.
+    EXPECT_TRUE(contains(r.stdoutOutput, bare.stdoutOutput.substr(0, bare.stdoutOutput.find_first_of("\r\n"))))
         << r.stdoutOutput << " vs " << bare.stdoutOutput;
 }

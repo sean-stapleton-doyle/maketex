@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace maketex::cli {
@@ -32,15 +33,17 @@ std::optional<std::string> packageProviding(const std::string& file,
     const PackageLookup& lookup);
 
 // The install command to suggest for `missing` on `distro`.
+// `command` as a user runs it with administrator rights: under sudo on
+// macOS and Linux; unchanged on Windows, where they run it from an
+// administrator terminal.
+std::string asAdministrator(std::string_view command);
+
 std::string installHint(const std::string& missing, TexDistribution distro,
     const PackageLookup& lookup);
 
 // `tlmgr search --global --file` with a timeout, cached on disk under
 // cacheDir (results are stable; the network round trip is not cheap).
 PackageLookup tlmgrLookup(std::filesystem::path cacheDir);
-
-// The per-user cache directory ($XDG_CACHE_HOME/maketex, ~/.cache/maketex).
-std::filesystem::path userCacheDir();
 
 // Whether d reports a missing package, class, or program that a TeX
 // distribution could provide — not the user's own \input file.

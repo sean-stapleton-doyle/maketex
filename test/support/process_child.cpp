@@ -11,6 +11,7 @@
 //   process_child sleep MS        sleeps, then exits 0
 //   process_child args A...       each argument as [A] on its own line
 //   process_child cwd             the working directory
+//   process_child pid             its own process id
 //   process_child write F TEXT [MS]  after MS milliseconds, F holds exactly TEXT
 //   process_child copy SRC DST    copies SRC to DST; exit 1 if SRC is missing
 //   process_child touch F         creates F (empty)
@@ -33,6 +34,9 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <process.h> // _getpid
+#else
+#include <unistd.h> // getpid
 #endif
 
 int main(int argc, char* argv[])
@@ -50,7 +54,13 @@ int main(int argc, char* argv[])
 
     if (cmd == "exit")
         return std::atoi(argv[2]);
-    if (cmd == "out") {
+    if (cmd == "pid") {
+#ifdef _WIN32
+        std::cout << ::_getpid() << "\n";
+#else
+        std::cout << ::getpid() << "\n";
+#endif
+    } else if (cmd == "out") {
         std::cout << arg(2) << "\n";
     } else if (cmd == "err") {
         std::cerr << arg(2) << "\n";
