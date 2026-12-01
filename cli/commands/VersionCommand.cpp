@@ -13,7 +13,7 @@ namespace maketex::cli {
 std::string versionLine()
 {
     return std::format("maketex {} ({})", maketex::version(),
-        releaseTarget().value_or("unknown platform"));
+        platformName().value_or("unknown platform"));
 }
 
 int runVersionCommand(std::ostream& out)

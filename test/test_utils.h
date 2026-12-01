@@ -1,6 +1,7 @@
 #pragma once
 
 #include "maketex/IFileHasher.h"
+#include "maketex/PathList.h"
 #include "maketex/StateDatabase.h"
 
 #include <gtest/gtest.h>
@@ -15,7 +16,9 @@
 #include <optional>
 #include <regex>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <vector>
 
 #ifdef _WIN32
 #include <process.h> // _getpid
@@ -62,19 +65,40 @@ private:
 
 // Process-environment and identity helpers that read the same on POSIX and
 // Windows.
+using maketex::kPathListSeparator;
 #ifdef _WIN32
-inline constexpr char kPathListSeparator = ';';
 inline int processId() { return ::_getpid(); }
 inline void setEnv(const char* name, const std::string& value) { ::_putenv_s(name, value.c_str()); }
 inline void unsetEnv(const char* name) { ::_putenv_s(name, ""); }
 // Windows administrators are still bound by ACLs; nothing can write anywhere.
 inline bool runningAsRoot() { return false; }
 #else
-inline constexpr char kPathListSeparator = ':';
 inline int processId() { return static_cast<int>(::getpid()); }
 inline void setEnv(const char* name, const std::string& value) { ::setenv(name, value.c_str(), 1); }
 inline void unsetEnv(const char* name) { ::unsetenv(name); }
 inline bool runningAsRoot() { return ::geteuid() == 0; }
+#endif
+
+// An absolute path written POSIX-style: "/usr/x" as is, and "C:/usr/x" on
+// Windows, where a path without a drive is not absolute (and where TeX
+// records C:/... paths in .fls files).
+inline std::string absolutePath(std::string_view posix)
+{
+#ifdef _WIN32
+    return "C:" + std::string(posix);
+#else
+    return std::string(posix);
+#endif
+}
+
+#ifdef MAKETEX_PROCESS_CHILD
+// argv running test/support/process_child (the unit tests' stand-in for
+// /bin/sh, echo and friends, the same on every platform).
+inline std::vector<std::string> processChild(std::vector<std::string> args)
+{
+    args.insert(args.begin(), MAKETEX_PROCESS_CHILD);
+    return args;
+}
 #endif
 
 // A temp path unique to the running test: ctest runs every discovered test
@@ -92,6 +116,30 @@ inline fs::path uniqueTempDir(const std::string& stem)
     name += '-' + std::to_string(processId());
     return fs::temp_directory_path() / name;
 }
+
+// uniqueTempDir(stem), created now and removed on scope exit. Declare it
+// before anything that keeps files in it open: Windows cannot delete an
+// open file, so the directory must outlive them.
+class ScopedTempDir {
+public:
+    explicit ScopedTempDir(const std::string& stem)
+        : m_path(uniqueTempDir(stem))
+    {
+        fs::remove_all(m_path);
+        fs::create_directories(m_path);
+    }
+    ScopedTempDir(const ScopedTempDir&) = delete;
+    ScopedTempDir& operator=(const ScopedTempDir&) = delete;
+    ~ScopedTempDir()
+    {
+        std::error_code ec;
+        fs::remove_all(m_path, ec);
+    }
+    const fs::path& path() const { return m_path; }
+
+private:
+    fs::path m_path;
+};
 
 // GoogleTest fixture base providing a per-test temp directory under
 // std::filesystem::temp_directory_path(), named from dirName() plus the
@@ -113,6 +161,7 @@ protected:
     fs::path writeFile(const std::string& name, const std::string& content) const
     {
         fs::path p = m_dir / name;
+        p.make_preferred(); // "sub/x" -> sub\x on Windows, as maketex prints it
         std::ofstream(p) << content;
         return p;
     }

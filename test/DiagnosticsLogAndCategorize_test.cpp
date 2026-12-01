@@ -24,6 +24,10 @@ TEST(DiagnosticsLogLines, splitLinesMatchesGetlineSemantics)
         { "\n\n", { "", "" } },
         { "a\nb\nc", { "a", "b", "c" } },
         { "a\nb\n\n", { "a", "b", "" } },
+        // CRLF, as Windows tools write it: the \r is not part of the line.
+        { "a\r\nb\r\n", { "a", "b" } },
+        { "a\r\n\r\nb", { "a", "", "b" } },
+        { "mid\rline\n", { "mid\rline" } },
     };
 
     for (const auto& c : cases)

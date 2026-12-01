@@ -11,15 +11,15 @@
 #include <string>
 
 using maketex::cli::kExitSuccess;
-using maketex::cli::releaseTarget;
+using maketex::cli::platformName;
 using maketex::cli::runVersionCommand;
 using maketex::cli::versionLine;
 
 TEST(VersionCommand, namesTheVersionAndPlatform)
 {
-    ASSERT_TRUE(releaseTarget());
+    ASSERT_TRUE(platformName());
     EXPECT_EQ(versionLine(),
-        "maketex " + std::string(maketex::version()) + " (" + *releaseTarget() + ")");
+        "maketex " + std::string(maketex::version()) + " (" + *platformName() + ")");
 }
 
 TEST(VersionCommand, printsOneLine)

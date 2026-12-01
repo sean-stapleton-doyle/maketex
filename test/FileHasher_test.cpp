@@ -30,7 +30,7 @@ protected:
     fs::path write(const std::string& name, const std::string& content)
     {
         fs::path p = m_dir / name;
-        std::ofstream(p) << content;
+        std::ofstream(p, std::ios::binary) << content; // the exact bytes, on Windows too
         return p;
     }
 };
@@ -91,6 +91,22 @@ TEST_F(FileHasherTest, ignorePatternExcludesMatchingLines)
     ASSERT_TRUE(ha.has_value());
     ASSERT_TRUE(hb.has_value());
     EXPECT_EQ(ha.value(), hb.value());
+}
+
+TEST_F(FileHasherTest, crlfFilesHashTheirBytesAndStillMatchIgnorePatterns)
+{
+    // Windows editors and tools write \r\n. Text mode must hash the same
+    // bytes binary mode does, and `$` must still match before the \r.
+    Blake3Hasher h;
+    auto crlf = write("crlf.txt", "hello\r\nworld\r\n");
+    auto never = h.hashFile(crlf, std::regex { "NEVER" });
+    ASSERT_TRUE(never && h.hashFile(crlf));
+    EXPECT_EQ(never.value(), h.hashFile(crlf).value());
+
+    auto stamped = write("stamped.txt", "% CreationDate: 1\r\nbody\r\n");
+    auto restamped = write("restamped.txt", "% CreationDate: 2\r\nbody\r\n");
+    std::regex stamp { R"(^% CreationDate:.*$)" };
+    EXPECT_EQ(h.hashFile(stamped, stamp).value(), h.hashFile(restamped, stamp).value());
 }
 
 TEST_F(FileHasherTest, textModeMatchesBinaryWhenNoLinesIgnored)

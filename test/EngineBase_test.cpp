@@ -3,6 +3,8 @@
 #include "maketex/engines/PdfLatexEngine.h"
 #include "maketex/engines/XeLatexEngine.h"
 
+#include "test_utils.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -13,14 +15,15 @@ using namespace maketex;
 
 namespace {
 
-// Engine that runs /bin/echo so we can test run() without a LaTeX install.
+// Engine that echoes its .tex file (via the process_child helper), to test
+// run() without a LaTeX install.
 class EchoEngine final : public EngineBase {
 public:
     std::string_view name() const override { return "echo"; }
     InvokerKind invokerKind() const override { return InvokerKind::PdfLaTeX; }
     std::vector<std::string> buildArgs(const EngineInvocation& inv) const override
     {
-        return { "/bin/echo", inv.texFile.string() };
+        return maketex::test_utils::processChild({ "out", inv.texFile.string() });
     }
 };
 
@@ -277,7 +280,7 @@ TEST_F(EngineBaseTest, runPropagatesNonZeroExit)
         InvokerKind invokerKind() const override { return InvokerKind::PdfLaTeX; }
         std::vector<std::string> buildArgs(const EngineInvocation&) const override
         {
-            return { "/usr/bin/false" };
+            return maketex::test_utils::processChild({ "exit", "1" });
         }
     };
 
@@ -309,7 +312,7 @@ TEST_F(EngineBaseTest, runSetsLogWidthEnvironment)
         InvokerKind invokerKind() const override { return InvokerKind::PdfLaTeX; }
         std::vector<std::string> buildArgs(const EngineInvocation&) const override
         {
-            return { "/bin/sh", "-c", "echo $max_print_line" };
+            return maketex::test_utils::processChild({ "env", "max_print_line" });
         }
     };
 

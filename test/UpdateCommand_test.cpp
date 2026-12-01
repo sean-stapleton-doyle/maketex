@@ -24,6 +24,7 @@ using maketex::cli::kExitSuccess;
 using maketex::cli::makeSystemUpdateEnv;
 using maketex::cli::packageManagerHint;
 using maketex::cli::parseReleaseVersion;
+using maketex::cli::platformName;
 using maketex::cli::releaseArchiveName;
 using maketex::cli::releaseTarget;
 using maketex::cli::ReleaseVersion;
@@ -50,11 +51,20 @@ TEST(ParseReleaseVersion, comparesNumerically)
 
 TEST(ReleaseTarget, matchesAReleasedPlatform)
 {
+    auto platform = platformName();
+    ASSERT_TRUE(platform);
     auto target = releaseTarget();
+#ifdef _WIN32
+    // No Windows release archives yet: named, but nothing to download.
+    EXPECT_TRUE(*platform == "windows-arm64" || *platform == "windows-x86_64") << *platform;
+    EXPECT_FALSE(target);
+#else
     ASSERT_TRUE(target);
+    EXPECT_EQ(*target, *platform);
     EXPECT_TRUE(*target == "macos-arm64" || *target == "macos-x86_64"
         || *target == "linux-x86_64" || *target == "linux-arm64")
         << *target;
+#endif
 }
 
 TEST(ReleaseArchiveName, matchesTheReleaseWorkflow)
@@ -181,6 +191,16 @@ std::string readFile(const fs::path& p)
     return { std::istreambuf_iterator<char>(in), { } };
 }
 
+TEST(UpdateCommand, unreleasedPlatformSaysToBuildFromSource)
+{
+    if (releaseTarget())
+        GTEST_SKIP() << "release archives exist for " << *releaseTarget();
+    FakeUpdateEnv env(fs::path("maketex"));
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_NE(env.errStream.str().find("no prebuilt release exists for this platform"), std::string::npos)
+        << env.errStream.str();
+}
+
 class UpdateCommandTest : public ::testing::Test {
 protected:
     void SetUp() override
@@ -190,7 +210,10 @@ protected:
         installDir = root / "bin";
         exe = installDir / "maketex";
         writeFile(exe, "old binary");
-        target = *releaseTarget();
+        auto released = releaseTarget();
+        if (!released)
+            GTEST_SKIP() << "no release archives are built for " << platformName().value_or("this platform");
+        target = *released;
     }
 
     void TearDown() override { fs::remove_all(root); }
@@ -440,6 +463,10 @@ class SystemUpdateEnvTest : public ::testing::Test {
 protected:
     void SetUp() override
     {
+        // The real download/checksum/extract tools serve an update, which
+        // needs a release archive: none exists for Windows yet.
+        if (!releaseTarget())
+            GTEST_SKIP() << "no release archives are built for " << platformName().value_or("this platform");
         root = maketex::test_utils::uniqueTempDir("maketex_sysupdate");
         fs::remove_all(root);
         fs::create_directories(root);

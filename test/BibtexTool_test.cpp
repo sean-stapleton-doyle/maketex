@@ -93,7 +93,8 @@ TEST_F(BibtexToolTest, outputIsTheBbl)
 
 TEST(ToolSearchEnvTest, prependsDocumentDirToExistingValue)
 {
-    maketex::test_utils::setEnv("BIBINPUTS", "/home/me/bib:");
+    const std::string sep(1, maketex::kPathListSeparator);
+    maketex::test_utils::setEnv("BIBINPUTS", "/home/me/bib" + sep);
     maketex::test_utils::unsetEnv("BSTINPUTS");
     auto env = maketex::toolSearchEnv("/doc");
     maketex::test_utils::unsetEnv("BIBINPUTS");
@@ -104,6 +105,6 @@ TEST(ToolSearchEnvTest, prependsDocumentDirToExistingValue)
                 return v;
         return std::string { };
     };
-    EXPECT_EQ(value("BIBINPUTS"), "/doc:/home/me/bib:");
-    EXPECT_EQ(value("BSTINPUTS"), "/doc:");
+    EXPECT_EQ(value("BIBINPUTS"), "/doc" + sep + "/home/me/bib" + sep);
+    EXPECT_EQ(value("BSTINPUTS"), "/doc" + sep);
 }

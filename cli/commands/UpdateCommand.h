@@ -30,8 +30,12 @@ struct ReleaseVersion {
 // "v1.2.3" or "1.2.3"; nullopt for anything else (pre-release suffixes too).
 std::optional<ReleaseVersion> parseReleaseVersion(std::string_view text);
 
-// The release archive suffix this binary was built for ("macos-arm64",
-// "linux-x86_64", ...); nullopt on a platform no release is built for.
+// The OS and architecture this binary was built for ("macos-arm64",
+// "windows-x86_64", ...); nullopt for one maketex has no name for.
+std::optional<std::string> platformName();
+
+// platformName() where a release archive is built for it (macOS and
+// Linux); nullopt elsewhere, Windows included for now.
 std::optional<std::string> releaseTarget();
 
 // "maketex-0.2.3-macos-arm64.tar.gz" for version "0.2.3".

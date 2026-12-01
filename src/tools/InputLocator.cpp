@@ -1,5 +1,6 @@
 #include "maketex/tools/InputLocator.h"
 
+#include "maketex/PathList.h"
 #include "maketex/Process.h"
 
 #include <algorithm>
@@ -23,7 +24,7 @@ std::vector<std::pair<std::string, std::string>> toolSearchEnv(
 
     std::vector<std::pair<std::string, std::string>> env;
     for (const char* var : { "BIBINPUTS", "BSTINPUTS", "TEXINPUTS", "INDEXSTYLE" }) {
-        std::string value = texDir.string() + ":";
+        std::string value = texDir.string() + kPathListSeparator;
         if (auto overridden = extraLookup(var))
             value += *overridden;
         else if (const char* existing = std::getenv(var); existing && *existing)

@@ -32,13 +32,20 @@ std::expected<Hash, std::error_code> Blake3Hasher::hashFile(
         // delimiter unconditionally; eof() set after the read means we ran
         // out of bytes before finding one — i.e. no trailing newline on
         // that line.
-        std::ifstream file(path);
+        //
+        // Binary, so the bytes hashed are the file's own on every platform
+        // (a Windows text stream would turn \r\n into \n). The pattern sees
+        // the line without a CRLF's \r, which `.` and `$` would trip on.
+        std::ifstream file(path, std::ios::binary);
         if (!file)
             return std::unexpected(openError());
         std::string line;
         while (std::getline(file, line)) {
             bool trailingNewline = !file.eof();
-            if (!std::regex_search(line, *ignorePattern)) {
+            std::string_view text(line);
+            if (text.ends_with('\r'))
+                text.remove_suffix(1);
+            if (!std::regex_search(text.begin(), text.end(), *ignorePattern)) {
                 blake3_hasher_update(&ctx, line.data(), line.size());
                 if (trailingNewline)
                     blake3_hasher_update(&ctx, "\n", 1);

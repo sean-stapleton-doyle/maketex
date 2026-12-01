@@ -15,7 +15,7 @@ using maketex::cli::parseConfig;
 
 namespace {
 
-constexpr const char* kSource = "/project/maketex.toml";
+const std::string kSource = maketex::test_utils::absolutePath("/project/maketex.toml");
 
 } // namespace
 
@@ -45,9 +45,9 @@ extra-extensions = [".nav", "snm"]
         kSource);
 
     ASSERT_TRUE(config.has_value()) << config.error();
-    EXPECT_EQ(config->main, fs::path("/project/thesis.tex"));
+    EXPECT_EQ(config->main, fs::path(maketex::test_utils::absolutePath("/project/thesis.tex")));
     EXPECT_EQ(config->engine, EngineKind::LuaLaTeX);
-    EXPECT_EQ(config->outputDir, fs::path("/project/build"));
+    EXPECT_EQ(config->outputDir, fs::path(maketex::test_utils::absolutePath("/project/build")));
     EXPECT_EQ(config->tools,
         (std::vector<ToolKind> { ToolKind::Biber, ToolKind::Makeindex }));
     EXPECT_EQ(config->shellEscape, true);
@@ -59,7 +59,7 @@ extra-extensions = [".nav", "snm"]
         (std::vector<std::string> { "-cnf-line=max_print_line=1000" }));
     EXPECT_EQ(config->watchIntervalMs, 150);
     ASSERT_EQ(config->watchExtraPaths.size(), 1u);
-    EXPECT_EQ(config->watchExtraPaths[0], fs::path("/project/figures"));
+    EXPECT_EQ(config->watchExtraPaths[0], fs::path(maketex::test_utils::absolutePath("/project/figures")));
     // Extensions are normalized to a leading dot.
     EXPECT_EQ(config->cleanExtraExtensions,
         (std::vector<std::string> { ".nav", ".snm" }));
@@ -77,9 +77,9 @@ TEST(ParseConfig, emptyConfigIsValid)
 
 TEST(ParseConfig, absolutePathsAreKept)
 {
-    auto config = parseConfig(R"(main = "/elsewhere/doc.tex")", kSource);
+    auto config = parseConfig("main = \"" + maketex::test_utils::absolutePath("/elsewhere/doc.tex") + "\"", kSource);
     ASSERT_TRUE(config.has_value());
-    EXPECT_EQ(config->main, fs::path("/elsewhere/doc.tex"));
+    EXPECT_EQ(config->main, fs::path(maketex::test_utils::absolutePath("/elsewhere/doc.tex")));
 }
 
 TEST(ParseConfig, unknownKeysWarnButDoNotFail)
@@ -234,11 +234,12 @@ working-dir = "source"
     EXPECT_TRUE(config->warnings.empty());
     EXPECT_EQ(config->jobName, "paper");
     EXPECT_EQ(config->preambleCache, true);
+    using maketex::test_utils::absolutePath;
     EXPECT_EQ(config->searchPaths.texInputs,
-        (std::vector<std::string> { "/project/styles//", "/common" }));
-    EXPECT_EQ(config->searchPaths.bibInputs, (std::vector<std::string> { "/bib" }));
-    EXPECT_EQ(config->searchPaths.bstInputs, (std::vector<std::string> { "/project/styles" }));
-    EXPECT_EQ(config->searchPaths.indexStyle, (std::vector<std::string> { "/project/styles" }));
+        (std::vector<std::string> { absolutePath("/project/styles//"), absolutePath("/common") }));
+    EXPECT_EQ(config->searchPaths.bibInputs, (std::vector<std::string> { absolutePath("/bib") }));
+    EXPECT_EQ(config->searchPaths.bstInputs, (std::vector<std::string> { absolutePath("/project/styles") }));
+    EXPECT_EQ(config->searchPaths.indexStyle, (std::vector<std::string> { absolutePath("/project/styles") }));
     ASSERT_EQ(config->extraEnv.size(), 1u);
     EXPECT_EQ(config->extraEnv[0], (std::pair<std::string, std::string> { "FOO", "bar" }));
     EXPECT_EQ(config->contentFilters.size(), 2u);

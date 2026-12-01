@@ -48,9 +48,13 @@ protected:
         fs::create_directories(m_root / "tlpkg");
         fs::create_directories(m_root / "texmf-dist");
         fs::create_directories(m_dir / "bin");
+#ifdef _WIN32
+        std::ofstream(m_dir / "bin" / "kpsewhich.bat") << "@echo " << m_root.string() << "\n";
+#else
         auto kpsewhich = m_dir / "bin" / "kpsewhich";
         std::ofstream(kpsewhich) << "#!/bin/sh\necho " << m_root.string() << "\n";
         fs::permissions(kpsewhich, fs::perms::owner_all);
+#endif
         const char* path = std::getenv("PATH");
         m_savedPath = path ? path : "";
         maketex::test_utils::setEnv("PATH", (m_dir / "bin").string() + maketex::test_utils::kPathListSeparator + m_savedPath);
@@ -110,6 +114,9 @@ TEST_F(FakeTexTreeTest, writableTreeInstallsDirectly)
 
 TEST_F(FakeTexTreeTest, rootOwnedTreeNeedsATerminalForSudo)
 {
+#ifdef _WIN32
+    GTEST_SKIP() << "Windows has no sudo, and mode bits cannot make a directory unwritable";
+#endif
     if (maketex::test_utils::runningAsRoot())
         GTEST_SKIP() << "root can write anywhere";
     makeTreeReadOnly();
@@ -138,9 +145,32 @@ protected:
     // fail every install for an unrelated reason.
     void writeTlmgr(bool outdated)
     {
-        auto tlmgr = m_dir / "bin" / "tlmgr";
         auto updated = (m_dir / "updated").string();
         auto calls = (m_dir / "calls").string();
+#ifdef _WIN32
+        // tlmgr.bat, as TeX Live ships it on Windows. cmd hands a batch
+        // file its arguments quoted: %~1 is the argument without them.
+        std::ofstream(m_dir / "bin" / "tlmgr.bat")
+            << "@echo off\nsetlocal\n"
+            << "set \"a1=%~1\"\nset \"a2=%~2\"\nset \"line=\"\n"
+            << ":collect\nif \"%~1\"==\"\" goto record\n"
+            << "if defined line (set \"line=%line% %~1\") else (set \"line=%~1\")\n"
+            << "shift\ngoto collect\n"
+            << ":record\n>>\"" << calls << "\" echo %line%\n"
+            << "if \"%a1%\"==\"--machine-readable\" goto list\n"
+            << "if \"%a1% %a2%\"==\"update --self\" goto selfupdate\n"
+            << "if \"%a1%\"==\"install\" goto install\n"
+            << "exit /b 1\n"
+            << ":list\necho location-url\thttps://example.org\necho end-of-header\n"
+            << (outdated ? "if not exist \"" + updated + "\" echo texlive.infra\tu\t1\t2\n" : std::string())
+            << "echo end-of-updates\nexit /b 0\n"
+            << ":selfupdate\ntype nul > \"" << updated << "\"\nexit /b 0\n"
+            << ":install\n"
+            << (outdated ? "if exist \"" + updated + "\" exit /b 0\necho tlmgr itself needs to be updated.\n"
+                         : std::string("echo cannot reach the repository\n"))
+            << "exit /b 1\n";
+#else
+        auto tlmgr = m_dir / "bin" / "tlmgr";
         // The self-update listing tlmgr prints with --machine-readable.
         const std::string listing = "    echo 'location-url\thttps://example.org'\n"
                                     "    echo 'end-of-header'\n"
@@ -162,6 +192,7 @@ protected:
             << "    exit 1 ;;\n"
             << "esac\n";
         fs::permissions(tlmgr, fs::perms::owner_all);
+#endif
     }
 
     std::vector<std::string> calls() const
@@ -248,6 +279,9 @@ TEST(SelfUpdateListing, readsThePendingUpdatesBetweenTheMarkers)
                                      "texlive.infra\tu\t77000\t77450\t812\t-\t-\tupdate\n"
                                      "end-of-updates\n"),
         true);
+    // tlmgr on Windows (Perl) ends its lines with \r\n.
+    EXPECT_EQ(parseSelfUpdateListing("total-bytes\t0\r\nend-of-header\r\nend-of-updates\r\n"), false);
+    EXPECT_EQ(parseSelfUpdateListing("end-of-header\r\ntexlive.infra\tu\t1\t2\r\nend-of-updates\r\n"), true);
     EXPECT_EQ(parseSelfUpdateListing("tlmgr: cannot contact the repository\n"), std::nullopt);
     EXPECT_EQ(parseSelfUpdateListing("end-of-header\ntruncated"), std::nullopt);
 }
