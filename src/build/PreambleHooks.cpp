@@ -30,6 +30,7 @@ namespace {
             if (auto lines = diagnostics::splitLines(r.stdoutOutput); !lines.empty())
                 sty = lines.front();
         } catch (const std::system_error&) {
+            return { }; // no kpsewhich: no minted.sty to check
         }
         std::ifstream in(sty);
         std::string head;

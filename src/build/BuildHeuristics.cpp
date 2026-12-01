@@ -10,7 +10,7 @@ namespace maketex::build {
 
 namespace {
 
-    constexpr std::size_t kMultiPassScanLimit = 256 * 1024;
+    constexpr std::size_t kMultiPassScanLimit = std::size_t { 256 } * 1024;
 
     bool hasMultiPassSignals(std::string_view text)
     {

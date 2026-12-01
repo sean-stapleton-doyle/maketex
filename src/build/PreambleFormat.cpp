@@ -93,8 +93,8 @@ std::string hexDigest(const Hash& h)
     std::string out;
     out.reserve(h.size() * 2);
     for (uint8_t b : h) {
-        out.push_back(kHex[b >> 4]);
-        out.push_back(kHex[b & 0x0f]);
+        out.push_back(kHex[b >> 4U]);
+        out.push_back(kHex[b & 0x0FU]);
     }
     return out;
 }
@@ -170,7 +170,7 @@ std::string preparePreambleFormat(const BuildOptions& options,
     if (!preambleText)
         return { };
 
-    const std::string fmtName = resolvedJob + "-preamble";
+    std::string fmtName = resolvedJob + "-preamble";
     const fs::path fmtPath = outDir / (fmtName + ".fmt");
     const fs::path fmtFls = outDir / (fmtName + ".fls");
     const fs::path preambleTex = outDir / ("." + resolvedJob + "-preamble.tex");
