@@ -122,7 +122,7 @@ namespace {
         BuildDriver::Config driverConfig {
             .maxPasses = options.maxPasses,
             .tools = std::move(toolPtrs),
-            .ignorePrefixes = texSystemRoots(),
+            .ignorePrefixes = texSystemRootsFor(options),
             .observer = options.observer,
             .processLimits = WaitLimits {
                 .timeout = options.processTimeout,

@@ -43,7 +43,8 @@ std::vector<std::string> formatDumpArgs(std::string_view bin,
 
 // Builds (or reuses) `<outDir>/<job>-preamble.fmt` for pdflatex. Returns the
 // format name ("<job>-preamble") on success, or empty to fall back to a
-// normal compilation. When systemRoots is nullopt, queries texSystemRoots().
+// normal compilation. When systemRoots is nullopt, uses
+// options.texSystemRoots, else queries texSystemRoots().
 std::string preparePreambleFormat(const BuildOptions& options,
     const EngineArguments& engineArguments,
     const std::filesystem::path& outDir,

@@ -30,6 +30,12 @@ std::string_view version();
 // Returns an empty list (track everything) when kpsewhich is unavailable.
 std::vector<std::filesystem::path> texSystemRoots();
 
+struct BuildOptions;
+
+// The roots a build of options treats as the TeX distribution:
+// options.texSystemRoots when set, else texSystemRoots().
+std::vector<std::filesystem::path> texSystemRootsFor(const BuildOptions& options);
+
 // Extra kpathsea search directories prepended to TEXINPUTS/BIBINPUTS/etc.
 // Stored as strings so kpathsea's recursive "//" suffix is preserved verbatim.
 struct SearchPaths {
@@ -147,6 +153,12 @@ struct BuildOptions {
     // maketex's own reading of the source does not follow \input outside
     // it. TeX itself is not confined by this: that is the sandbox's job.
     std::optional<std::filesystem::path> projectRoot;
+
+    // The TeX distribution's roots, when the caller knows them: a server
+    // whose TeX Live sits at a fixed path inside the sandbox. Unset asks
+    // kpsewhich once per process (see texSystemRoots()), which runs it
+    // outside any runner and with maketex's own environment and cache.
+    std::optional<std::vector<std::filesystem::path>> texSystemRoots;
 };
 
 // The engine a build of options would use: options.engine when set, else
