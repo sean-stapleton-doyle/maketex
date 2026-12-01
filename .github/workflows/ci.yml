@@ -149,7 +149,17 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
-          mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "origin/$BASE_REF...HEAD" -- 'src/*.cpp' 'src/**/*.cpp' 'cli/*.cpp' 'cli/**/*.cpp')
+          mapfile -t candidates < <(git diff --name-only --diff-filter=ACMR "origin/$BASE_REF...HEAD" -- 'src/*.cpp' 'src/**/*.cpp' 'cli/*.cpp' 'cli/**/*.cpp')
+          # Only files this platform compiles: ProcessWindows.cpp and the
+          # like are not in a Linux compile_commands.json.
+          changed=()
+          for f in "${candidates[@]}"; do
+            if grep -qF "/$f\"" build/compile_commands.json; then
+              changed+=("$f")
+            else
+              echo "Skipping $f: not built on this platform."
+            fi
+          done
           if [ "${#changed[@]}" -eq 0 ]; then
             echo "No C++ source files changed."
             exit 0

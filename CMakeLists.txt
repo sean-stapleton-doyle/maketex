@@ -14,6 +14,14 @@ if(MSVC)
 endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Windows executables run with UTF-8 as their code page (cmake/utf8.manifest),
+# so argv, the environment and path::string() are UTF-8 as on POSIX.
+function(maketex_utf8_executable target)
+    if(WIN32)
+        target_sources(${target} PRIVATE ${PROJECT_SOURCE_DIR}/cmake/utf8.manifest)
+    endif()
+endfunction()
+
 # ── Options ───────────────────────────────────────────────────────────────────
 # Everything beyond the core library defaults off when maketex is consumed by
 # another project (add_subdirectory / CPM / FetchContent).
@@ -265,6 +273,7 @@ if(MAKETEX_BUILD_TESTS)
     # and is a separate executable labeled `integration`.
     file(GLOB TEST_SOURCES CONFIGURE_DEPENDS test/*.cpp)
     add_executable(maketex_tests ${TEST_SOURCES})
+    maketex_utf8_executable(maketex_tests)
 
     target_link_libraries(maketex_tests PRIVATE
         maketex
@@ -273,12 +282,23 @@ if(MAKETEX_BUILD_TESTS)
         GTest::gtest_main
     )
 
+    # The child the Process tests launch: the same behaviour on every
+    # platform, in place of /bin/sh, echo and dd.
+    add_executable(maketex_process_child test/support/process_child.cpp)
+    maketex_utf8_executable(maketex_process_child)
+    target_link_libraries(maketex_process_child PRIVATE maketex_build_settings)
+    add_dependencies(maketex_tests maketex_process_child)
+    target_compile_definitions(maketex_tests PRIVATE
+        MAKETEX_PROCESS_CHILD="$<TARGET_FILE:maketex_process_child>"
+    )
+
 
     include(GoogleTest)
     gtest_discover_tests(maketex_tests)
 
     file(GLOB INTEGRATION_SOURCES CONFIGURE_DEPENDS test/integration/*.cpp)
     add_executable(maketex_integration_tests ${INTEGRATION_SOURCES})
+    maketex_utf8_executable(maketex_integration_tests)
     target_link_libraries(maketex_integration_tests PRIVATE
         maketex
         maketex_build_settings

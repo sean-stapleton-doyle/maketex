@@ -3,34 +3,47 @@
 #include "maketex/Launch.h"
 #include "maketex/ToolInvocation.h"
 
+#include "test_utils.h"
+
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
 
 using maketex::Process;
+namespace fs = std::filesystem;
+
+namespace {
+
+// argv for the test child (test/support/process_child.cpp).
+std::vector<std::string> child(std::vector<std::string> args)
+{
+    args.insert(args.begin(), MAKETEX_PROCESS_CHILD);
+    return args;
+}
+
+} // namespace
 
 TEST(Process, exitZeroOnSuccess)
 {
-    Process p({ std::vector<std::string> { "/usr/bin/true" } });
-    auto r = p.wait();
-    EXPECT_EQ(r.exitCode, 0);
+    Process p(child({ "exit", "0" }));
+    EXPECT_EQ(p.wait().exitCode, 0);
 }
 
-TEST(Process, exitOneOnFailure)
+TEST(Process, exitCodeIsPassedThrough)
 {
-    Process p({ std::vector<std::string> { "/usr/bin/false" } });
-    auto r = p.wait();
-    EXPECT_EQ(r.exitCode, 1);
+    EXPECT_EQ(Process(child({ "exit", "1" })).wait().exitCode, 1);
+    EXPECT_EQ(Process(child({ "exit", "42" })).wait().exitCode, 42);
 }
 
 TEST(Process, capturesStdout)
 {
-    Process p({ std::vector<std::string> { "/bin/echo", "hello world" } });
-    auto r = p.wait();
+    auto r = Process(child({ "out", "hello world" })).wait();
     EXPECT_EQ(r.exitCode, 0);
     EXPECT_EQ(r.stdoutOutput, "hello world\n");
     EXPECT_TRUE(r.stderrOutput.empty());
@@ -38,8 +51,7 @@ TEST(Process, capturesStdout)
 
 TEST(Process, capturesStderr)
 {
-    Process p({ std::vector<std::string> { "/bin/sh", "-c", "echo err >&2" } });
-    auto r = p.wait();
+    auto r = Process(child({ "err", "err" })).wait();
     EXPECT_EQ(r.exitCode, 0);
     EXPECT_TRUE(r.stdoutOutput.empty());
     EXPECT_EQ(r.stderrOutput, "err\n");
@@ -47,85 +59,98 @@ TEST(Process, capturesStderr)
 
 TEST(Process, capturesBothStreams)
 {
-    Process p({ std::vector<std::string> { "/bin/sh", "-c", "echo out; echo err >&2" } });
-    auto r = p.wait();
+    auto r = Process(child({ "both", "out", "err" })).wait();
     EXPECT_EQ(r.exitCode, 0);
     EXPECT_EQ(r.stdoutOutput, "out\n");
     EXPECT_EQ(r.stderrOutput, "err\n");
 }
 
+TEST(Process, argumentsArriveExactlyAsGiven)
+{
+    // Windows passes one command line the child splits again: quoting
+    // must survive spaces, quotes, and backslashes before a quote or the end.
+    std::vector<std::string> args { "plain", "two words", "", "a\"quote", "back\\slash",
+        "trailing\\", "C:\\Program Files\\", "tab\there", "-interaction=nonstopmode",
+        "caf\xc3\xa9" };
+    std::vector<std::string> argv { "args" };
+    argv.insert(argv.end(), args.begin(), args.end());
+    auto r = Process(child(argv)).wait();
+    ASSERT_EQ(r.exitCode, 0) << r.stderrOutput;
+    std::string expected;
+    for (const auto& a : args)
+        expected += "[" + a + "]\n";
+    EXPECT_EQ(r.stdoutOutput, expected);
+}
+
+TEST(Process, startsInTheWorkingDirectory)
+{
+    auto dir = fs::canonical(fs::temp_directory_path());
+    auto r = Process(child({ "cwd" }), dir).wait();
+    ASSERT_EQ(r.exitCode, 0);
+    std::string out = r.stdoutOutput;
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
+        out.pop_back();
+    EXPECT_EQ(fs::canonical(out), dir);
+}
+
 TEST(Process, killTerminatesProcess)
 {
-    Process p({ std::vector<std::string> { "/bin/sleep", "100" } });
+    Process p(child({ "sleep", "100000" }));
     p.kill();
     auto r = p.wait();
-    // Killed by signal — not a normal exit.
-    EXPECT_EQ(r.exitCode, -1);
+    EXPECT_EQ(r.exitCode, -1); // killed, not a normal exit
 }
 
 TEST(Process, destructorDoesNotHangOnRunningProcess)
 {
-    // If the destructor fails to reap, the test runner will hang — which is
-    // itself a failure signal. No explicit assertion needed beyond completion.
-    Process p({ std::vector<std::string> { "/bin/sleep", "100" } });
-    // p goes out of scope here; destructor must send SIGTERM and waitpid.
+    // A destructor that fails to end the process hangs the runner, which
+    // is itself the failure signal.
+    Process p(child({ "sleep", "100000" }));
 }
 
 TEST(Process, throwsOnBadExecutable)
 {
-    EXPECT_THROW(
-        Process(std::vector<std::string> { "/nonexistent/binary" }),
-        std::system_error);
+    EXPECT_THROW(Process(std::vector<std::string> { "/nonexistent/binary" }), std::system_error);
 }
 
 TEST(Process, largeOutput)
 {
-    // dd produces exactly 1 MiB of zero bytes on stdout.
-    Process p({ std::vector<std::string> { "/bin/dd", "if=/dev/zero", "bs=1024", "count=1024" } });
-    auto r = p.wait();
+    // More than any pipe buffer: both streams must be drained while it runs.
+    auto r = Process(child({ "bytes", "1048576" })).wait();
     EXPECT_EQ(r.exitCode, 0);
     EXPECT_EQ(r.stdoutOutput.size(), 1024UL * 1024UL);
 }
 
 TEST(Process, extraEnvAppendsNewVariable)
 {
-    std::vector<std::pair<std::string, std::string>> env {
-        { "MAKETEX_TEST_VAR", "hello" },
-    };
-    Process p(std::vector<std::string> { "/bin/sh", "-c", "echo $MAKETEX_TEST_VAR" },
-        { }, env);
-    auto r = p.wait();
+    std::vector<std::pair<std::string, std::string>> env { { "MAKETEX_TEST_VAR", "hello" } };
+    auto r = Process(child({ "env", "MAKETEX_TEST_VAR" }), { }, env).wait();
     EXPECT_EQ(r.exitCode, 0);
     EXPECT_EQ(r.stdoutOutput, "hello\n");
 }
 
 TEST(Process, extraEnvOverridesInheritedVariable)
 {
-    // HOME is always present in the inherited environment; the override must
-    // replace it, not duplicate it.
-    std::vector<std::pair<std::string, std::string>> env {
-        { "HOME", "/maketex-test-home" },
-    };
-    Process p(std::vector<std::string> { "/bin/sh", "-c", "echo $HOME" }, { }, env);
-    auto r = p.wait();
+    // PATH is always inherited; the override must replace it, not add a
+    // second PATH the child might read instead.
+    std::vector<std::pair<std::string, std::string>> env { { "PATH", "maketex-test-path" } };
+    auto r = Process(child({ "env", "PATH" }), { }, env).wait();
     EXPECT_EQ(r.exitCode, 0);
-    EXPECT_EQ(r.stdoutOutput, "/maketex-test-home\n");
+    EXPECT_EQ(r.stdoutOutput, "maketex-test-path\n");
 }
 
 TEST(Process, emptyExtraEnvInheritsEnvironment)
 {
-    Process p(std::vector<std::string> { "/bin/sh", "-c", "echo $HOME" });
-    auto r = p.wait();
+    auto r = Process(child({ "env", "PATH" })).wait();
     EXPECT_EQ(r.exitCode, 0);
-    EXPECT_NE(r.stdoutOutput, "\n");
+    EXPECT_NE(r.stdoutOutput, "<unset>\n");
 }
 
 TEST(ProcessTest, timeoutKillsAHungProcess)
 {
     using namespace std::chrono_literals;
-    std::vector<std::string> args { "sleep", "30" };
     auto start = std::chrono::steady_clock::now();
-    auto result = maketex::Process(args).wait({ .timeout = 200ms });
+    auto result = Process(child({ "sleep", "30000" })).wait({ .timeout = 200ms });
     auto elapsed = std::chrono::steady_clock::now() - start;
 
     EXPECT_TRUE(result.timedOut);
@@ -141,8 +166,7 @@ TEST(ProcessTest, stopTokenCancelsTheProcess)
         std::this_thread::sleep_for(100ms);
         stop.request_stop();
     });
-    std::vector<std::string> args { "sleep", "30" };
-    auto result = maketex::Process(args).wait({ .stop = stop.get_token() });
+    auto result = Process(child({ "sleep", "30000" })).wait({ .stop = stop.get_token() });
 
     EXPECT_TRUE(result.cancelled);
     EXPECT_FALSE(result.timedOut);
@@ -150,14 +174,43 @@ TEST(ProcessTest, stopTokenCancelsTheProcess)
 
 TEST(ProcessTest, stdinIsNotTheTerminal)
 {
-    // `cat` with no arguments copies stdin: from /dev/null it exits at once
-    // with no output instead of waiting on the user's terminal.
-    std::vector<std::string> args { "cat" };
-    auto result = maketex::Process(args).wait({ .timeout = std::chrono::seconds(5) });
+    // Copying stdin from /dev/null (NUL on Windows) ends at once, with no
+    // output, instead of waiting on the user's terminal.
+    auto result = Process(child({ "stdin" })).wait({ .timeout = std::chrono::seconds(5) });
     EXPECT_FALSE(result.timedOut);
     EXPECT_EQ(result.exitCode, 0);
     EXPECT_TRUE(result.stdoutOutput.empty());
 }
+
+#ifdef _WIN32
+// TeX Live's tlmgr is tlmgr.bat: batch files run through cmd.exe, with
+// every argument quoted so cmd's metacharacters stay literal.
+class BatchFileTest : public maketex::test_utils::TempDirFixture {
+protected:
+    const char* dirName() const override { return "maketex_batch_test"; }
+};
+
+TEST_F(BatchFileTest, runsWithArgumentsKeptLiteral)
+{
+    // %1 is the argument as cmd received it, quotes included (the batch's
+    // own `echo %~1` would strip them and run a&b as two commands).
+    auto bat = m_dir / "echoargs.bat";
+    std::ofstream(bat) << "@echo off\r\necho [%1]\r\necho [%2]\r\nexit /b 3\r\n";
+    auto r = Process(std::vector<std::string> { bat.string(), "two words", "a&b|c>d" }, m_dir).wait();
+    EXPECT_EQ(r.exitCode, 3) << r.stderrOutput;
+    EXPECT_EQ(r.stdoutOutput, "[\"two words\"]\r\n[\"a&b|c>d\"]\r\n");
+    // Nothing ran as a command: > made no file.
+    EXPECT_EQ(std::distance(fs::directory_iterator(m_dir), fs::directory_iterator { }), 1);
+}
+
+TEST_F(BatchFileTest, refusesArgumentsCmdCannotQuote)
+{
+    auto bat = m_dir / "noop.bat";
+    std::ofstream(bat) << "@echo off\r\n";
+    EXPECT_THROW(Process(std::vector<std::string> { bat.string(), "%PATH%" }), std::invalid_argument);
+    EXPECT_THROW(Process(std::vector<std::string> { bat.string(), "say \"hi\"" }), std::invalid_argument);
+}
+#endif
 
 TEST(LaunchProcessTest, missingProgramIsReportedNotThrown)
 {
