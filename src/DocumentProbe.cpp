@@ -210,7 +210,10 @@ namespace {
             // Skip to the matching \fi. \newif\iffoo declares, not opens.
             int depth = 1;
             std::size_t j = bs + word.size() + 1;
-            while (depth > 0 && (j = text.find('\\', j)) != std::string_view::npos) {
+            while (depth > 0) {
+                j = text.find('\\', j);
+                if (j == std::string_view::npos)
+                    break; // unterminated: the rest of the text is skipped
                 auto inner = controlWord(text, j);
                 j += std::max<std::size_t>(inner.size(), 1) + 1;
                 if (inner == "newif") {
@@ -387,7 +390,8 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile)
     // the \bibliography or \printindex.
     std::string text = readSource(texFile);
     for (auto command : { std::string_view { "\\input" }, std::string_view { "\\include" } }) {
-        for (const auto& name : argumentsOf(std::string(text), command)) {
+        // argumentsOf returns copies, made before the loop appends to text.
+        for (const auto& name : argumentsOf(text, command)) {
             fs::path child = texFile.parent_path() / trim(name);
             if (!child.has_extension())
                 child += ".tex";

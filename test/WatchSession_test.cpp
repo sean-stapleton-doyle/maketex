@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <filesystem>
@@ -112,7 +113,8 @@ public:
     std::optional<BuildFileSets> scannedFiles;
     std::vector<fs::path> published;
     bool styled = false;
-    mutable std::chrono::steady_clock::time_point clockNow { };
+    // Atomic so the const now() can advance it safely from any thread.
+    mutable std::atomic<std::chrono::steady_clock::time_point> clockNow { };
     std::chrono::milliseconds stepPerNowCall { 25ms };
 
     std::vector<BuildOptions> seenBuildOptions;
@@ -151,8 +153,8 @@ public:
 
     std::chrono::steady_clock::time_point now() const override
     {
-        auto current = clockNow;
-        clockNow += stepPerNowCall;
+        auto current = clockNow.load();
+        while (!clockNow.compare_exchange_weak(current, current + stepPerNowCall)) { }
         return current;
     }
 

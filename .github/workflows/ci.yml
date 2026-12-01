@@ -171,17 +171,19 @@ jobs:
                 --extra-arg=-Wno-unknown-warning-option \
                 --warnings-as-errors='*'
 
-      # Full SonarQube Cloud scan runs on main pushes to keep dashboard and
-      # historical trends current without adding 4-8m latency to every PR.
+      # SonarQube Cloud scans main pushes (dashboard and trends) and pull
+      # requests, so its findings and quality gate show up before a merge
+      # instead of after. Pull requests from forks get no secrets, so the
+      # token check below turns the scan off for them.
       - name: Check SonarQube token
         id: sonar_check
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request'
         env:
           HAS_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
         run: echo "enabled=${HAS_TOKEN}" >> "$GITHUB_OUTPUT"
 
       - name: Cache SonarQube scanner plugins
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sonar_check.outputs.enabled == 'true'
+        if: steps.sonar_check.outputs.enabled == 'true'
         uses: actions/cache@v6
         with:
           path: ~/.sonar/cache
@@ -190,7 +192,7 @@ jobs:
             sonar-cache-${{ runner.os }}-${{ runner.arch }}-
 
       - name: SonarQube Cloud Scan
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sonar_check.outputs.enabled == 'true'
+        if: steps.sonar_check.outputs.enabled == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
