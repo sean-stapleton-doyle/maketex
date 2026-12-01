@@ -75,6 +75,19 @@ if(MAKETEX_BUILD_CLI OR MAKETEX_BUILD_TESTS)
     CPMAddPackage("gh:CLIUtils/CLI11@2.5.0")
     CPMAddPackage("gh:marzer/tomlplusplus#v3.4.0")
     CPMAddPackage("gh:nlohmann/json@3.12.0")
+    # Native file events for `maketex watch`: FSEvents on macOS, inotify on
+    # Linux, ReadDirectoryChangesW on Windows.
+    CPMAddPackage(
+        NAME efsw
+        GITHUB_REPOSITORY SpartanJ/efsw
+        GIT_TAG 1.7.3
+        OPTIONS
+            "BUILD_SHARED_LIBS OFF"
+            "BUILD_STATIC_LIBS OFF"
+            "BUILD_TEST_APP OFF"
+            "BUILD_AGENT OFF"
+            "EFSW_INSTALL OFF"
+    )
 endif()
 
 # ── Shared build settings for maketex's own targets ──────────────────────────
