@@ -2,14 +2,50 @@
 
 #include "maketex/Build.h"
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
 namespace maketex::build {
+
+#ifdef _WIN32
+
+BuildLock::BuildLock(const fs::path& path)
+    : m_handle(::CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+          FILE_ATTRIBUTE_NORMAL, nullptr))
+{
+    if (m_handle == INVALID_HANDLE_VALUE)
+        return;
+    // Blocks until the whole file (every byte offset) is ours.
+    OVERLAPPED whole { };
+    if (!::LockFileEx(m_handle, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &whole)) {
+        ::CloseHandle(m_handle);
+        m_handle = INVALID_HANDLE_VALUE;
+    }
+}
+
+BuildLock::~BuildLock()
+{
+    if (m_handle == INVALID_HANDLE_VALUE)
+        return;
+    // Closing the handle releases the lock too, but only "when the system
+    // gets to it"; unlock first so a waiting build starts at once.
+    OVERLAPPED whole { };
+    ::UnlockFileEx(m_handle, 0, MAXDWORD, MAXDWORD, &whole);
+    ::CloseHandle(m_handle);
+}
+
+#else
 
 BuildLock::BuildLock(const fs::path& path)
     : m_fd(::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600))
@@ -23,6 +59,8 @@ BuildLock::~BuildLock()
     if (m_fd >= 0)
         ::close(m_fd); // releases the lock
 }
+
+#endif
 
 } // namespace maketex::build
 

@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -12,6 +13,7 @@
 #include <sys/wait.h>
 #include <system_error>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 // Not declared in <unistd.h> on macOS; required by posix_spawnp.
@@ -20,6 +22,12 @@ extern char** environ;
 namespace maketex {
 
 namespace {
+
+    // poll's revents is a short and its masks are ints: test them unsigned.
+    bool hasEvent(short revents, int mask)
+    {
+        return (static_cast<unsigned>(static_cast<unsigned short>(revents)) & static_cast<unsigned>(mask)) != 0;
+    }
 
     // Closes a raw fd on scope exit.
     // Replace with std::scope_exit once Apple's libc++ ships it (C++26).
@@ -34,12 +42,40 @@ namespace {
 
 } // namespace
 
+struct Process::Impl {
+    pid_t pid { -1 };
+    int stdoutFd { -1 };
+    int stderrFd { -1 };
+
+    Impl() = default;
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+
+    ~Impl()
+    {
+        // Close our pipe ends first so a child blocked writing into a full
+        // pipe sees EPIPE instead of hanging the reap.
+        if (stdoutFd != -1)
+            ::close(std::exchange(stdoutFd, -1));
+        if (stderrFd != -1)
+            ::close(std::exchange(stderrFd, -1));
+        if (pid != -1)
+            terminateAndReap();
+    }
+
+    // SIGTERM, a grace period for cleanup, then SIGKILL; reaps the child.
+    // Returns its wait status.
+    int terminateAndReap() noexcept;
+};
+
 Process::Process(std::span<const std::string> argv,
     const std::filesystem::path& workingDir,
     std::span<const std::pair<std::string, std::string>> extraEnv)
 {
     if (argv.empty())
         throw std::invalid_argument("Process: argv must not be empty");
+    // Allocated before the spawn, so nothing after it can fail and leak a child.
+    m_impl = std::make_unique<Impl>();
 
     int pOut[2];
     int pErr[2];
@@ -85,13 +121,14 @@ Process::Process(std::span<const std::string> argv,
     for (int sig : { SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGUSR1 })
         sigaddset(&defaults, sig);
     posix_spawnattr_setsigdefault(&attr, &defaults);
-    short flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+    // The flag macros are plain ints; combine them unsigned.
+    auto flags = static_cast<unsigned>(POSIX_SPAWN_SETSIGMASK) | static_cast<unsigned>(POSIX_SPAWN_SETSIGDEF);
 #ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
     // macOS: the child gets only the descriptors set up above, never one
     // the parent happens to hold (the state database, a watched file).
-    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+    flags |= static_cast<unsigned>(POSIX_SPAWN_CLOEXEC_DEFAULT);
 #endif
-    posix_spawnattr_setflags(&attr, flags);
+    posix_spawnattr_setflags(&attr, static_cast<short>(flags));
 
     std::vector<char*> cargv;
     cargv.reserve(argv.size() + 1);
@@ -139,75 +176,45 @@ Process::Process(std::span<const std::string> argv,
 
     // Spawn succeeded — parent takes ownership of the read ends and releases
     // the guards so they aren't closed on scope exit.
-    m_pid = pid;
-    m_stdoutFd = pOut[0];
-    m_stderrFd = pErr[0];
+    m_impl->pid = pid;
+    m_impl->stdoutFd = pOut[0];
+    m_impl->stderrFd = pErr[0];
     gOut0.fd = -1;
     gErr0.fd = -1;
     // Write ends (gOut1, gErr1) are intentionally left to close via RAII;
     // the parent must not hold them open or the pipes never reach EOF.
 }
 
-Process::Process(Process&& other) noexcept
-    : m_pid(std::exchange(other.m_pid, -1))
-    , m_stdoutFd(std::exchange(other.m_stdoutFd, -1))
-    , m_stderrFd(std::exchange(other.m_stderrFd, -1))
-{
-}
-
-Process& Process::operator=(Process&& other) noexcept
-{
-    if (this != &other) {
-        this->~Process();
-        m_pid = std::exchange(other.m_pid, -1);
-        m_stdoutFd = std::exchange(other.m_stdoutFd, -1);
-        m_stderrFd = std::exchange(other.m_stderrFd, -1);
-    }
-    return *this;
-}
-
-Process::~Process()
-{
-    // Close our pipe ends first so a child blocked writing into a full pipe
-    // sees EPIPE instead of hanging the reap.
-    if (m_stdoutFd != -1) {
-        ::close(m_stdoutFd);
-        m_stdoutFd = -1;
-    }
-    if (m_stderrFd != -1) {
-        ::close(m_stderrFd);
-        m_stderrFd = -1;
-    }
-    if (m_pid != -1)
-        terminateAndReap();
-}
+Process::Process(Process&&) noexcept = default;
+Process& Process::operator=(Process&&) noexcept = default;
+Process::~Process() = default;
 
 void Process::kill() noexcept
 {
-    if (m_pid != -1)
-        ::kill(m_pid, SIGTERM);
+    if (m_impl && m_impl->pid != -1)
+        ::kill(m_impl->pid, SIGTERM);
 }
 
-int Process::terminateAndReap() noexcept
+int Process::Impl::terminateAndReap() noexcept
 {
     using namespace std::chrono_literals;
     int status = 0;
-    ::kill(m_pid, SIGTERM);
+    ::kill(pid, SIGTERM);
     // TeX and the tools exit promptly on SIGTERM; something wedged (a
     // shell-escape child ignoring signals) gets SIGKILL after the grace.
     auto deadline = std::chrono::steady_clock::now() + 2s;
     while (true) {
-        pid_t r = ::waitpid(m_pid, &status, WNOHANG);
-        if (r == m_pid || (r < 0 && errno != EINTR))
+        pid_t r = ::waitpid(pid, &status, WNOHANG);
+        if (r == pid || (r < 0 && errno != EINTR))
             break;
         if (std::chrono::steady_clock::now() >= deadline) {
-            ::kill(m_pid, SIGKILL);
-            while (::waitpid(m_pid, &status, 0) < 0 && errno == EINTR) { }
+            ::kill(pid, SIGKILL);
+            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
             break;
         }
         ::usleep(10'000);
     }
-    m_pid = -1;
+    pid = -1;
     return status;
 }
 
@@ -215,10 +222,11 @@ ProcessResult Process::wait(const WaitLimits& limits)
 {
     using Clock = std::chrono::steady_clock;
     ProcessResult result;
+    auto& self = *m_impl;
 
     struct pollfd fds[2] = {
-        { m_stdoutFd, POLLIN, 0 },
-        { m_stderrFd, POLLIN, 0 },
+        { self.stdoutFd, POLLIN, 0 },
+        { self.stderrFd, POLLIN, 0 },
     };
     std::string* bufs[2] = { &result.stdoutOutput, &result.stderrOutput };
     int open = 2;
@@ -228,7 +236,7 @@ ProcessResult Process::wait(const WaitLimits& limits)
     auto closeEnd = [&](int i) {
         ::close(fds[i].fd);
         fds[i].fd = -1;
-        (i == 0 ? m_stdoutFd : m_stderrFd) = -1;
+        (i == 0 ? self.stdoutFd : self.stderrFd) = -1;
         --open;
     };
 
@@ -259,13 +267,13 @@ ProcessResult Process::wait(const WaitLimits& limits)
         for (int i = 0; i < 2; ++i) {
             if (fds[i].fd < 0)
                 continue;
-            if (fds[i].revents & (POLLIN | POLLHUP)) {
+            if (hasEvent(fds[i].revents, POLLIN | POLLHUP)) {
                 ssize_t r = ::read(fds[i].fd, buf.data(), buf.size());
                 if (r > 0)
                     bufs[i]->append(buf.data(), static_cast<size_t>(r));
                 else if (r == 0 || errno != EINTR)
                     closeEnd(i); // EOF, or a real read error
-            } else if (fds[i].revents & (POLLERR | POLLNVAL)) {
+            } else if (hasEvent(fds[i].revents, POLLERR | POLLNVAL)) {
                 closeEnd(i);
             }
         }
@@ -275,17 +283,17 @@ ProcessResult Process::wait(const WaitLimits& limits)
         for (int i = 0; i < 2; ++i)
             if (fds[i].fd >= 0)
                 closeEnd(i);
-        terminateAndReap();
+        self.terminateAndReap();
         result.exitCode = -1;
         return result;
     }
 
     int status = 0;
-    while (::waitpid(m_pid, &status, 0) < 0) {
+    while (::waitpid(self.pid, &status, 0) < 0) {
         if (errno != EINTR)
             throw std::system_error(errno, std::system_category(), "waitpid");
     }
-    m_pid = -1;
+    self.pid = -1;
 
     result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     return result;

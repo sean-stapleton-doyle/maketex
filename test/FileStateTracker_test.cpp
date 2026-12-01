@@ -8,18 +8,17 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <sys/stat.h>
 #include <system_error>
 
 using maketex::Blake3Hasher;
 using maketex::FileState;
 using maketex::FileStateTracker;
 using maketex::Hash;
-using maketex::IFileHasher;
 using maketex::StateDatabase;
 
 namespace fs = std::filesystem;
@@ -76,20 +75,38 @@ TEST_F(FileStateTrackerTest, presentFileWithNoStoredState_callsHasher)
     EXPECT_EQ(m_hasher.callCount(), 1);
 }
 
+TEST_F(FileStateTrackerTest, statFile_reportsSizeAndAnEpochMtime)
+{
+    auto p = write("main.tex", "12345");
+    auto stat = FileStateTracker::statFile(p);
+    ASSERT_TRUE(stat.has_value() && stat->has_value());
+    EXPECT_EQ((*stat)->size, 5);
+    // ns since the Unix epoch on every platform (Windows converts from
+    // FILETIME's 1601 epoch): a file written just now is within a minute.
+    auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch())
+                   .count();
+    EXPECT_LT(std::abs(now - (*stat)->mtimeNanos), int64_t { 60'000'000'000 });
+
+    auto missing = FileStateTracker::statFile(m_dir / "absent.tex");
+    ASSERT_TRUE(missing.has_value());
+    EXPECT_FALSE(missing->has_value());
+}
+
 TEST_F(FileStateTrackerTest, fastPath_skipsHasher_whenMtimeAndSizeMatch)
 {
     // Write the file and get its actual mtime+size.
     auto p = write("main.aux", "\\relax");
-    struct stat st;
-    ASSERT_EQ(::stat(p.c_str(), &st), 0);
+    auto stat = FileStateTracker::statFile(p);
+    ASSERT_TRUE(stat.has_value() && stat->has_value());
 
     Hash storedHash;
     storedHash.fill(0xCC);
     FileState stored {
         .path = p.string(),
         .exists = true,
-        .mtime = FileStateTracker::modificationTimeNanos(st),
-        .size = static_cast<int64_t>(st.st_size),
+        .mtime = (*stat)->mtimeNanos,
+        .size = (*stat)->size,
         .hash = storedHash,
     };
     m_db.upsertFileState(stored);

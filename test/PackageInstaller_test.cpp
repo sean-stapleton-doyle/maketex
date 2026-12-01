@@ -30,7 +30,10 @@ Diagnostic missing(std::string file, std::string category = "missing-file")
     return Diagnostic { .category = std::move(category), .missingFile = std::move(file) };
 }
 
-const PackageLookup kNoLookup = [](const std::string&) { return std::optional<std::string> { }; };
+PackageLookup noLookup()
+{
+    return [](const std::string&) { return std::optional<std::string> { }; };
+}
 
 // A fake TeX Live: `kpsewhich -var-value=TEXMFROOT` answers with a temp
 // directory whose permissions the test controls.
@@ -48,13 +51,14 @@ protected:
         auto kpsewhich = m_dir / "bin" / "kpsewhich";
         std::ofstream(kpsewhich) << "#!/bin/sh\necho " << m_root.string() << "\n";
         fs::permissions(kpsewhich, fs::perms::owner_all);
-        m_savedPath = std::getenv("PATH");
-        ::setenv("PATH", ((m_dir / "bin").string() + ":" + m_savedPath).c_str(), 1);
+        const char* path = std::getenv("PATH");
+        m_savedPath = path ? path : "";
+        maketex::test_utils::setEnv("PATH", (m_dir / "bin").string() + maketex::test_utils::kPathListSeparator + m_savedPath);
     }
 
     void TearDown() override
     {
-        ::setenv("PATH", m_savedPath.c_str(), 1);
+        maketex::test_utils::setEnv("PATH", m_savedPath);
         fs::permissions(m_root / "tlpkg", fs::perms::owner_all);
         TempDirFixture::TearDown();
     }
@@ -75,7 +79,7 @@ TEST(PlanInstall, resolvesPackagesAndDeduplicates)
     auto plan = planInstall({ missing("minted.sty"), missing("minted.sty"),
                                 missing("biber", "missing-tool"), missing("makeglossaries", "missing-tool"),
                                 missing("glossaries.sty") },
-        kNoLookup);
+        noLookup());
     EXPECT_EQ(plan.packages, (std::vector<std::string> { "minted", "biber", "glossaries" }));
     EXPECT_TRUE(plan.unresolved.empty());
 }
@@ -84,7 +88,7 @@ TEST(PlanInstall, nonTexAndUserFilesAreNotInstalled)
 {
     auto plan = planInstall({ missing("pygmentize", "missing-tool"), missing("chapter.tex"),
                                 missing("obscure.sty") },
-        kNoLookup);
+        noLookup());
     EXPECT_TRUE(plan.packages.empty());
     // chapter.tex is the user's own file: not even "unresolved".
     EXPECT_EQ(plan.unresolved, (std::vector<std::string> { "pygmentize", "obscure.sty" }));
@@ -106,7 +110,7 @@ TEST_F(FakeTexTreeTest, writableTreeInstallsDirectly)
 
 TEST_F(FakeTexTreeTest, rootOwnedTreeNeedsATerminalForSudo)
 {
-    if (::geteuid() == 0)
+    if (maketex::test_utils::runningAsRoot())
         GTEST_SKIP() << "root can write anywhere";
     makeTreeReadOnly();
     EXPECT_EQ(installCapability(TexDistribution::TexLive, true).access,

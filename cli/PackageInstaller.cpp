@@ -1,6 +1,7 @@
 #include "PackageInstaller.h"
 
 #include "PathUtil.h"
+#include "Platform.h"
 
 #include "maketex/DocumentProbe.h"
 #include "maketex/Process.h"
@@ -11,11 +12,13 @@
 #include <format>
 #include <iostream>
 #include <set>
+
+#ifndef _WIN32
 #include <spawn.h>
 #include <sys/wait.h>
-#include <unistd.h>
 
 extern char** environ;
+#endif
 
 namespace fs = std::filesystem;
 
@@ -81,6 +84,12 @@ namespace {
     // exit code, or -1 when it could not be started.
     int runOnTerminal(const std::vector<std::string>& args)
     {
+#ifdef _WIN32
+        // Only sudo runs here, and Windows has none: installCapability
+        // never answers Access::Sudo there.
+        (void)args;
+        return -1;
+#else
         std::vector<char*> argv;
         for (const auto& a : args)
             argv.push_back(const_cast<char*>(a.c_str())); // NOLINT — POSIX API
@@ -101,6 +110,7 @@ namespace {
         int status = 0;
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
         return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
     }
 
     std::optional<fs::path> texmfRoot()
@@ -131,10 +141,15 @@ InstallCapability installCapability(TexDistribution distro, bool interactive)
     if (!root)
         return { Access::Unavailable, "kpsewhich could not locate the TeX Live tree" };
     // tlmgr writes its package database (tlpkg/) and the files (texmf-dist/).
-    bool writable = ::access((*root / "tlpkg").c_str(), W_OK) == 0
-        && ::access((*root / "texmf-dist").c_str(), W_OK) == 0;
+    bool writable = isWritableDirectory(*root / "tlpkg") && isWritableDirectory(*root / "texmf-dist");
     if (writable)
         return { Access::Direct, { } };
+#ifdef _WIN32
+    return { Access::Unavailable,
+        std::format("{} is not writable: run the suggested command from an administrator "
+                    "terminal",
+            root->string()) };
+#endif
     if (interactive)
         return { Access::Sudo, std::format("{} is owned by root: tlmgr runs under sudo", root->string()) };
     return { Access::Unavailable,

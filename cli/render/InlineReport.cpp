@@ -1,14 +1,13 @@
 #include "render/InlineReport.h"
 
 #include "PathUtil.h"
+#include "Platform.h"
 #include "render/SourceSnippet.h"
 
 #include "maketex/DiagnosticFormatter.h"
 
 #include <ftxui/dom/node.hpp>
 #include <ftxui/screen/screen.hpp>
-
-#include <unistd.h>
 
 #include <cstdlib>
 #include <format>
@@ -26,7 +25,7 @@ bool useStyledOutput(bool plainFlag, bool isTty, bool noColor)
 
 bool useStyledOutput(bool plainFlag)
 {
-    return useStyledOutput(plainFlag, ::isatty(STDOUT_FILENO) == 1,
+    return useStyledOutput(plainFlag, stdoutIsTerminal(),
         std::getenv("NO_COLOR") != nullptr);
 }
 

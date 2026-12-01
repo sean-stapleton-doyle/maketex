@@ -13,7 +13,7 @@ Last updated: 2026-06-08
 - `maketex_lib` static library shared by executable and test target
 - `.clang-format` — WebKit style
 
-### Process Execution (`include/Process.h`, `src/Process.cpp`)
+### Process Execution (`include/Process.h`, `src/ProcessPosix.cpp`, `src/ProcessWindows.cpp`)
 - `posix_spawn` + `poll(2)` pipe drain — deadlock-safe stdout/stderr capture
 - Optional working directory via `posix_spawn_file_actions_addchdir`
   (critical for multi-file documents: engine runs from the document directory

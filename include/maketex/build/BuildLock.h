@@ -4,9 +4,9 @@
 
 namespace maketex::build {
 
-// An exclusive flock(2) on a lock file, released on destruction. Lock
-// trouble (an unwritable directory) is not fatal: the build proceeds
-// unlocked, as before locks existed.
+// An exclusive lock on a lock file (flock(2) on POSIX, LockFileEx on
+// Windows), released on destruction. Lock trouble (an unwritable directory)
+// is not fatal: the build proceeds unlocked, as before locks existed.
 class BuildLock {
 public:
     explicit BuildLock(const std::filesystem::path& path);
@@ -16,7 +16,11 @@ public:
     BuildLock& operator=(const BuildLock&) = delete;
 
 private:
-    int m_fd;
+#ifdef _WIN32
+    void* m_handle; // HANDLE; INVALID_HANDLE_VALUE when unlocked
+#else
+    int m_fd; // -1 when unlocked
+#endif
 };
 
 } // namespace maketex::build

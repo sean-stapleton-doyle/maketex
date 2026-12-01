@@ -1,12 +1,15 @@
 #include "FileWatcher.h"
 
 #include <algorithm>
-#include <cerrno>
-#include <fcntl.h>
 #include <map>
 #include <set>
-#include <unistd.h>
 #include <utility>
+
+#if defined(__APPLE__) || defined(__linux__)
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #if defined(__APPLE__)
 #include <sys/event.h>
@@ -23,6 +26,7 @@ namespace maketex::cli {
 
 namespace {
 
+#if defined(__APPLE__) || defined(__linux__)
     struct FdCloser {
         int fd = -1;
         ~FdCloser()
@@ -77,7 +81,6 @@ namespace {
         return { dirs.begin(), dirs.end() };
     }
 
-#if defined(__APPLE__) || defined(__linux__)
     class NativeWaiter {
     public:
         NativeWaiter(const std::vector<fs::path>& roots,
@@ -295,12 +298,17 @@ std::vector<fs::path> FileWatcher::diff(const std::vector<Entry>& before,
 
 void FileWatcher::wakeNativeLocked() noexcept
 {
+#if defined(__APPLE__) || defined(__linux__)
     if (m_wakeWriteFd >= 0) {
         char byte = 1;
         [[maybe_unused]] ssize_t ignored = ::write(m_wakeWriteFd, &byte, 1);
     }
+#endif
 }
 
+// The analyzer thinks onStop outlives this frame through stopToken, but
+// std::stop_callback deregisters itself when destroyed.
+// NOLINTBEGIN(clang-analyzer-core.StackAddressEscape)
 bool FileWatcher::sleepFor(std::chrono::milliseconds duration,
     std::stop_token& stopToken)
 {
@@ -319,6 +327,7 @@ bool FileWatcher::sleepFor(std::chrono::milliseconds duration,
     }
     return !stopToken.stop_requested() && !woken;
 }
+// NOLINTEND(clang-analyzer-core.StackAddressEscape)
 
 void FileWatcher::nudge()
 {
