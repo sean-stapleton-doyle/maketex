@@ -136,6 +136,24 @@ TEST(Process, largeOutput)
     EXPECT_EQ(r.stdoutOutput.size(), 1024UL * 1024UL);
 }
 
+TEST(Process, outputBeyondTheLimitIsDroppedWhileThePipeDrains)
+{
+    // 8 MiB is far past any pipe buffer: the child finishes only because
+    // the excess is still read and thrown away.
+    auto r = Process(child({ "bytes", "8388608" })).wait({ .maxOutputBytes = 65536 });
+    EXPECT_EQ(r.exitCode, 0);
+    EXPECT_TRUE(r.outputTruncated);
+    EXPECT_LT(r.stdoutOutput.size(), 65536u + 100u);
+    EXPECT_NE(r.stdoutOutput.find("bytes of output omitted"), std::string::npos);
+}
+
+TEST(Process, outputWithinTheLimitIsUntouched)
+{
+    auto r = Process(child({ "out", "hello" })).wait({ .maxOutputBytes = 65536 });
+    EXPECT_FALSE(r.outputTruncated);
+    EXPECT_EQ(r.stdoutOutput, "hello\n");
+}
+
 TEST(Process, extraEnvAppendsNewVariable)
 {
     std::vector<std::pair<std::string, std::string>> env { { "MAKETEX_TEST_VAR", "hello" } };

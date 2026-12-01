@@ -1,5 +1,7 @@
 #include "maketex/Process.h"
 
+#include "maketex/BoundedOutput.h"
+
 #include <array>
 #include <cerrno>
 #include <cstring>
@@ -244,7 +246,13 @@ ProcessResult Process::wait(const WaitLimits& limits)
         { self.stdoutFd, POLLIN, 0 },
         { self.stderrFd, POLLIN, 0 },
     };
-    std::string* bufs[2] = { &result.stdoutOutput, &result.stderrOutput };
+    BoundedOutput outputs[2] = { BoundedOutput(limits.maxOutputBytes), BoundedOutput(limits.maxOutputBytes) };
+    // Moves what was kept into result, on every return path below.
+    auto collect = [&] {
+        result.outputTruncated = outputs[0].truncated() || outputs[1].truncated();
+        result.stdoutOutput = outputs[0].take();
+        result.stderrOutput = outputs[1].take();
+    };
     int open = 2;
 
     // Closes one pipe end and mirrors the change into the member fd, so the
@@ -286,7 +294,7 @@ ProcessResult Process::wait(const WaitLimits& limits)
             if (hasEvent(fds[i].revents, POLLIN | POLLHUP)) {
                 ssize_t r = ::read(fds[i].fd, buf.data(), buf.size());
                 if (r > 0)
-                    bufs[i]->append(buf.data(), static_cast<size_t>(r));
+                    outputs[i].append({ buf.data(), static_cast<size_t>(r) });
                 else if (r == 0 || errno != EINTR)
                     closeEnd(i); // EOF, or a real read error
             } else if (hasEvent(fds[i].revents, POLLERR | POLLNVAL)) {
@@ -300,6 +308,7 @@ ProcessResult Process::wait(const WaitLimits& limits)
             if (fds[i].fd >= 0)
                 closeEnd(i);
         self.terminateAndReap();
+        collect();
         result.exitCode = -1;
         return result;
     }
@@ -311,6 +320,7 @@ ProcessResult Process::wait(const WaitLimits& limits)
     }
     self.pid = -1;
 
+    collect();
     result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     return result;
 }

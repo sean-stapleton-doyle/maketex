@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -17,6 +18,8 @@ struct ProcessResult {
     std::string stderrOutput;
     bool timedOut = false; // killed because the timeout expired
     bool cancelled = false; // killed because the stop token fired
+    // Some output was dropped to respect WaitLimits::maxOutputBytes.
+    bool outputTruncated = false;
 };
 
 // How long wait() may block, and how a caller can interrupt it.
@@ -27,6 +30,11 @@ struct WaitLimits {
     // Kill the process when stop is requested — how watch mode's quit
     // interrupts an engine pass.
     std::stop_token stop;
+    // Keep at most about this many bytes of each of stdout and stderr: the
+    // first and last halves, with a line where the middle was dropped (see
+    // BoundedOutput). The rest is still read, so the process never blocks
+    // on a full pipe. Unset keeps everything.
+    std::optional<std::size_t> maxOutputBytes;
 };
 
 // Launches a subprocess and captures its stdout and stderr. Its stdin is

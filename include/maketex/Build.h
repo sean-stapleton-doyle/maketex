@@ -10,6 +10,7 @@
 #include "maketex/tools/HashTriggeredTool.h"
 
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <stop_token>
@@ -134,6 +135,11 @@ struct BuildOptions {
     // environment, so a server's secrets never reach a document's Lua code.
     // extraEnv must then provide PATH, HOME and whatever else TeX needs.
     bool inheritEnvironment = true;
+
+    // Keep at most about this many bytes of each program's stdout and
+    // stderr (see WaitLimits::maxOutputBytes), so a document printing
+    // without end cannot exhaust memory. Unset keeps everything.
+    std::optional<std::size_t> maxProcessOutputBytes;
 };
 
 // The engine a build of options would use: options.engine when set, else
