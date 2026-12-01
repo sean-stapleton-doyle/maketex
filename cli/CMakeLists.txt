@@ -33,6 +33,10 @@ target_link_libraries(maketex_cli_core PUBLIC
 )
 
 target_link_libraries(maketex_cli_core PRIVATE maketex_build_settings)
+if(WIN32)
+    # SHA-256 for `maketex update` (UpdateCommand.cpp).
+    target_link_libraries(maketex_cli_core PRIVATE bcrypt)
+endif()
 
 # ── The user-facing maketex binary ────────────────────────────────────────────
 # maketex_cli_core above is also built for MAKETEX_BUILD_TESTS-only

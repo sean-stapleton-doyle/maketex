@@ -34,12 +34,28 @@ std::optional<ReleaseVersion> parseReleaseVersion(std::string_view text);
 // "windows-x86_64", ...); nullopt for one maketex has no name for.
 std::optional<std::string> platformName();
 
-// platformName() where a release archive is built for it (macOS and
-// Linux); nullopt elsewhere, Windows included for now.
+// platformName() where a release archive is built for it (macOS, Linux
+// and Windows); nullopt elsewhere.
 std::optional<std::string> releaseTarget();
 
-// "maketex-0.2.3-macos-arm64.tar.gz" for version "0.2.3".
+// "maketex-0.2.3-macos-arm64.tar.gz" for version "0.2.3"; Windows targets
+// are .zip, which Windows' own tar.exe and Explorer both open.
 std::string releaseArchiveName(std::string_view version, std::string_view target);
+
+// The binary inside a release archive's bin/: maketex.exe on Windows.
+std::string_view releaseBinaryName(std::string_view target);
+
+// Puts `newBinary` where `exe` is. Both must be on one filesystem (the
+// download is staged beside exe for that). macOS and Linux rename over the
+// running binary, whose inode lives until this process exits. Windows
+// cannot replace a running .exe but can rename it, so the old one moves
+// aside to `exe`.old first; that file is removed on the next update, once
+// the process using it has exited.
+std::expected<void, std::string> replaceExecutable(
+    const std::filesystem::path& newBinary, const std::filesystem::path& exe);
+
+// Where replaceExecutable moves a running Windows binary aside to.
+std::filesystem::path previousExecutablePath(const std::filesystem::path& exe);
 
 // The hex digest SHA256SUMS.txt lists for `file`, or nullopt.
 std::optional<std::string> checksumFor(std::string_view sums, std::string_view file);
@@ -70,8 +86,9 @@ public:
     virtual std::ostream& err() = 0;
 };
 
-// The real environment: curl, tar, and sha256sum/shasum on PATH. `stop`
-// interrupts whichever of them is running.
+// The real environment: curl and tar on PATH (Windows 10 and later ship
+// both), and sha256sum/shasum, or Windows' own SHA-256. `stop` interrupts
+// whichever of them is running.
 std::unique_ptr<IUpdateEnv> makeSystemUpdateEnv(std::stop_token stop);
 
 // Replaces the running maketex with the latest GitHub release: downloads
