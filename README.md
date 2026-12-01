@@ -32,7 +32,16 @@ brew install sean-stapleton-doyle/tap/maketex
 curl -fsSL https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.sh | sh
 ```
 
-On Windows 10 or 11 (x64 or ARM64), in PowerShell:
+On Windows 10 or 11 (x64 or ARM64), with Scoop or WinGet:
+
+```powershell
+scoop bucket add maketex https://github.com/sean-stapleton-doyle/scoop-bucket
+scoop install maketex
+
+winget install SeanStapletonDoyle.maketex
+```
+
+Or with the PowerShell installer:
 
 ```powershell
 irm https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.ps1 | iex
@@ -42,7 +51,7 @@ This installs `maketex.exe` to `%LOCALAPPDATA%\Programs\maketex\bin` and adds th
 
 Prebuilt `.deb`, `.rpm`, `.tar.gz`, and Windows `.zip` packages are on [GitHub Releases](https://github.com/sean-stapleton-doyle/maketex/releases).
 
-To upgrade a shell-installer, PowerShell-installer or manual install, run `maketex update`. Homebrew, `.deb`, `.rpm`, and AUR installs upgrade through their package manager.
+To upgrade a shell-installer, PowerShell-installer or manual install, run `maketex update`. Homebrew, Scoop, WinGet, `.deb`, `.rpm`, and AUR installs upgrade through their package manager; `maketex update` tells you which command to use.
 
 ### Building from source
 

@@ -7,7 +7,9 @@
 #include "maketex/Build.h"
 #include "maketex/Process.h"
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <cstdlib>
 #include <format>
@@ -172,6 +174,16 @@ std::optional<std::string> packageManagerHint(const fs::path& exe)
         return "maketex was installed with Homebrew; update it with `brew upgrade maketex`";
     if (s.starts_with("/nix/store/"))
         return "maketex was installed with Nix; update it through Nix";
+    // Windows package managers, matched case-insensitively and with either
+    // separator, as Windows paths are. Scoop's shim and WinGet's link both
+    // start the real exe, so this is the path inside the package.
+    std::string folded = s;
+    std::ranges::replace(folded, '\\', '/');
+    std::ranges::transform(folded, folded.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (folded.find("/scoop/apps/") != std::string::npos)
+        return "maketex was installed with Scoop; update it with `scoop update maketex`";
+    if (folded.find("/winget/packages/") != std::string::npos)
+        return "maketex was installed with WinGet; update it with `winget upgrade maketex`";
     // The .deb, .rpm, and AUR maketex-bin packages all install here; install.sh never does.
     if (exe.parent_path() == "/usr/bin" || exe.parent_path() == "/bin")
         return "maketex in /usr/bin belongs to your system package manager (.deb, .rpm, or "

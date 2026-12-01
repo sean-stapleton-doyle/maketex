@@ -100,6 +100,25 @@ TEST(PackageManagerHint, recognisesPackageManagedPaths)
     EXPECT_TRUE(packageManagerHint("/nix/store/abc-maketex/bin/maketex"));
 }
 
+TEST(PackageManagerHint, recognisesWindowsPackageManagers)
+{
+    auto scoop = packageManagerHint(
+        "C:\\Users\\me\\scoop\\apps\\maketex\\1.3.0\\bin\\maketex.exe");
+    ASSERT_TRUE(scoop);
+    EXPECT_NE(scoop->find("scoop update maketex"), std::string::npos);
+    EXPECT_TRUE(packageManagerHint("C:\\ProgramData\\scoop\\apps\\maketex\\current\\bin\\maketex.exe"));
+
+    auto winget = packageManagerHint("C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Packages\\"
+                                     "SeanStapletonDoyle.maketex_Microsoft.Winget.Source_8wekyb3d8bbwe\\"
+                                     "maketex-1.3.0-windows-x86_64\\bin\\maketex.exe");
+    ASSERT_TRUE(winget);
+    EXPECT_NE(winget->find("winget upgrade maketex"), std::string::npos);
+    EXPECT_TRUE(packageManagerHint("C:/Program Files/WinGet/Packages/SeanStapletonDoyle.maketex/bin/maketex.exe"));
+
+    // install.ps1's own location stays self-updating.
+    EXPECT_FALSE(packageManagerHint("C:\\Users\\me\\AppData\\Local\\Programs\\maketex\\bin\\maketex.exe"));
+}
+
 TEST(PackageManagerHint, allowsSelfInstalledPaths)
 {
     EXPECT_FALSE(packageManagerHint("/home/me/.local/bin/maketex"));

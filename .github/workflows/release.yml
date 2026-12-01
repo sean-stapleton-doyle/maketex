@@ -340,6 +340,105 @@ jobs:
             git push origin HEAD
           fi
 
+  publish-scoop:
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download release checksums
+        uses: actions/download-artifact@v8
+        with:
+          name: release-checksums
+          path: dist
+
+      - name: Render Scoop manifest
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p out/bucket
+          sh packaging/scoop/render-manifest.sh "$version" dist/SHA256SUMS.txt > out/bucket/maketex.json
+          python3 -m json.tool out/bucket/maketex.json > /dev/null
+          cat out/bucket/maketex.json
+
+      - name: Upload rendered manifest artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: scoop-manifest
+          path: out/bucket/maketex.json
+
+      - name: Push to scoop-bucket
+        env:
+          BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+        run: |
+          if [ -z "$BUCKET_TOKEN" ]; then
+            echo "::notice::SCOOP_BUCKET_TOKEN secret is not set; skipping push to sean-stapleton-doyle/scoop-bucket."
+            exit 0
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          git clone "https://x-access-token:${BUCKET_TOKEN}@github.com/sean-stapleton-doyle/scoop-bucket.git" bucket
+          mkdir -p bucket/bucket
+          cp out/bucket/maketex.json bucket/bucket/maketex.json
+          cd bucket
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/maketex.json
+          if git diff --cached --quiet; then
+            echo "bucket/maketex.json already up to date."
+          else
+            git commit -m "maketex ${version}"
+            git push origin HEAD
+          fi
+
+  publish-winget:
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download release checksums
+        uses: actions/download-artifact@v8
+        with:
+          name: release-checksums
+          path: dist
+
+      # Always rendered, so a release whose automatic submission is off or
+      # fails still has manifests ready to submit by hand.
+      - name: Render WinGet manifests
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sh packaging/winget/render-manifests.sh "$version" dist/SHA256SUMS.txt out
+          find out -type f -print -exec cat {} \;
+
+      - name: Upload rendered manifests artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: winget-manifests
+          path: out/manifests
+
+      # Opens the update pull request on microsoft/winget-pkgs from a fork
+      # under the token's account. It updates an existing package only: the
+      # first version is submitted by hand (docs/packaging.md), and
+      # WINGET_TOKEN is set once that has been accepted.
+      - name: Check WinGet token
+        id: winget_check
+        env:
+          HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+        run: |
+          echo "enabled=${HAS_TOKEN}" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::notice::WINGET_TOKEN secret is not set; skipping the winget-pkgs pull request."
+          fi
+
+      - name: Submit to winget-pkgs
+        if: steps.winget_check.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: SeanStapletonDoyle.maketex
+          installers-regex: '-windows-(x86_64|arm64)\.zip$'
+          token: ${{ secrets.WINGET_TOKEN }}
+
   publish-aur:
     needs: publish
     if: startsWith(github.ref, 'refs/tags/v')
