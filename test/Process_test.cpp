@@ -92,7 +92,9 @@ TEST(Process, argumentsArriveExactlyAsGiven)
 
 TEST(Process, startsInTheWorkingDirectory)
 {
-    auto dir = fs::canonical(fs::temp_directory_path());
+    // A directory of our own, not the shared temp directory itself.
+    maketex::test_utils::ScopedTempDir scratch("maketex_process_cwd");
+    auto dir = fs::canonical(scratch.path());
     auto r = Process(child({ "cwd" }), dir).wait();
     ASSERT_EQ(r.exitCode, 0);
     std::string out = r.stdoutOutput;
