@@ -274,7 +274,18 @@ EngineChoice chooseEngine(const BuildOptions& options)
 BuildResult runBuild(const BuildOptions& options)
 {
     SystemBuildAttempts attempts;
-    return build::runBuild(options, attempts);
+    if (options.inheritEnvironment)
+        return build::runBuild(options, attempts);
+
+    // Every launch site builds its own spec; marking each one here keeps
+    // them all covered, the runner a caller supplied included.
+    auto clean = options;
+    clean.processRunner = [inner = options.processRunner](const ProcessLaunchSpec& spec) {
+        auto isolated = spec;
+        isolated.inheritEnvironment = false;
+        return inner ? inner(isolated) : runSystemProcess(isolated);
+    };
+    return build::runBuild(clean, attempts);
 }
 
 } // namespace maketex

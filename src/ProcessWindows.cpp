@@ -195,18 +195,19 @@ namespace {
         return { std::wstring(system.data()) + L"\\cmd.exe", std::move(cmd) };
     }
 
-    // The inherited environment with extraEnv overriding variables of the
-    // same name (case-insensitively, as Windows compares them), as the
-    // sorted, double-NUL-terminated block CreateProcessW takes.
+    // The inherited environment (unless inherit is false) with extraEnv
+    // overriding variables of the same name (case-insensitively, as Windows
+    // compares them), as the sorted, double-NUL-terminated block
+    // CreateProcessW takes.
     std::vector<wchar_t> environmentBlock(
-        std::span<const std::pair<std::string, std::string>> extraEnv)
+        std::span<const std::pair<std::string, std::string>> extraEnv, bool inherit)
     {
         std::vector<std::wstring> overrides;
         for (const auto& [key, value] : extraEnv)
             overrides.push_back(widen(key) + L"=" + widen(value));
 
         std::vector<std::wstring> entries;
-        if (wchar_t* inherited = ::GetEnvironmentStringsW()) {
+        if (wchar_t* inherited = inherit ? ::GetEnvironmentStringsW() : nullptr) {
             for (const wchar_t* e = inherited; *e; e += std::wcslen(e) + 1) {
                 std::wstring_view entry(e);
                 bool replaced = std::ranges::any_of(overrides,
@@ -231,6 +232,8 @@ namespace {
             block.push_back(L'\0');
         }
         block.push_back(L'\0');
+        if (entries.empty())
+            block.push_back(L'\0'); // an empty block is still two NULs
         return block;
     }
 
@@ -281,7 +284,8 @@ struct Process::Impl {
 
 Process::Process(std::span<const std::string> argv,
     const std::filesystem::path& workingDir,
-    std::span<const std::pair<std::string, std::string>> extraEnv)
+    std::span<const std::pair<std::string, std::string>> extraEnv,
+    bool inheritEnvironment)
 {
     if (argv.empty())
         throw std::invalid_argument("Process: argv must not be empty");
@@ -325,8 +329,8 @@ Process::Process(std::span<const std::string> argv,
     si.lpAttributeList = attrs;
 
     std::vector<wchar_t> env;
-    if (!extraEnv.empty())
-        env = environmentBlock(extraEnv);
+    if (!extraEnv.empty() || !inheritEnvironment)
+        env = environmentBlock(extraEnv, inheritEnvironment);
     std::wstring dir = workingDir.empty() ? std::wstring { } : workingDir.wstring();
 
     self.job = Handle(::CreateJobObjectW(nullptr, nullptr));

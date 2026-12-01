@@ -70,7 +70,8 @@ struct Process::Impl {
 
 Process::Process(std::span<const std::string> argv,
     const std::filesystem::path& workingDir,
-    std::span<const std::pair<std::string, std::string>> extraEnv)
+    std::span<const std::pair<std::string, std::string>> extraEnv,
+    bool inheritEnvironment)
 {
     if (argv.empty())
         throw std::invalid_argument("Process: argv must not be empty");
@@ -136,12 +137,13 @@ Process::Process(std::span<const std::string> argv,
         cargv.push_back(const_cast<char*>(s.c_str())); // NOLINT — POSIX API
     cargv.push_back(nullptr);
 
-    // Inherited environment with extraEnv overrides appended. envStorage owns
-    // the "KEY=VALUE" strings; cenvp must outlive posix_spawnp only.
+    // Inherited environment (unless a clean one was asked for) with extraEnv
+    // overrides appended. envStorage owns the "KEY=VALUE" strings; cenvp
+    // must outlive posix_spawnp only.
     std::vector<std::string> envStorage;
     std::vector<char*> cenv;
     char** cenvp = environ;
-    if (!extraEnv.empty()) {
+    if (!extraEnv.empty() || !inheritEnvironment) {
         auto overridden = [&](std::string_view entry) {
             auto eq = entry.find('=');
             auto name = entry.substr(0, eq);
@@ -150,7 +152,7 @@ Process::Process(std::span<const std::string> argv,
                     return true;
             return false;
         };
-        for (char** e = environ; *e; ++e)
+        for (char** e = environ; inheritEnvironment && *e; ++e)
             if (!overridden(*e))
                 cenv.push_back(*e);
         envStorage.reserve(extraEnv.size());

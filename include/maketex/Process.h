@@ -41,10 +41,15 @@ public:
     // argv[0] is looked up via PATH (posix_spawnp semantics).
     // If workingDir is non-empty the child process starts in that directory.
     // extraEnv entries are added to the inherited environment, overriding
-    // any variable of the same name.
+    // any variable of the same name. With inheritEnvironment false the child
+    // gets extraEnv alone: nothing of this process's environment (secrets a
+    // server holds) reaches it, so extraEnv must supply PATH, HOME and the
+    // like (SystemRoot on Windows) itself. argv[0] is still found through
+    // this process's PATH.
     explicit Process(std::span<const std::string> argv,
         const std::filesystem::path& workingDir = { },
-        std::span<const std::pair<std::string, std::string>> extraEnv = { });
+        std::span<const std::pair<std::string, std::string>> extraEnv = { },
+        bool inheritEnvironment = true);
 
     Process(const Process&) = delete;
     Process& operator=(const Process&) = delete;
