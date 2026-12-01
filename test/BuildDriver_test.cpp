@@ -54,9 +54,8 @@ public:
     {
         ++m_runCount;
         if (m_fails)
-            return { "false" };
-        return { "sh", "-c", "printf '%s' \"$0\" > \"$1\"", m_outputContent,
-            m_output.string() };
+            return maketex::test_utils::processChild({ "exit", "1" });
+        return maketex::test_utils::processChild({ "write", m_output.string(), m_outputContent });
     }
 
     bool applies(const ToolContext& ctx) const override { return ctx.wrote(m_trigger); }
@@ -1162,13 +1161,8 @@ TEST_F(BuildDriverTest, independentToolsRunInParallel)
         InvokerKind invokerKind() const override { return InvokerKind::Custom; }
         std::vector<std::string> buildArgs(const ToolInvocation&) const override
         {
-            std::string script = "touch '" + m_myMarker.string() + "'; "
-                                                                   "i=0; while [ ! -f '"
-                + m_peerMarker.string() + "' ]; do "
-                                          "i=$((i + 1)); [ $i -ge 200 ] && exit 1; sleep 0.02; done; "
-                                          "printf 'ok' > '"
-                + m_output.string() + "'";
-            return { "/bin/sh", "-c", std::move(script) };
+            return maketex::test_utils::processChild(
+                { "barrier", m_myMarker.string(), m_peerMarker.string(), m_output.string() });
         }
         bool applies(const ToolContext& ctx) const override { return ctx.wrote(m_trigger); }
         std::vector<maketex::ToolInput> inputs(const ToolContext&) const override
@@ -1213,7 +1207,8 @@ TEST_F(BuildDriverTest, dependentToolsRunInSeparateWaves)
 {
     class ChainedTool final : public maketex::ITool {
     public:
-        ChainedTool(std::string name, fs::path trigger, fs::path input, fs::path output, std::string cmd)
+        ChainedTool(std::string name, fs::path trigger, fs::path input, fs::path output,
+            std::vector<std::string> cmd)
             : m_name(std::move(name))
             , m_trigger(std::move(trigger))
             , m_input(std::move(input))
@@ -1225,7 +1220,7 @@ TEST_F(BuildDriverTest, dependentToolsRunInSeparateWaves)
         InvokerKind invokerKind() const override { return InvokerKind::Custom; }
         std::vector<std::string> buildArgs(const ToolInvocation&) const override
         {
-            return { "/bin/sh", "-c", m_cmd };
+            return maketex::test_utils::processChild(m_cmd);
         }
         bool applies(const ToolContext& ctx) const override { return ctx.wrote(m_trigger); }
         std::vector<maketex::ToolInput> inputs(const ToolContext&) const override
@@ -1239,7 +1234,7 @@ TEST_F(BuildDriverTest, dependentToolsRunInSeparateWaves)
         fs::path m_trigger;
         fs::path m_input;
         fs::path m_output;
-        std::string m_cmd;
+        std::vector<std::string> m_cmd;
     };
 
     const fs::path trig = m_dir / "main.idx";
@@ -1255,10 +1250,8 @@ TEST_F(BuildDriverTest, dependentToolsRunInSeparateWaves)
     });
     // Tool A sleeps briefly before writing mid; Tool B reads mid as its input
     // and fails if mid does not yet exist — proving they ran in separate waves.
-    ChainedTool toolA("stageA", trig, trig, mid,
-        "sleep 0.1 && printf 'hello' > '" + mid.string() + "'");
-    ChainedTool toolB("stageB", trig, mid, finalOut,
-        "test -f '" + mid.string() + "' && cat '" + mid.string() + "' > '" + finalOut.string() + "'");
+    ChainedTool toolA("stageA", trig, trig, mid, { "write", mid.string(), "hello", "100" });
+    ChainedTool toolB("stageB", trig, mid, finalOut, { "copy", mid.string(), finalOut.string() });
 
     auto res = BuildDriver(engine, m_db, m_hasher, makeInv(), { .tools = { &toolA, &toolB } }).run();
     ASSERT_TRUE(res.success) << res.lastError;

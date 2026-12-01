@@ -1,6 +1,7 @@
 #include "maketex/build/TexSystemRoots.h"
 
 #include "maketex/Build.h"
+#include "maketex/PathList.h"
 
 #ifdef _WIN32
 #include <process.h> // _getpid
@@ -8,7 +9,9 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <format>
 #include <fstream>
@@ -36,8 +39,6 @@ namespace {
     };
 
 #ifdef _WIN32
-    constexpr char kPathListSeparator = ';';
-
     int processId() { return ::_getpid(); }
 
     // Windows runs a file by its extension, never a permission bit: try
@@ -55,7 +56,12 @@ namespace {
             auto semi = rest.find(';');
             if (auto ext = rest.substr(0, semi); !ext.empty()) {
                 fs::path candidate = named;
-                candidate += std::string(ext);
+                // PATHEXT lists .EXE; the file is kpsewhich.exe, and the
+                // filesystem matches either, so name it the usual way.
+                std::string lower(ext);
+                std::ranges::transform(lower, lower.begin(),
+                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                candidate += lower;
                 if (fs::is_regular_file(candidate, ec))
                     return candidate;
             }
@@ -66,8 +72,6 @@ namespace {
         return std::nullopt;
     }
 #else
-    constexpr char kPathListSeparator = ':';
-
     int processId() { return static_cast<int>(::getpid()); }
 
     std::optional<fs::path> executableIn(const fs::path& dir, std::string_view program,

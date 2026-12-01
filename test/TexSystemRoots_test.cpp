@@ -42,9 +42,14 @@ class TexSystemRootsTest : public maketex::test_utils::TempDirFixture {
 protected:
     const char* dirName() const override { return "maketex_texroots_test"; }
 
+    // A program findOnPath accepts: executable mode bits on POSIX, a
+    // PATHEXT extension (.exe) on Windows.
     fs::path makeExecutable(const fs::path& rel) const
     {
         fs::path p = m_dir / rel;
+#ifdef _WIN32
+        p += ".exe";
+#endif
         fs::create_directories(p.parent_path());
         std::ofstream(p) << "#!/bin/sh\nexit 0\n";
         fs::permissions(p,
@@ -127,9 +132,12 @@ TEST_F(TexSystemRootsTest, findOnPathSkipsEmptyAndNonExecutableEntries)
         fs::perm_options::replace);
 
     fs::path exec = makeExecutable("bin2/tool");
-    const std::string pathVal = ":" + (m_dir / "bin1").string() + "::" + (m_dir / "bin2").string();
+    const std::string sep(1, maketex::test_utils::kPathListSeparator);
+    const std::string pathVal = sep + (m_dir / "bin1").string() + sep + sep + (m_dir / "bin2").string();
 
-    EXPECT_EQ(findOnPath("tool", mapEnv({ { "PATH", pathVal } })), exec);
+    auto found = findOnPath("tool", mapEnv({ { "PATH", pathVal } }));
+    ASSERT_TRUE(found);
+    EXPECT_TRUE(fs::equivalent(*found, exec)) << *found << " vs " << exec;
     EXPECT_FALSE(findOnPath("missing", mapEnv({ { "PATH", pathVal } })).has_value());
     EXPECT_FALSE(findOnPath("tool", mapEnv({ })).has_value());
     EXPECT_FALSE(findOnPath("tool", mapEnv({ { "PATH", "" } })).has_value());
@@ -172,7 +180,7 @@ TEST_F(TexSystemRootsTest, resolveUsesRunnerThenHitsDiskCache)
     ProcessRunner fakeRunner = [&](const ProcessLaunchSpec& spec) {
         ++calls;
         EXPECT_EQ(spec.argv.size(), 2u);
-        EXPECT_EQ(spec.argv[0], kpse.string());
+        EXPECT_TRUE(fs::equivalent(spec.argv[0], kpse)) << spec.argv[0] << " vs " << kpse;
         EXPECT_TRUE(spec.argv[1].starts_with("-expand-var=$TEXMFROOT|"));
         return ProcessResult {
             .exitCode = 0,

@@ -11,12 +11,21 @@
 //   process_child sleep MS        sleeps, then exits 0
 //   process_child args A...       each argument as [A] on its own line
 //   process_child cwd             the working directory
+//   process_child write F TEXT [MS]  after MS milliseconds, F holds exactly TEXT
+//   process_child copy SRC DST    copies SRC to DST; exit 1 if SRC is missing
+//   process_child touch F         creates F (empty)
+//   process_child barrier MINE PEER OUT
+//                                 creates MINE, waits up to 4s for PEER to
+//                                 exist, then writes "ok" to OUT; exit 1 on
+//                                 timeout (proves two children overlap)
 
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -64,6 +73,25 @@ int main(int argc, char* argv[])
             std::cout << "[" << argv[i] << "]\n";
     } else if (cmd == "cwd") {
         std::cout << std::filesystem::current_path().string() << "\n";
+    } else if (cmd == "write") {
+        if (argc > 4)
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::atol(argv[4])));
+        std::ofstream(argv[2], std::ios::binary) << arg(3);
+    } else if (cmd == "copy") {
+        std::ifstream in(argv[2], std::ios::binary);
+        if (!in)
+            return 1;
+        std::ofstream(argv[3], std::ios::binary) << in.rdbuf();
+    } else if (cmd == "touch") {
+        std::ofstream(argv[2], std::ios::app);
+    } else if (cmd == "barrier") {
+        std::ofstream(argv[2], std::ios::app).close();
+        for (int i = 0; !std::filesystem::exists(argv[3]); ++i) {
+            if (i >= 200)
+                return 1;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        std::ofstream(argv[4], std::ios::binary) << "ok";
     } else {
         return 64;
     }

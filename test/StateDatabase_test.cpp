@@ -164,8 +164,8 @@ TEST(StateDatabase, freshDatabaseIsNotReset)
 
 TEST(StateDatabase, matchingFingerprintKeepsState)
 {
-    auto dir = maketex::test_utils::uniqueTempDir("maketex_statedb_keep");
-    std::filesystem::create_directories(dir);
+    maketex::test_utils::ScopedTempDir tmp("maketex_statedb_keep");
+    const auto& dir = tmp.path();
     auto path = (dir / "state.db").string();
     maketex::StateDbConfig config { .fingerprint = "fp-a" };
     {
@@ -179,15 +179,14 @@ TEST(StateDatabase, matchingFingerprintKeepsState)
         config);
     EXPECT_FALSE(db.wasReset());
     EXPECT_TRUE(db.getRule("r").has_value());
-    std::filesystem::remove_all(dir);
 }
 
 TEST(StateDatabase, changedFingerprintWipesState)
 {
     // A file-backed db in a temp dir so two StateDatabase instances can
     // open the same store in sequence.
-    auto dir = maketex::test_utils::uniqueTempDir("maketex_statedb_fp");
-    std::filesystem::create_directories(dir);
+    maketex::test_utils::ScopedTempDir tmp("maketex_statedb_fp");
+    const auto& dir = tmp.path();
     auto path = (dir / "state.db").string();
     {
         StateDatabase db(std::make_unique<SQLite::Database>(path,
@@ -200,7 +199,6 @@ TEST(StateDatabase, changedFingerprintWipesState)
         { .fingerprint = "fp-b" });
     EXPECT_TRUE(db.wasReset());
     EXPECT_FALSE(db.getRule("r").has_value());
-    std::filesystem::remove_all(dir);
 }
 
 TEST(StateDatabase, schemaV1DatabaseIsWiped)
@@ -221,8 +219,8 @@ TEST(StateDatabase, schemaV1DatabaseIsWiped)
 
 TEST(StateDatabase, projectRootMakesFileStatePortable)
 {
-    auto dir = maketex::test_utils::uniqueTempDir("maketex_statedb_portable");
-    std::filesystem::create_directories(dir);
+    maketex::test_utils::ScopedTempDir tmp("maketex_statedb_portable");
+    const auto& dir = tmp.path();
     auto path = (dir / "state.db").string();
     {
         StateDatabase db(std::make_unique<SQLite::Database>(path,
@@ -239,25 +237,25 @@ TEST(StateDatabase, projectRootMakesFileStatePortable)
     ASSERT_TRUE(state.has_value());
     EXPECT_EQ(state->mtime, 7);
     EXPECT_EQ(state->path, "/checkout/b/main.tex");
-    std::filesystem::remove_all(dir);
 }
 
 TEST(StateDatabase, ruleInputsDecodeAgainstCurrentRoot)
 {
-    StateDatabase db(makeMemoryDb(), { .projectRoot = "/proj" });
+    using maketex::test_utils::absolutePath;
+    const std::string mainTex = absolutePath("/proj/main.tex");
+    const std::string articleCls = absolutePath("/usr/texmf/article.cls");
+    StateDatabase db(makeMemoryDb(), { .projectRoot = absolutePath("/proj") });
     db.upsertRule({ .name = "latex", .command = "c", .ran_at = 1, .succeeded = true });
-    db.setRuleInputs("latex",
-        { { "/proj/main.tex", Hash { 1 } },
-            { "/usr/texmf/article.cls", Hash { 2 } } });
+    db.setRuleInputs("latex", { { mainTex, Hash { 1 } }, { articleCls, Hash { 2 } } });
 
-    EXPECT_TRUE(db.getRuleInputHash("latex", "/proj/main.tex").has_value());
+    EXPECT_TRUE(db.getRuleInputHash("latex", mainTex).has_value());
 
+    // Compared as paths: Windows hands them back with its own separator.
     auto inputs = db.getRuleInputs("latex");
     ASSERT_EQ(inputs.size(), 2u);
-    std::vector<std::string> paths { inputs[0].first, inputs[1].first };
-    EXPECT_NE(std::find(paths.begin(), paths.end(), "/proj/main.tex"), paths.end());
-    EXPECT_NE(std::find(paths.begin(), paths.end(), "/usr/texmf/article.cls"),
-        paths.end());
+    std::vector<std::filesystem::path> paths { inputs[0].first, inputs[1].first };
+    EXPECT_NE(std::find(paths.begin(), paths.end(), std::filesystem::path(mainTex)), paths.end());
+    EXPECT_NE(std::find(paths.begin(), paths.end(), std::filesystem::path(articleCls)), paths.end());
 }
 
 TEST(StateDatabaseTest, jobMetaIsScopedPerJobAndClearedByForgetJob)

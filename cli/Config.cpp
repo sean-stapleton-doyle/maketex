@@ -67,7 +67,7 @@ namespace {
             std::string joined;
             for (const auto& m : m_messages) {
                 if (!joined.empty())
-                    joined += "\n";
+                    joined += '\n';
                 joined += m;
             }
             return joined;
@@ -137,14 +137,16 @@ namespace {
 
     // Resolves a kpathsea search-path entry against baseDir while preserving
     // kpathsea's recursive "//" suffix (std::filesystem would collapse it).
+    // Written with forward slashes on every platform: kpathsea's own
+    // separator, which it accepts on Windows too.
     std::string resolveSearchEntry(const fs::path& base, std::string_view entry)
     {
         bool recursive = entry.ends_with("//");
         std::string_view stripped = recursive ? entry.substr(0, entry.size() - 2) : entry;
         if (stripped.empty())
-            return recursive ? (base.string() + "//") : base.string();
+            return recursive ? (base.generic_string() + "//") : base.generic_string();
         fs::path resolved = resolveAgainst(base, fs::path(stripped)).lexically_normal();
-        std::string out = resolved.string();
+        std::string out = resolved.generic_string();
         if (recursive) {
             while (out.size() > 1 && out.back() == '/')
                 out.pop_back();

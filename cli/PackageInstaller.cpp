@@ -207,13 +207,16 @@ bool installPackages(const std::vector<std::string>& packages,
 std::optional<bool> parseSelfUpdateListing(std::string_view listing)
 {
     // `tlmgr --machine-readable update --list` prints one line per pending
-    // update between these markers.
-    constexpr std::string_view kHeaderEnd = "end-of-header\n";
+    // update between these markers, ending lines with \r\n on Windows.
+    constexpr std::string_view kHeaderEnd = "end-of-header";
     constexpr std::string_view kUpdatesEnd = "end-of-updates";
     auto header = listing.find(kHeaderEnd);
     if (header == std::string_view::npos)
         return std::nullopt;
-    auto body = listing.substr(header + kHeaderEnd.size());
+    auto lineEnd = listing.find('\n', header);
+    if (lineEnd == std::string_view::npos)
+        return std::nullopt;
+    auto body = listing.substr(lineEnd + 1);
     auto end = body.find(kUpdatesEnd);
     if (end == std::string_view::npos)
         return std::nullopt;

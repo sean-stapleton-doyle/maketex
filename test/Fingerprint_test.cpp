@@ -1,8 +1,10 @@
+#include "maketex/PathList.h"
 #include "maketex/build/Environment.h"
 #include "maketex/build/Fingerprint.h"
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <map>
 #include <string>
 #include <string_view>
@@ -169,6 +171,7 @@ TEST(FingerprintTest, tracksInheritedKpathseaEnvVarsOnly)
 
 TEST(EnvironmentTest, searchPathEnvJoinsConfiguredMergedAndInheritedValues)
 {
+    const std::string sep(1, maketex::kPathListSeparator);
     BuildOptions opts {
         .texFile = "/project/main.tex",
         .searchPaths = {
@@ -179,12 +182,12 @@ TEST(EnvironmentTest, searchPathEnvJoinsConfiguredMergedAndInheritedValues)
         },
         .extraEnv = {
             { "FOO", "bar" },
-            { "TEXINPUTS", "from-extra:" },
+            { "TEXINPUTS", "from-extra" + sep },
         },
     };
     auto env = mapEnv({
         { "TEXINPUTS", "ignored-because-in-extra" },
-        { "BIBINPUTS", "/inherited/bib:" },
+        { "BIBINPUTS", "/inherited/bib" + sep },
         { "BSTINPUTS", "" },
     });
 
@@ -198,18 +201,19 @@ TEST(EnvironmentTest, searchPathEnvJoinsConfiguredMergedAndInheritedValues)
     };
 
     EXPECT_EQ(findVar("FOO"), "bar");
-    EXPECT_EQ(findVar("TEXINPUTS"), "styles//:common:from-extra:");
-    EXPECT_EQ(findVar("BIBINPUTS"), "refs:/inherited/bib:");
-    EXPECT_EQ(findVar("BSTINPUTS"), "bst:");
-    EXPECT_EQ(findVar("INDEXSTYLE"), "ist:");
+    // ';'-separated on Windows, where ':' would split C:\dir in two.
+    EXPECT_EQ(findVar("TEXINPUTS"), "styles//" + sep + "common" + sep + "from-extra" + sep);
+    EXPECT_EQ(findVar("BIBINPUTS"), "refs" + sep + "/inherited/bib" + sep);
+    EXPECT_EQ(findVar("BSTINPUTS"), "bst" + sep);
+    EXPECT_EQ(findVar("INDEXSTYLE"), "ist" + sep);
 }
 
 TEST(EnvironmentTest, prependTexFormatsHandlesSetEmptyAndUnset)
 {
-    EXPECT_EQ(prependTexFormats("/project/.maketex", mapEnv({ { "TEXFORMATS", "/sys/fmt:" } })),
-        "/project/.maketex:/sys/fmt:");
-    EXPECT_EQ(prependTexFormats("/project/.maketex", mapEnv({ { "TEXFORMATS", "" } })),
-        "/project/.maketex:");
-    EXPECT_EQ(prependTexFormats("/project/.maketex", mapEnv({ })),
-        "/project/.maketex:");
+    const std::string sep(1, maketex::kPathListSeparator);
+    const std::string outDir = std::filesystem::path("/project/.maketex").string();
+    EXPECT_EQ(prependTexFormats("/project/.maketex", mapEnv({ { "TEXFORMATS", "/sys/fmt" + sep } })),
+        outDir + sep + "/sys/fmt" + sep);
+    EXPECT_EQ(prependTexFormats("/project/.maketex", mapEnv({ { "TEXFORMATS", "" } })), outDir + sep);
+    EXPECT_EQ(prependTexFormats("/project/.maketex", mapEnv({ })), outDir + sep);
 }

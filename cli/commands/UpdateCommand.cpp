@@ -52,20 +52,20 @@ std::optional<ReleaseVersion> parseReleaseVersion(std::string_view text)
     return v;
 }
 
-std::optional<std::string> releaseTarget()
+std::optional<std::string> platformName()
 {
-    // Release archives exist for macOS and Linux only; anywhere else there
-    // is nothing to download.
 #if defined(__APPLE__)
     constexpr std::string_view os = "macos";
 #elif defined(__linux__)
     constexpr std::string_view os = "linux";
+#elif defined(_WIN32)
+    constexpr std::string_view os = "windows";
 #else
     constexpr std::string_view os;
 #endif
-#if defined(__aarch64__) || defined(__arm64__)
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
     constexpr std::string_view arch = "arm64";
-#elif defined(__x86_64__)
+#elif defined(__x86_64__) || defined(_M_X64)
     constexpr std::string_view arch = "x86_64";
 #else
     constexpr std::string_view arch;
@@ -73,6 +73,16 @@ std::optional<std::string> releaseTarget()
     if (os.empty() || arch.empty())
         return std::nullopt;
     return std::format("{}-{}", os, arch);
+}
+
+std::optional<std::string> releaseTarget()
+{
+    // Release archives exist for macOS and Linux only; anywhere else there
+    // is nothing to download.
+    auto platform = platformName();
+    if (!platform || !(platform->starts_with("macos-") || platform->starts_with("linux-")))
+        return std::nullopt;
+    return platform;
 }
 
 std::string releaseArchiveName(std::string_view version, std::string_view target)

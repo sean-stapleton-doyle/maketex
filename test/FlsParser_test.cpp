@@ -10,6 +10,7 @@
 
 using maketex::FlsParser;
 namespace fs = std::filesystem;
+constexpr auto absPath = [](std::string_view posix) { return maketex::test_utils::absolutePath(posix); };
 
 namespace {
 
@@ -150,9 +151,7 @@ TEST_F(FlsParserTest, ignoredPrefixLongerThanPathDoesNotOverrun)
     // Such an input must simply be kept (not ignored), with no UB.
     fs::path longPrefix = m_dir / "texmf" / "tree" / "deep";
     auto fls = writeFls("main.fls",
-        "PWD " + m_dir.string() + "\n"
-                                  "INPUT /a\n"
-                                  "INPUT main.tex\n");
+        "PWD " + m_dir.string() + "\nINPUT " + absPath("/a") + "\nINPUT main.tex\n");
 
     auto parsed = FlsParser { }.addIgnorePrefix(longPrefix).parse(fls);
     ASSERT_TRUE(parsed.has_value());
@@ -160,7 +159,7 @@ TEST_F(FlsParserTest, ignoredPrefixLongerThanPathDoesNotOverrun)
 
     // Both inputs kept: /a is shorter than the prefix and must not match.
     ASSERT_EQ(rec.inputs.size(), 2u);
-    EXPECT_EQ(rec.inputs[0], fs::path("/a"));
+    EXPECT_EQ(rec.inputs[0], fs::path(absPath("/a")));
     EXPECT_EQ(rec.inputs[1].filename(), "main.tex");
 }
 
@@ -194,8 +193,7 @@ TEST_F(FlsParserTest, overridePwdRebasesRelativeEntries)
 TEST_F(FlsParserTest, overridePwdRebasesAbsoluteEntriesUnderRecordedPwd)
 {
     auto fls = writeFls("main.fls",
-        "PWD /old/checkout\n"
-        "INPUT /old/checkout/chapters/ch1.tex\n");
+        "PWD " + absPath("/old/checkout") + "\nINPUT " + absPath("/old/checkout/chapters/ch1.tex") + "\n");
 
     FlsParser parser;
     parser.overridePwd(m_dir);
@@ -210,8 +208,7 @@ TEST_F(FlsParserTest, overridePwdRebasesAbsoluteEntriesUnderRecordedPwd)
 TEST_F(FlsParserTest, overridePwdLeavesSystemPathsAlone)
 {
     auto fls = writeFls("main.fls",
-        "PWD /old/checkout\n"
-        "INPUT /usr/share/texmf/article.cls\n");
+        "PWD " + absPath("/old/checkout") + "\nINPUT " + absPath("/usr/share/texmf/article.cls") + "\n");
 
     FlsParser parser;
     parser.overridePwd(m_dir);
@@ -219,7 +216,7 @@ TEST_F(FlsParserTest, overridePwdLeavesSystemPathsAlone)
     ASSERT_TRUE(rec.has_value());
 
     ASSERT_EQ(rec->inputs.size(), 1u);
-    EXPECT_EQ(rec->inputs[0], fs::path("/usr/share/texmf/article.cls"));
+    EXPECT_EQ(rec->inputs[0], fs::path(absPath("/usr/share/texmf/article.cls")));
 }
 
 TEST_F(FlsParserTest, overridePwdMatchingRecordedPwdIsANoOp)

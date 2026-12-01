@@ -1,5 +1,7 @@
 #include "maketex/build/Environment.h"
 
+#include "maketex/PathList.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <ranges>
@@ -29,7 +31,7 @@ std::vector<std::pair<std::string, std::string>> searchPathEnv(
         std::string value;
         for (const auto& d : dirs) {
             value += d;
-            value += ':';
+            value += kPathListSeparator;
         }
         auto existingIt = std::ranges::find(result, var,
             &std::pair<std::string, std::string>::first);
@@ -52,7 +54,7 @@ std::vector<std::pair<std::string, std::string>> searchPathEnv(
 std::string prependTexFormats(const fs::path& outDir, const EnvLookup& env)
 {
     const EnvLookup lookup = env ? env : processEnv();
-    std::string texFormats = outDir.string() + ":";
+    std::string texFormats = outDir.string() + kPathListSeparator;
     if (auto inherited = lookup("TEXFORMATS"); inherited && !inherited->empty())
         texFormats += *inherited;
     return texFormats;

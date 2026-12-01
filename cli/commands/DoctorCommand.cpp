@@ -6,6 +6,7 @@
 #include "Platform.h"
 
 #include "maketex/DocumentProbe.h"
+#include "maketex/PathList.h"
 #include "maketex/Process.h"
 
 #include <algorithm>
@@ -80,7 +81,7 @@ namespace {
             std::string value;
             for (const auto& d : texInputs) {
                 value += d;
-                value += ':';
+                value += kPathListSeparator;
             }
             if (const char* existing = std::getenv("TEXINPUTS"); existing && *existing)
                 value += existing;

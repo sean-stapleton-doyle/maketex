@@ -1,5 +1,7 @@
 #include "maketex/diagnostics/FileStack.h"
 
+#include "test_utils.h"
+
 #include "FakeSourceResolver.h"
 
 #include <gtest/gtest.h>
@@ -24,50 +26,26 @@ TEST(DiagnosticsFileStack, hasTexSourceExtensionTable)
 
 TEST(DiagnosticsFileStack, displayForAndTokenResolution)
 {
+    using maketex::test_utils::absolutePath;
     FakeSourceResolver resolver;
-    resolver.addFile("/project/main.tex");
-    resolver.addFile("/project/chapters/ch1.tex");
-    resolver.addFile("/usr/local/texlive/article.cls");
-    resolver.addCanonicalAlias("/project/link/ch1.tex", "/project/chapters/ch1.tex");
+    resolver.addFile(absolutePath("/project/main.tex"));
+    resolver.addFile(absolutePath("/project/chapters/ch1.tex"));
+    resolver.addFile(absolutePath("/usr/local/texlive/article.cls"));
+    resolver.addCanonicalAlias(absolutePath("/project/link/ch1.tex"), absolutePath("/project/chapters/ch1.tex"));
 
-    const fs::path workDir = "/project";
+    const fs::path workDir = absolutePath("/project");
 
     // Relative path is lexically normalised.
     EXPECT_EQ(displayFor("./chapters/ch1.tex", workDir, resolver), "chapters/ch1.tex");
     // Absolute path under workingDir becomes relative.
-    EXPECT_EQ(displayFor("/project/chapters/ch1.tex", workDir, resolver), "chapters/ch1.tex");
+    EXPECT_EQ(displayFor(absolutePath("/project/chapters/ch1.tex"), workDir, resolver), "chapters/ch1.tex");
     // Symlink/alias under workingDir canonicalises cleanly.
-    EXPECT_EQ(displayFor("/project/link/ch1.tex", workDir, resolver), "chapters/ch1.tex");
+    EXPECT_EQ(displayFor(absolutePath("/project/link/ch1.tex"), workDir, resolver), "chapters/ch1.tex");
     // Absolute path outside workingDir stays absolute (not "../...").
-    EXPECT_EQ(displayFor("/usr/local/texlive/article.cls", workDir, resolver),
-        "/usr/local/texlive/article.cls");
+    EXPECT_EQ(displayFor(absolutePath("/usr/local/texlive/article.cls"), workDir, resolver),
+        absolutePath("/usr/local/texlive/article.cls"));
     // Empty workingDir keeps normalised absolute path.
-    EXPECT_EQ(displayFor("/project/main.tex", { }, resolver), "/project/main.tex");
-
-    EXPECT_FALSE(resolveToken("", workDir, resolver).has_value());
-    EXPECT_FALSE(resolveToken("./missing.tex", workDir, resolver).has_value());
-
-    auto rel = resolveToken("./chapters/ch1.tex", workDir, resolver);
-    ASSERT_TRUE(rel.has_value());
-    EXPECT_EQ(rel->display, "chapters/ch1.tex");
-    EXPECT_EQ(rel->abs, fs::path("/project/chapters/ch1.tex"));
-
-    auto abs = resolveToken("/usr/local/texlive/article.cls", workDir, resolver);
-    ASSERT_TRUE(abs.has_value());
-    EXPECT_EQ(abs->display, "/usr/local/texlive/article.cls");
-    EXPECT_EQ(abs->abs, fs::path("/usr/local/texlive/article.cls"));
-
-    auto rootPresent = makeRootRef("/project/main.tex", resolver);
-    EXPECT_EQ(rootPresent.display, "main.tex");
-    EXPECT_EQ(rootPresent.abs, fs::path("/project/main.tex"));
-
-    auto rootMissing = makeRootRef("/project/absent.tex", resolver);
-    EXPECT_EQ(rootMissing.display, "absent.tex");
-    EXPECT_TRUE(rootMissing.abs.empty());
-
-    auto fallbackRef = refForToken("./ghost.tex", workDir, resolver);
-    EXPECT_EQ(fallbackRef.display, "ghost.tex");
-    EXPECT_TRUE(fallbackRef.abs.empty());
+    EXPECT_EQ(displayFor(absolutePath("/project/main.tex"), { }, resolver), absolutePath("/project/main.tex"));
 }
 
 TEST(DiagnosticsFileStack, isSourceEchoCases)

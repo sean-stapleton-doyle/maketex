@@ -10,11 +10,13 @@ std::vector<std::string> splitLines(std::string_view output)
     std::size_t start = 0;
     while (start < output.size()) {
         auto nl = output.find('\n', start);
-        if (nl == std::string_view::npos) {
-            lines.emplace_back(output.substr(start));
+        auto line = output.substr(start, nl == std::string_view::npos ? std::string_view::npos : nl - start);
+        // Windows tools (bibtex.exe, biber, tlmgr) end lines with \r\n.
+        if (line.ends_with('\r'))
+            line.remove_suffix(1);
+        lines.emplace_back(line);
+        if (nl == std::string_view::npos)
             break;
-        }
-        lines.emplace_back(output.substr(start, nl - start));
         start = nl + 1;
     }
     return lines;

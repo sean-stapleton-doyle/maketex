@@ -20,11 +20,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// argv for the test child (test/support/process_child.cpp).
 std::vector<std::string> child(std::vector<std::string> args)
 {
-    args.insert(args.begin(), MAKETEX_PROCESS_CHILD);
-    return args;
+    return maketex::test_utils::processChild(std::move(args));
 }
 
 } // namespace

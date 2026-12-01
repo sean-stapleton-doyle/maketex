@@ -157,6 +157,9 @@ TEST_F(FileWatcherTest, exclusionAppliesInsideWatchedDirectories)
 
 TEST_F(FileWatcherTest, nativeEventsWakeWellBeforePollInterval)
 {
+#if !defined(__APPLE__) && !defined(__linux__)
+    GTEST_SKIP() << "no native file events on this platform yet: the watcher polls";
+#endif
     // A 5-second poll interval proves wakeup comes from kqueue/inotify, not polling.
     auto file = m_dir / "main.tex";
     std::ofstream(file) << "v1";
