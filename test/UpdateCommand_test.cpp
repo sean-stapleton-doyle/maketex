@@ -25,9 +25,12 @@ using maketex::cli::makeSystemUpdateEnv;
 using maketex::cli::packageManagerHint;
 using maketex::cli::parseReleaseVersion;
 using maketex::cli::platformName;
+using maketex::cli::previousExecutablePath;
 using maketex::cli::releaseArchiveName;
+using maketex::cli::releaseBinaryName;
 using maketex::cli::releaseTarget;
 using maketex::cli::ReleaseVersion;
+using maketex::cli::replaceExecutable;
 using maketex::cli::runUpdateCommand;
 
 TEST(ParseReleaseVersion, acceptsTagsAndPlainVersions)
@@ -54,22 +57,26 @@ TEST(ReleaseTarget, matchesAReleasedPlatform)
     auto platform = platformName();
     ASSERT_TRUE(platform);
     auto target = releaseTarget();
-#ifdef _WIN32
-    // No Windows release archives yet: named, but nothing to download.
-    EXPECT_TRUE(*platform == "windows-arm64" || *platform == "windows-x86_64") << *platform;
-    EXPECT_FALSE(target);
-#else
     ASSERT_TRUE(target);
     EXPECT_EQ(*target, *platform);
     EXPECT_TRUE(*target == "macos-arm64" || *target == "macos-x86_64"
-        || *target == "linux-x86_64" || *target == "linux-arm64")
+        || *target == "linux-x86_64" || *target == "linux-arm64"
+        || *target == "windows-x86_64" || *target == "windows-arm64")
         << *target;
-#endif
 }
 
 TEST(ReleaseArchiveName, matchesTheReleaseWorkflow)
 {
     EXPECT_EQ(releaseArchiveName("0.2.3", "linux-arm64"), "maketex-0.2.3-linux-arm64.tar.gz");
+    EXPECT_EQ(releaseArchiveName("0.2.3", "macos-x86_64"), "maketex-0.2.3-macos-x86_64.tar.gz");
+    EXPECT_EQ(releaseArchiveName("0.2.3", "windows-arm64"), "maketex-0.2.3-windows-arm64.zip");
+}
+
+TEST(ReleaseBinaryName, isAnExeOnWindowsOnly)
+{
+    EXPECT_EQ(releaseBinaryName("linux-x86_64"), "maketex");
+    EXPECT_EQ(releaseBinaryName("macos-arm64"), "maketex");
+    EXPECT_EQ(releaseBinaryName("windows-x86_64"), "maketex.exe");
 }
 
 TEST(ChecksumFor, findsTheMatchingLine)
@@ -110,6 +117,9 @@ public:
     {
     }
 
+    // Checksums and archives are handled for real, as on this platform.
+    std::unique_ptr<IUpdateEnv> real = makeSystemUpdateEnv({ });
+
     std::optional<fs::path> exe;
     std::expected<std::string, std::string> latestTag = "v99.0.0";
     int tagLookups = 0;
@@ -144,19 +154,14 @@ public:
     {
         if (sha256Fails)
             return std::unexpected("shasum is broken");
-        auto r = run({ "sh", "-c", "sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\"", "sh", file.string() });
-        if (!r)
-            return r;
-        return r->substr(0, r->find(' '));
+        return real->sha256(file);
     }
 
     std::expected<void, std::string> extract(const fs::path& archive, const fs::path& intoDir) override
     {
         if (extractFails)
             return std::unexpected("tar is broken");
-        if (auto r = run({ "tar", "-xzf", archive.string(), "-C", intoDir.string() }); !r)
-            return std::unexpected(r.error());
-        return { };
+        return real->extract(archive, intoDir);
     }
 
     std::expected<std::string, std::string> runVersion(const fs::path&) override
@@ -168,15 +173,6 @@ public:
 
     std::ostream& out() override { return outStream; }
     std::ostream& err() override { return errStream; }
-
-private:
-    static std::expected<std::string, std::string> run(const std::vector<std::string>& args)
-    {
-        auto r = maketex::Process(args).wait();
-        if (r.exitCode != 0)
-            return std::unexpected(args.front() + " failed: " + r.stderrOutput);
-        return r.stdoutOutput;
-    }
 };
 
 void writeFile(const fs::path& p, const std::string& text)
@@ -191,14 +187,15 @@ std::string readFile(const fs::path& p)
     return { std::istreambuf_iterator<char>(in), { } };
 }
 
-TEST(UpdateCommand, unreleasedPlatformSaysToBuildFromSource)
+// Packs dir/name into `archive` the way the release workflow does: a .zip
+// for Windows (bsdtar picks the format from the name with -a), a .tar.gz
+// elsewhere.
+void makeArchive(const fs::path& archive, const fs::path& dir, const std::string& name)
 {
-    if (releaseTarget())
-        GTEST_SKIP() << "release archives exist for " << *releaseTarget();
-    FakeUpdateEnv env(fs::path("maketex"));
-    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
-    EXPECT_NE(env.errStream.str().find("no prebuilt release exists for this platform"), std::string::npos)
-        << env.errStream.str();
+    std::vector<std::string> args { "tar", archive.extension() == ".zip" ? "-a" : "-z", "-cf",
+        archive.string(), "-C", dir.string(), name };
+    auto r = maketex::Process(args).wait();
+    ASSERT_EQ(r.exitCode, 0) << r.stderrOutput;
 }
 
 class UpdateCommandTest : public ::testing::Test {
@@ -207,36 +204,38 @@ protected:
     {
         root = maketex::test_utils::uniqueTempDir("maketex_update");
         fs::remove_all(root);
-        installDir = root / "bin";
-        exe = installDir / "maketex";
-        writeFile(exe, "old binary");
         auto released = releaseTarget();
-        if (!released)
-            GTEST_SKIP() << "no release archives are built for " << platformName().value_or("this platform");
+        ASSERT_TRUE(released);
         target = *released;
+        installDir = root / "bin";
+        exe = installDir / releaseBinaryName(target);
+        writeFile(exe, "old binary");
     }
 
     void TearDown() override { fs::remove_all(root); }
 
-    // A release archive for `version` holding `binaryText` as bin/maketex,
-    // registered with env under the URLs runUpdateCommand fetches.
+    // A release archive for `version` holding `binaryText` as
+    // bin/maketex(.exe), registered with env under the URLs runUpdateCommand
+    // fetches.
     void publishRelease(FakeUpdateEnv& env, const std::string& version, const std::string& binaryText,
-        bool corruptChecksum = false, const std::string& binaryPath = "bin/maketex")
+        bool corruptChecksum = false, std::string binaryPath = { })
     {
+        if (binaryPath.empty())
+            binaryPath = "bin/" + std::string(releaseBinaryName(target));
         auto pkg = "maketex-" + version + "-" + target;
         auto stage = root / "stage";
         writeFile(stage / pkg / binaryPath, binaryText);
-        auto archive = root / "dist" / (pkg + ".tar.gz");
+        auto archiveName = releaseArchiveName(version, target);
+        auto archive = root / "dist" / archiveName;
         fs::create_directories(archive.parent_path());
-        auto tar = maketex::Process(std::vector<std::string> { "tar", "-czf", archive.string(), "-C", stage.string(), pkg }).wait();
-        ASSERT_EQ(tar.exitCode, 0) << tar.stderrOutput;
+        makeArchive(archive, stage, pkg);
         auto hash = env.sha256(archive).value();
         if (corruptChecksum)
             hash = std::string(hash.size(), '0');
         auto sums = root / "dist" / "SHA256SUMS.txt";
-        writeFile(sums, hash + "  " + pkg + ".tar.gz\n");
+        writeFile(sums, hash + "  " + archiveName + "\n");
         auto base = "https://github.com/sean-stapleton-doyle/maketex/releases/download/v" + version;
-        env.files[base + "/" + pkg + ".tar.gz"] = archive;
+        env.files[base + "/" + archiveName] = archive;
         env.files[base + "/SHA256SUMS.txt"] = sums;
     }
 
@@ -442,6 +441,9 @@ TEST_F(UpdateCommandTest, failedReplaceLeavesNoStagingFile)
 
 TEST_F(UpdateCommandTest, unwritableDirectoryFailsBeforeDownloading)
 {
+#ifdef _WIN32
+    GTEST_SKIP() << "Windows has no read-only directories to test with";
+#endif
     if (maketex::test_utils::runningAsRoot())
         GTEST_SKIP() << "root can write anywhere";
     FakeUpdateEnv env(exe);
@@ -463,10 +465,6 @@ class SystemUpdateEnvTest : public ::testing::Test {
 protected:
     void SetUp() override
     {
-        // The real download/checksum/extract tools serve an update, which
-        // needs a release archive: none exists for Windows yet.
-        if (!releaseTarget())
-            GTEST_SKIP() << "no release archives are built for " << platformName().value_or("this platform");
         root = maketex::test_utils::uniqueTempDir("maketex_sysupdate");
         fs::remove_all(root);
         fs::create_directories(root);
@@ -474,11 +472,20 @@ protected:
 
     void TearDown() override { fs::remove_all(root); }
 
-    fs::path script(const std::string& name, const std::string& body)
+    // A program running `posix` as a shell script, or `windows` as a batch
+    // file on Windows.
+    fs::path script(const std::string& name, const std::string& posix, const std::string& windows)
     {
+#ifdef _WIN32
+        auto path = root / (name + ".bat");
+        writeFile(path, "@echo off\n" + windows + "\n");
+        (void)posix;
+#else
         auto path = root / name;
-        writeFile(path, "#!/bin/sh\n" + body + "\n");
+        writeFile(path, "#!/bin/sh\n" + posix + "\n");
         fs::permissions(path, fs::perms::owner_all);
+        (void)windows;
+#endif
         return path;
     }
 
@@ -494,7 +501,7 @@ TEST_F(SystemUpdateEnvTest, currentExecutableIsThisBinary)
     ASSERT_TRUE(exe);
     EXPECT_TRUE(exe->is_absolute());
     EXPECT_TRUE(fs::is_regular_file(*exe));
-    EXPECT_EQ(exe->filename(), "maketex_tests");
+    EXPECT_EQ(exe->stem(), "maketex_tests");
 }
 
 TEST_F(SystemUpdateEnvTest, sha256MatchesKnownDigest)
@@ -507,15 +514,24 @@ TEST_F(SystemUpdateEnvTest, sha256MatchesKnownDigest)
 TEST_F(SystemUpdateEnvTest, extractUnpacksAnArchive)
 {
     writeFile(root / "src" / "pkg" / "hello.txt", "hi");
-    auto tar = maketex::Process(std::vector<std::string> { "tar", "-czf", (root / "a.tar.gz").string(),
-                                    "-C", (root / "src").string(), "pkg" })
-                   .wait();
-    ASSERT_EQ(tar.exitCode, 0) << tar.stderrOutput;
+    makeArchive(root / "a.tar.gz", root / "src", "pkg");
     fs::create_directories(root / "out");
 
     ASSERT_TRUE(env->extract(root / "a.tar.gz", root / "out"));
     EXPECT_EQ(readFile(root / "out" / "pkg" / "hello.txt"), "hi");
 }
+
+#ifdef _WIN32
+TEST_F(SystemUpdateEnvTest, extractUnpacksAWindowsReleaseZip)
+{
+    writeFile(root / "src" / "pkg" / "bin" / "maketex.exe", "exe");
+    makeArchive(root / "a.zip", root / "src", "pkg");
+    fs::create_directories(root / "out");
+
+    ASSERT_TRUE(env->extract(root / "a.zip", root / "out"));
+    EXPECT_EQ(readFile(root / "out" / "pkg" / "bin" / "maketex.exe"), "exe");
+}
+#endif
 
 TEST_F(SystemUpdateEnvTest, extractReportsACorruptArchive)
 {
@@ -527,12 +543,13 @@ TEST_F(SystemUpdateEnvTest, extractReportsACorruptArchive)
 
 TEST_F(SystemUpdateEnvTest, runVersionReturnsTrimmedOutput)
 {
-    EXPECT_EQ(env->runVersion(script("ok", "echo 9.9.9")), "9.9.9");
+    EXPECT_EQ(env->runVersion(script("ok", "echo 9.9.9", "echo 9.9.9")), "9.9.9");
 }
 
 TEST_F(SystemUpdateEnvTest, runVersionReportsAFailingBinary)
 {
-    auto r = env->runVersion(script("broken", "echo 'dyld: missing symbol' >&2; exit 4"));
+    auto r = env->runVersion(script("broken", "echo 'dyld: missing symbol' >&2; exit 4",
+        "echo dyld: missing symbol 1>&2\nexit /b 4"));
     ASSERT_FALSE(r);
     EXPECT_NE(r.error().find("exit 4"), std::string::npos) << r.error();
     EXPECT_NE(r.error().find("dyld: missing symbol"), std::string::npos) << r.error();
@@ -559,7 +576,46 @@ TEST_F(SystemUpdateEnvTest, stopInterruptsARunningTool)
     std::stop_source stop;
     auto stoppable = makeSystemUpdateEnv(stop.get_token());
     stop.request_stop();
-    auto r = stoppable->runVersion(script("slow", "sleep 30"));
+    auto r = stoppable->runVersion(script("slow", "sleep 30", "ping -n 31 127.0.0.1 >nul"));
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error(), "interrupted");
 }
+
+// ── replaceExecutable ────────────────────────────────────────────────────────
+
+TEST(ReplaceExecutable, replacesAnIdleBinary)
+{
+    maketex::test_utils::ScopedTempDir tmp("maketex_replace");
+    auto exe = tmp.path() / "app";
+    writeFile(exe, "old");
+    writeFile(tmp.path() / "new", "new");
+
+    ASSERT_TRUE(replaceExecutable(tmp.path() / "new", exe));
+    EXPECT_EQ(readFile(exe), "new");
+    EXPECT_FALSE(fs::exists(tmp.path() / "new"));
+    EXPECT_FALSE(fs::exists(previousExecutablePath(exe)));
+}
+
+#ifdef MAKETEX_PROCESS_CHILD
+TEST(ReplaceExecutable, replacesABinaryThatIsRunning)
+{
+    // `maketex update` replaces the very binary that runs it. Windows
+    // refuses to overwrite a running .exe, so this is the case that matters.
+    maketex::test_utils::ScopedTempDir tmp("maketex_replace_running");
+    auto exe = tmp.path() / fs::path(MAKETEX_PROCESS_CHILD).filename();
+    fs::copy_file(MAKETEX_PROCESS_CHILD, exe);
+    writeFile(tmp.path() / "new", "new");
+    // A leftover from an earlier update is cleared out of the way.
+    writeFile(previousExecutablePath(exe), "stale");
+
+    std::vector<std::string> args { exe.string(), "sleep", "3000" };
+    maketex::Process running(args);
+    auto replaced = replaceExecutable(tmp.path() / "new", exe);
+    std::stop_source stop;
+    stop.request_stop();
+    running.wait({ .stop = stop.get_token() });
+
+    ASSERT_TRUE(replaced) << replaced.error();
+    EXPECT_EQ(readFile(exe), "new");
+}
+#endif

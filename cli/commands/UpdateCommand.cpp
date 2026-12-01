@@ -7,6 +7,7 @@
 #include "maketex/Build.h"
 #include "maketex/Process.h"
 
+#include <array>
 #include <charconv>
 #include <cstdlib>
 #include <format>
@@ -20,7 +21,13 @@
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
-#ifndef _WIN32
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+// windows.h first: bcrypt.h needs its types.
+#include <bcrypt.h>
+#else
 #include <unistd.h> // mkdtemp
 #endif
 
@@ -77,17 +84,63 @@ std::optional<std::string> platformName()
 
 std::optional<std::string> releaseTarget()
 {
-    // Release archives exist for macOS and Linux only; anywhere else there
-    // is nothing to download.
-    auto platform = platformName();
-    if (!platform || !(platform->starts_with("macos-") || platform->starts_with("linux-")))
-        return std::nullopt;
-    return platform;
+    // The release workflow builds every platform platformName() names.
+    return platformName();
+}
+
+namespace {
+    bool isWindowsTarget(std::string_view target) { return target.starts_with("windows-"); }
 }
 
 std::string releaseArchiveName(std::string_view version, std::string_view target)
 {
-    return std::format("maketex-{}-{}.tar.gz", version, target);
+    return std::format("maketex-{}-{}.{}", version, target, isWindowsTarget(target) ? "zip" : "tar.gz");
+}
+
+std::string_view releaseBinaryName(std::string_view target)
+{
+    return isWindowsTarget(target) ? "maketex.exe" : "maketex";
+}
+
+fs::path previousExecutablePath(const fs::path& exe)
+{
+    auto old = exe;
+    old += ".old";
+    return old;
+}
+
+std::expected<void, std::string> replaceExecutable(const fs::path& newBinary, const fs::path& exe)
+{
+    std::error_code ec;
+#ifdef _WIN32
+    // Replaces exe outright when nothing is running it.
+    fs::rename(newBinary, exe, ec);
+    if (ec && fs::is_regular_file(exe)) {
+        // A running .exe refuses to be replaced or deleted, but may be
+        // renamed. A previous update's leftover goes first: its process has
+        // long exited.
+        auto old = previousExecutablePath(exe);
+        std::error_code ignored;
+        fs::remove(old, ignored);
+        std::error_code aside;
+        fs::rename(exe, old, aside);
+        if (!aside) {
+            fs::rename(newBinary, exe, ec);
+            if (ec)
+                fs::rename(old, exe, ignored); // put the old binary back
+        }
+    }
+#else
+    fs::permissions(newBinary,
+        fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec
+            | fs::perms::others_read | fs::perms::others_exec,
+        ec);
+    if (!ec)
+        fs::rename(newBinary, exe, ec);
+#endif
+    if (ec)
+        return std::unexpected(std::format("cannot replace {}: {}", exe.string(), ec.message()));
+    return { };
 }
 
 std::optional<std::string> checksumFor(std::string_view sums, std::string_view file)
@@ -184,23 +237,58 @@ namespace {
         return std::string(std::istreambuf_iterator<char>(in), { });
     }
 
-    // Renames `newBinary` over `exe` atomically; both must be on one
-    // filesystem (the download is staged beside exe for that). A running
-    // binary may be replaced this way on macOS and Linux; the old inode lives
-    // until this process exits.
-    std::expected<void, std::string> replaceExecutable(const fs::path& newBinary, const fs::path& exe)
+    // curl.exe and tar.exe from System32 on Windows, so a GNU tar from Git
+    // or MSYS earlier on PATH (which reads C:\ as a remote host) is never
+    // the one used. Plain names elsewhere.
+    std::string systemTool(std::string_view name)
     {
-        std::error_code ec;
-        fs::permissions(newBinary,
-            fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec
-                | fs::perms::others_read | fs::perms::others_exec,
-            ec);
-        if (!ec)
-            fs::rename(newBinary, exe, ec);
-        if (ec)
-            return std::unexpected(std::format("cannot replace {}: {}", exe.string(), ec.message()));
-        return { };
+#ifdef _WIN32
+        if (const char* root = std::getenv("SystemRoot"); root && *root) {
+            auto tool = fs::path(root) / "System32" / (std::string(name) + ".exe");
+            std::error_code ec;
+            if (fs::is_regular_file(tool, ec))
+                return tool.string();
+        }
+#endif
+        return std::string(name);
     }
+
+#ifdef _WIN32
+    // SHA-256 with Windows' own CNG: no sha256sum there, and certutil's
+    // output is localised.
+    std::expected<std::string, std::string> windowsSha256(const fs::path& file)
+    {
+        std::ifstream in(file, std::ios::binary);
+        if (!in)
+            return std::unexpected(std::format("cannot read {}", file.string()));
+        BCRYPT_ALG_HANDLE alg = nullptr;
+        if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0)))
+            return std::unexpected("Windows offers no SHA-256 to verify the download");
+        std::unique_ptr<void, decltype([](void* a) { BCryptCloseAlgorithmProvider(a, 0); })> algGuard(alg);
+        BCRYPT_HASH_HANDLE hash = nullptr;
+        if (!BCRYPT_SUCCESS(BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0)))
+            return std::unexpected("cannot start a SHA-256 hash");
+        std::unique_ptr<void, decltype([](void* h) { BCryptDestroyHash(h); })> hashGuard(hash);
+
+        std::vector<char> buffer(1 << 16);
+        while (in) {
+            in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            auto got = static_cast<ULONG>(in.gcount());
+            if (got > 0
+                && !BCRYPT_SUCCESS(BCryptHashData(hash, reinterpret_cast<PUCHAR>(buffer.data()), got, 0)))
+                return std::unexpected(std::format("cannot hash {}", file.string()));
+        }
+        if (in.bad())
+            return std::unexpected(std::format("cannot read {}", file.string()));
+        std::array<UCHAR, 32> digest { };
+        if (!BCRYPT_SUCCESS(BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0)))
+            return std::unexpected(std::format("cannot hash {}", file.string()));
+        std::string hex;
+        for (auto byte : digest)
+            hex += std::format("{:02x}", byte);
+        return hex;
+    }
+#endif
 
     class SystemUpdateEnv final : public IUpdateEnv {
     public:
@@ -212,7 +300,20 @@ namespace {
         std::optional<fs::path> currentExecutable() override
         {
             fs::path raw;
-#if defined(__APPLE__)
+#if defined(_WIN32)
+            std::wstring buf(MAX_PATH, L'\0');
+            for (;;) {
+                auto n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+                if (n == 0)
+                    return std::nullopt;
+                if (n < buf.size()) {
+                    buf.resize(n);
+                    break;
+                }
+                buf.resize(buf.size() * 2); // truncated: try a larger buffer
+            }
+            raw = buf;
+#elif defined(__APPLE__)
             uint32_t size = 0;
             _NSGetExecutablePath(nullptr, &size);
             std::string buf(size, '\0');
@@ -232,7 +333,12 @@ namespace {
         std::expected<std::string, std::string> latestReleaseTag() override
         {
             // Follow the /releases/latest redirect: no API token, no rate limit.
-            auto r = run({ "curl", "--proto", "=https", "--tlsv1.2", "-fsSL", "-o", "/dev/null",
+#ifdef _WIN32
+            constexpr const char* discard = "NUL";
+#else
+            constexpr const char* discard = "/dev/null";
+#endif
+            auto r = run({ systemTool("curl"), "--proto", "=https", "--tlsv1.2", "-fsSL", "-o", discard,
                              "-w", "%{url_effective}",
                              std::format("https://github.com/{}/releases/latest", kReleaseRepo) },
                 std::chrono::seconds(60));
@@ -247,7 +353,7 @@ namespace {
 
         std::expected<void, std::string> download(const std::string& url, const fs::path& dest) override
         {
-            auto r = run({ "curl", "--proto", "=https", "--tlsv1.2", "-fsSL", "-o", dest.string(), url },
+            auto r = run({ systemTool("curl"), "--proto", "=https", "--tlsv1.2", "-fsSL", "-o", dest.string(), url },
                 std::chrono::minutes(10));
             if (!r)
                 return std::unexpected(r.error());
@@ -256,6 +362,9 @@ namespace {
 
         std::expected<std::string, std::string> sha256(const fs::path& file) override
         {
+#ifdef _WIN32
+            return windowsSha256(file);
+#else
             std::vector<std::string> args;
             if (findProgram("sha256sum"))
                 args = { "sha256sum", file.string() };
@@ -268,11 +377,14 @@ namespace {
                 return std::unexpected(r.error());
             auto out = r->stdoutOutput;
             return out.substr(0, out.find(' '));
+#endif
         }
 
         std::expected<void, std::string> extract(const fs::path& archive, const fs::path& intoDir) override
         {
-            auto r = run({ "tar", "-xzf", archive.string(), "-C", intoDir.string() },
+            // -xf: GNU tar and bsdtar both detect gzip, and bsdtar (Windows'
+            // tar.exe, macOS) reads .zip too.
+            auto r = run({ systemTool("tar"), "-xf", archive.string(), "-C", intoDir.string() },
                 std::chrono::minutes(2));
             if (!r)
                 return std::unexpected(r.error());
@@ -303,13 +415,20 @@ namespace {
                     return std::unexpected(std::format("{} timed out", args.front()));
                 if (r.exitCode != 0) {
                     auto detail = trimmed(r.stderrOutput);
-                    return std::unexpected(std::format("{} failed (exit {}){}{}", args.front(),
+                    return std::unexpected(std::format("{} failed (exit {}){}{}", toolName(args.front()),
                         r.exitCode, detail.empty() ? "" : ": ", detail));
                 }
                 return r;
             } catch (const std::system_error& e) {
                 return std::unexpected(std::format("cannot run {}: {}", args.front(), e.what()));
             }
+        }
+
+        // "tar" for C:\Windows\System32\tar.exe, so messages read the same everywhere.
+        static std::string toolName(const std::string& program)
+        {
+            auto name = fs::path(program).stem().string();
+            return name == "curl" || name == "tar" ? name : program;
         }
 
         std::stop_token m_stop;
@@ -336,9 +455,14 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
     if (!options.checkOnly) {
         if (managed)
             return fail(*managed);
-        if (!isWritableDirectory(exe->parent_path()))
-            return fail(std::format("{} is not writable; rerun as `sudo maketex update`",
-                exe->parent_path().string()));
+        if (!isWritableDirectory(exe->parent_path())) {
+#ifdef _WIN32
+            constexpr std::string_view rerun = "rerun `maketex update` from an administrator terminal";
+#else
+            constexpr std::string_view rerun = "rerun as `sudo maketex update`";
+#endif
+            return fail(std::format("{} is not writable; {}", exe->parent_path().string(), rerun));
+        }
     }
 
     const std::string currentText(maketex::version());
@@ -398,9 +522,10 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
 
         if (auto r = env.extract(tmp.path() / archive, tmp.path()); !r)
             return fail(r.error());
-        auto newBinary = tmp.path() / std::format("maketex-{}-{}", latestText, *target) / "bin" / "maketex";
+        auto binaryName = releaseBinaryName(*target);
+        auto newBinary = tmp.path() / std::format("maketex-{}-{}", latestText, *target) / "bin" / binaryName;
         if (!fs::is_regular_file(newBinary))
-            return fail(std::format("{} has no bin/maketex", archive));
+            return fail(std::format("{} has no bin/{}", archive, binaryName));
         auto reported = env.runVersion(newBinary);
         if (!reported)
             return fail(std::format("the downloaded binary does not run: {}", reported.error()));
