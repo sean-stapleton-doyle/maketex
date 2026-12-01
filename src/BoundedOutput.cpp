@@ -9,11 +9,11 @@ void BoundedOutput::append(std::string_view data)
 {
     if (!m_overflowed) {
         m_head.append(data);
-        if (!m_limit || m_head.size() <= *m_limit)
+        if (m_head.size() <= m_limit)
             return;
         // First overflow: everything past the first half becomes the tail.
         m_overflowed = true;
-        const auto half = *m_limit / 2;
+        const auto half = m_limit / 2;
         m_tail = m_head.substr(half);
         m_head.resize(half);
         trimTail(0);
@@ -21,12 +21,12 @@ void BoundedOutput::append(std::string_view data)
     }
     m_tail.append(data);
     // Trimming copies the tail, so let it grow to twice its size first.
-    trimTail(*m_limit - *m_limit / 2);
+    trimTail(m_limit - m_limit / 2);
 }
 
 void BoundedOutput::trimTail(std::size_t slack)
 {
-    const auto keep = *m_limit - *m_limit / 2;
+    const auto keep = m_limit - m_limit / 2;
     if (m_tail.size() <= keep + slack)
         return;
     const auto drop = m_tail.size() - keep;

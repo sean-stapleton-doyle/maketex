@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,7 +17,7 @@ namespace maketex {
 class BoundedOutput {
 public:
     explicit BoundedOutput(std::optional<std::size_t> limit = std::nullopt)
-        : m_limit(limit)
+        : m_limit(limit.value_or(std::numeric_limits<std::size_t>::max()))
     {
     }
 
@@ -32,7 +33,7 @@ public:
 private:
     void trimTail(std::size_t slack);
 
-    std::optional<std::size_t> m_limit;
+    std::size_t m_limit; // the largest size_t when there is no limit
     std::string m_head;
     std::string m_tail;
     std::size_t m_dropped = 0;
