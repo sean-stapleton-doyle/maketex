@@ -52,3 +52,26 @@ TEST_F(BuildProcessRunnerTest, engineRunsThroughTheInjectedRunner)
     EXPECT_EQ(engine->workingDir, m_dir);
     EXPECT_FALSE(fs::exists(m_dir / "main.pdf"));
 }
+
+TEST_F(BuildProcessRunnerTest, cleanEnvironmentReachesEveryLaunch)
+{
+    auto tex = writeFile("main.tex", "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n");
+    std::mutex mutex;
+    std::vector<ProcessLaunchSpec> calls;
+
+    BuildOptions options;
+    options.texFile = tex;
+    options.engine = EngineKind::PdfLaTeX;
+    options.inheritEnvironment = false;
+    options.processRunner = [&](const ProcessLaunchSpec& spec) {
+        std::scoped_lock lock(mutex);
+        calls.push_back(spec);
+        return ProcessResult { .exitCode = 1 };
+    };
+
+    maketex::runBuild(options);
+
+    ASSERT_FALSE(calls.empty());
+    for (const auto& spec : calls)
+        EXPECT_FALSE(spec.inheritEnvironment) << spec.argv.front();
+}

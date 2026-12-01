@@ -7,6 +7,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -152,6 +154,30 @@ TEST(Process, emptyExtraEnvInheritsEnvironment)
     auto r = Process(child({ "env", "PATH" })).wait();
     EXPECT_EQ(r.exitCode, 0);
     EXPECT_NE(r.stdoutOutput, "<unset>\n");
+}
+
+TEST(Process, cleanEnvironmentPassesOnlyExtraEnv)
+{
+    // A server's secrets must not reach the document's code.
+    maketex::test_utils::ScopedEnv secret("MAKETEX_TEST_SECRET", "s3cret");
+    std::vector<std::pair<std::string, std::string>> env { { "MAKETEX_TEST_VAR", "kept" } };
+#ifdef _WIN32
+    if (const char* root = std::getenv("SystemRoot"))
+        env.emplace_back("SystemRoot", root); // Windows programs need it to start
+#endif
+    auto hidden = Process(child({ "env", "MAKETEX_TEST_SECRET" }), { }, env, false).wait();
+    EXPECT_EQ(hidden.exitCode, 0);
+    EXPECT_EQ(hidden.stdoutOutput, "<unset>\n");
+
+    auto kept = Process(child({ "env", "MAKETEX_TEST_VAR" }), { }, env, false).wait();
+    EXPECT_EQ(kept.stdoutOutput, "kept\n");
+}
+
+TEST(Process, cleanEnvironmentWithNoVariablesStillRuns)
+{
+    auto r = Process(child({ "env", "PATH" }), { }, { }, false).wait();
+    EXPECT_EQ(r.exitCode, 0);
+    EXPECT_EQ(r.stdoutOutput, "<unset>\n");
 }
 
 TEST(ProcessTest, timeoutKillsAHungProcess)

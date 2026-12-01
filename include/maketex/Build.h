@@ -128,6 +128,12 @@ struct BuildOptions {
     // spawns each directly (runSystemProcess). A server sets it to run
     // them inside a sandbox; it may be called from several threads at once.
     ProcessRunner processRunner;
+
+    // False: every program the build starts gets extraEnv (plus the
+    // kpathsea variables maketex sets) and nothing of maketex's own
+    // environment, so a server's secrets never reach a document's Lua code.
+    // extraEnv must then provide PATH, HOME and whatever else TeX needs.
+    bool inheritEnvironment = true;
 };
 
 // The engine a build of options would use: options.engine when set, else
