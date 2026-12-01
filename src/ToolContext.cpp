@@ -14,11 +14,13 @@ namespace fs = std::filesystem;
 ToolContext::ToolContext(const EngineInvocation& inv,
     LogSource logSource,
     AuxSource auxSource,
-    FlsSource flsSource)
+    FlsSource flsSource,
+    ProcessRunner runner)
     : m_inv(inv)
     , m_logSource(std::move(logSource))
     , m_auxSource(std::move(auxSource))
     , m_flsSource(std::move(flsSource))
+    , m_runner(std::move(runner))
 {
 }
 

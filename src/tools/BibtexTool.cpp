@@ -27,7 +27,7 @@ std::vector<ToolInput> BibtexTool::inputs(const ToolContext& ctx) const
     inputs.push_back({ .path = signatureKey, .content = aux.bibtexSignature });
 
     for (const auto& name : aux.bibDataFiles)
-        if (auto bib = locateToolInput(name, ".bib", inv, "bib"))
+        if (auto bib = locateToolInput(name, ".bib", inv, "bib", ctx.runner()))
             inputs.push_back({ .path = *bib });
     // A changed standard style arrives with a TeX Live update, which the
     // build fingerprint does not see either; only document-local styles

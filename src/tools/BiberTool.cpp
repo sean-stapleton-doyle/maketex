@@ -38,7 +38,7 @@ std::vector<ToolInput> BiberTool::inputs(const ToolContext& ctx) const
     // the build "up to date".
     if (auto rec = BcfParser { }.parse(bcf)) {
         for (const auto& name : rec->dataSources)
-            if (auto bib = locateToolInput(name, ".bib", inv, "bib"))
+            if (auto bib = locateToolInput(name, ".bib", inv, "bib", ctx.runner()))
                 inputs.push_back({ .path = *bib });
     }
     return inputs;

@@ -86,6 +86,31 @@ TEST_F(BibtexToolTest, inputsAreSignatureAndLocatedDatabases)
     EXPECT_FALSE(inputs[1].content.has_value());
 }
 
+TEST_F(BibtexToolTest, kpsewhichLookupRunsThroughTheContextsRunner)
+{
+    // A server sandboxes every program the build starts, kpsewhich included.
+    writeFile("out/main.aux", "\\citation{k}\n\\bibdata{shared}\n");
+    const fs::path shared = maketex::test_utils::absolutePath("/texmf/bibtex/shared.bib");
+    std::vector<maketex::ProcessLaunchSpec> calls;
+    maketex::ProcessRunner runner = [&](const maketex::ProcessLaunchSpec& spec) {
+        calls.push_back(spec);
+        return maketex::ProcessResult { .exitCode = 0, .stdoutOutput = shared.string() + "\n" };
+    };
+    auto aux = m_inv.jobFile(".aux");
+    ToolContext ctx(
+        m_inv, [] { return LogRecord { }; },
+        [aux] { return AuxParser { }.parse(aux).value_or(AuxRecord { }); },
+        [] { return FlsRecord { }; }, runner);
+
+    auto inputs = m_tool.inputs(ctx);
+
+    ASSERT_EQ(calls.size(), 1u);
+    EXPECT_EQ(calls[0].argv, (std::vector<std::string> { "kpsewhich", "-format=bib", "shared.bib" }));
+    EXPECT_EQ(calls[0].workingDir, m_dir / "out");
+    ASSERT_EQ(inputs.size(), 2u);
+    EXPECT_EQ(inputs[1].path, shared);
+}
+
 TEST_F(BibtexToolTest, outputIsTheBbl)
 {
     EXPECT_EQ(m_tool.outputs(context()), (std::vector<fs::path> { m_dir / "out" / "main.bbl" }));

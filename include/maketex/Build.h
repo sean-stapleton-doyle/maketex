@@ -4,6 +4,7 @@
 #include "maketex/BuildEvent.h"
 #include "maketex/DocumentProbe.h"
 #include "maketex/EngineArguments.h"
+#include "maketex/ProcessRunner.h"
 #include "maketex/ToolFactory.h"
 #include "maketex/engines/EngineFactory.h"
 #include "maketex/tools/HashTriggeredTool.h"
@@ -121,6 +122,12 @@ struct BuildOptions {
     // Kill any single engine or tool run that takes longer than this (a
     // wedged shell-escape command, a tool waiting for input). Unset: no limit.
     std::optional<std::chrono::seconds> processTimeout;
+
+    // Runs every program the build starts: the engine, auxiliary tools,
+    // xdvipdfmx, the preamble format dump, and kpsewhich lookups. Empty
+    // spawns each directly (runSystemProcess). A server sets it to run
+    // them inside a sandbox; it may be called from several threads at once.
+    ProcessRunner processRunner;
 };
 
 // The engine a build of options would use: options.engine when set, else

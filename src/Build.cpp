@@ -94,7 +94,7 @@ namespace {
         if (!options.preambleCache || engineKind != EngineKind::PdfLaTeX)
             return;
         auto fmt = build::preparePreambleFormat(options, engineArguments, outDir,
-            inv.resolvedJobName(), extraEnv, stateDb, hasher);
+            inv.resolvedJobName(), extraEnv, stateDb, hasher, options.processRunner);
         if (fmt.empty())
             return;
         inv.formatName = std::move(fmt);
@@ -128,12 +128,13 @@ namespace {
                 .stop = options.stopToken,
             },
             .diagnosticPolicy = options.diagnosticPolicy,
-            .preambleProvider = [texFile = options.texFile, outDir, engineKind, prog = engineArguments.program, shellEscape = options.shellEscape] {
-                return build::buildPreambleHooks(texFile, outDir, engineKind, prog, shellEscape);
+            .preambleProvider = [texFile = options.texFile, outDir, engineKind, prog = engineArguments.program, shellEscape = options.shellEscape, runner = options.processRunner] {
+                return build::buildPreambleHooks(texFile, outDir, engineKind, prog, shellEscape, runner);
             },
             .draftFirstPass = modes.draftFirstPass,
             .xelatexXdvSplit = modes.xelatexXdvSplit,
         };
+        driverConfig.processRunner = options.processRunner;
         if (!options.contentFilters.empty())
             driverConfig.contentFilters = build::mergeContentFilters(options.contentFilters);
         return driverConfig;
@@ -167,7 +168,7 @@ namespace {
         bool suppressResetNotice)
     {
         auto [engineArguments, flagJobName] = build::splitJobName(options.engineArguments);
-        auto engine = createEngine(engineKind, engineArguments);
+        auto engine = createEngine(engineKind, engineArguments, options.processRunner);
         fs::path outDir = prepareOutputDir(options);
 
         Blake3Hasher hasher;

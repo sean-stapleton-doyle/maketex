@@ -29,7 +29,7 @@ std::vector<ToolInput> Bib2glsTool::inputs(const ToolContext& ctx) const
     result.push_back({ .path = std::move(signatureKey), .content = aux.bib2glsSignature });
 
     for (const auto& name : aux.glsBibFiles)
-        if (auto bib = locateToolInput(name, ".bib", inv, "bib"))
+        if (auto bib = locateToolInput(name, ".bib", inv, "bib", ctx.runner()))
             result.push_back({ .path = *bib });
     return result;
 }
