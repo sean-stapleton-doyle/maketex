@@ -110,6 +110,15 @@ TEST(PreambleFormatPureTest, cacheMaterialReflectsEveryInput)
     EXPECT_NE(base, preambleCacheMaterial("pdflatex", false, opts, env, "\\documentclass{article}", { }));
 }
 
+#ifdef _WIN32
+TEST(PreambleFormatPureTest, formatDumpArgsGivesTeXForwardSlashesOnWindows)
+{
+    auto args = formatDumpArgs("", "C:\\project\\.maketex", "main-preamble", false,
+        "C:\\project\\.maketex\\.main-preamble.tex");
+    EXPECT_EQ(args.back(), "\\input{\"C:/project/.maketex/.main-preamble.tex\"}");
+}
+#endif
+
 TEST(PreambleFormatPureTest, formatDumpArgsBuildsIniCommandLine)
 {
     auto args = formatDumpArgs(

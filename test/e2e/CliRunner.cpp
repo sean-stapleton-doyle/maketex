@@ -1,15 +1,28 @@
 #include "CliRunner.h"
 
+#include "maketex/PathList.h"
 #include "maketex/Process.h"
+#include "maketex/build/TexSystemRoots.h"
 
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include <thread>
+#else
 #include <unistd.h>
 
 #include <csignal>
@@ -23,6 +36,7 @@
 #endif
 
 extern char** environ;
+#endif
 
 namespace fs = std::filesystem;
 
@@ -32,19 +46,7 @@ namespace {
 
     std::optional<fs::path> onPath(const std::string& name)
     {
-        const char* path = std::getenv("PATH");
-        std::string_view rest = path ? path : "";
-        while (!rest.empty()) {
-            auto colon = rest.find(':');
-            auto dir = rest.substr(0, colon);
-            auto candidate = fs::path(dir) / name;
-            if (!dir.empty() && ::access(candidate.c_str(), X_OK) == 0)
-                return candidate;
-            if (colon == std::string_view::npos)
-                break;
-            rest.remove_prefix(colon + 1);
-        }
-        return std::nullopt;
+        return build::findOnPath(name);
     }
 
     // Single quotes for the shell, with embedded quotes escaped.
@@ -56,6 +58,139 @@ namespace {
         return out + "'";
     }
 
+    // The parent's environment with `overrides` on top.
+    std::map<std::string, std::string> mergedEnvironment(const std::map<std::string, std::string>& overrides)
+    {
+        std::map<std::string, std::string> merged;
+#ifdef _WIN32
+        // Windows names are case-insensitive: key by the upper-case name so
+        // an override replaces the inherited spelling (Path vs PATH).
+        std::map<std::string, std::string> spelled;
+        auto upper = [](std::string k) {
+            for (auto& c : k)
+                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            return k;
+        };
+        wchar_t* block = GetEnvironmentStringsW();
+        for (const wchar_t* e = block; *e; e += wcslen(e) + 1) {
+            int n = WideCharToMultiByte(CP_UTF8, 0, e, -1, nullptr, 0, nullptr, nullptr);
+            std::string entry(static_cast<std::size_t>(n > 0 ? n - 1 : 0), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, e, -1, entry.data(), n, nullptr, nullptr);
+            auto eq = entry.find('=', 1); // "=C:=C:\\dir" entries start with '='
+            if (eq == std::string::npos)
+                continue;
+            auto key = entry.substr(0, eq);
+            spelled[upper(key)] = key;
+            merged[upper(key)] = entry.substr(eq + 1);
+        }
+        FreeEnvironmentStringsW(block);
+        for (const auto& [k, v] : overrides) {
+            spelled.try_emplace(upper(k), k);
+            merged[upper(k)] = v;
+        }
+        std::map<std::string, std::string> result;
+        for (const auto& [k, v] : merged)
+            result[spelled[k]] = v;
+        return result;
+#else
+        for (char** e = environ; *e; ++e) {
+            std::string_view entry(*e);
+            auto eq = entry.find('=');
+            merged[std::string(entry.substr(0, eq))] = std::string(entry.substr(eq + 1));
+        }
+        for (const auto& [k, v] : overrides)
+            merged[k] = v;
+        return merged;
+#endif
+    }
+
+#ifdef _WIN32
+    std::wstring widen(std::string_view s)
+    {
+        if (s.empty())
+            return { };
+        int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        std::wstring w(static_cast<std::size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+        return w;
+    }
+
+    // One argument quoted for CommandLineToArgvW (and the C runtime).
+    void appendArgument(std::wstring& line, const std::wstring& arg)
+    {
+        if (!line.empty())
+            line += L' ';
+        if (!arg.empty() && arg.find_first_of(L" \t\"") == std::wstring::npos) {
+            line += arg;
+            return;
+        }
+        line += L'"';
+        std::size_t backslashes = 0;
+        for (wchar_t c : arg) {
+            if (c == L'\\') {
+                ++backslashes;
+                continue;
+            }
+            line.append(c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
+            backslashes = 0;
+            line += c;
+        }
+        line.append(backslashes * 2, L'\\');
+        line += L'"';
+    }
+
+    // Removes the terminal control sequences ConPTY writes around the text
+    // (cursor moves, colours, window titles), leaving what the user reads.
+    std::string stripTerminalControls(const std::string& in)
+    {
+        std::string out;
+        for (std::size_t i = 0; i < in.size(); ++i) {
+            char c = in[i];
+            if (c != '\x1b') {
+                if (c != '\r')
+                    out += c;
+                continue;
+            }
+            if (i + 1 >= in.size())
+                break;
+            char kind = in[++i];
+            if (kind == '[') { // CSI: parameters, then a final byte @ to ~
+                while (i + 1 < in.size() && !(in[i + 1] >= '@' && in[i + 1] <= '~'))
+                    ++i;
+                ++i;
+            } else if (kind == ']') { // OSC: up to BEL or ESC backslash
+                while (i + 1 < in.size() && in[i + 1] != '\a' && in[i + 1] != '\x1b')
+                    ++i;
+                ++i;
+                if (i < in.size() && in[i] == '\x1b')
+                    ++i;
+            } // any other escape is two bytes, both dropped
+        }
+        return out;
+    }
+#endif
+
+#ifdef _WIN32
+    // The POSIX shell that runs FakeToolchain stubs on Windows: the sh.exe
+    // of Git for Windows, which every build machine has for CPM.
+    fs::path stubShell()
+    {
+        if (const char* explicitShell = std::getenv("MAKETEX_TEST_SH"); explicitShell && *explicitShell)
+            return explicitShell;
+        if (auto git = build::findOnPath("git")) {
+            // <Git>\cmd\git.exe or <Git>\mingw64\bin\git.exe
+            for (auto dir = git->parent_path(); dir.has_relative_path(); dir = dir.parent_path()) {
+                if (auto sh = dir / "bin" / "sh.exe"; fs::is_regular_file(sh))
+                    return sh;
+            }
+        }
+        if (auto sh = build::findOnPath("sh"))
+            return *sh;
+        throw std::runtime_error("FakeToolchain needs a POSIX sh on Windows: install Git for Windows "
+                                 "or set MAKETEX_TEST_SH");
+    }
+#endif
+
 } // namespace
 
 CliRunner::CliRunner(fs::path sandbox)
@@ -64,14 +199,22 @@ CliRunner::CliRunner(fs::path sandbox)
     fs::create_directories(sandbox / "cache");
     m_env["HOME"] = (sandbox / "home").string();
     m_env["XDG_CACHE_HOME"] = (sandbox / "cache").string();
+#ifdef _WIN32
+    // maketex finds the home directory through USERPROFILE when HOME is unset.
+    m_env["USERPROFILE"] = (sandbox / "home").string();
+#endif
     // Deterministic, plain output whatever the developer's terminal says.
     m_env["NO_COLOR"] = "1";
 }
 
 void CliRunner::prependPath(const fs::path& dir)
 {
-    auto current = m_env.contains("PATH") ? m_env["PATH"] : std::string(std::getenv("PATH"));
-    m_env["PATH"] = dir.string() + ":" + current;
+    std::string current;
+    if (m_env.contains("PATH"))
+        current = m_env["PATH"];
+    else if (const char* inherited = std::getenv("PATH"))
+        current = inherited;
+    m_env["PATH"] = dir.string() + kPathListSeparator + current;
 }
 
 std::vector<std::pair<std::string, std::string>> CliRunner::environment() const
@@ -99,6 +242,103 @@ CliResult CliRunner::run(const std::vector<std::string>& args, const fs::path& c
     };
 }
 
+#ifdef _WIN32
+CliResult CliRunner::runInTerminal(const std::vector<std::string>& args, const fs::path& cwd,
+    const std::string& input, std::chrono::seconds timeout) const
+{
+    // A Windows pseudo console (ConPTY): the child's console is real, so it
+    // sees a terminal exactly as it would in Windows Terminal.
+    HANDLE inRead = nullptr, inWrite = nullptr, outRead = nullptr, outWrite = nullptr;
+    if (!CreatePipe(&inRead, &inWrite, nullptr, 0) || !CreatePipe(&outRead, &outWrite, nullptr, 0))
+        throw std::runtime_error("CreatePipe failed");
+    // Wide enough that no line wraps: wrapping would split the text tests look for.
+    HPCON console = nullptr;
+    if (FAILED(CreatePseudoConsole(COORD { 512, 64 }, inRead, outWrite, 0, &console)))
+        throw std::runtime_error("CreatePseudoConsole failed");
+    CloseHandle(inRead); // the pseudo console holds its own copies
+    CloseHandle(outWrite);
+
+    // Read everything the console renders; ClosePseudoConsole below blocks
+    // until this output is drained.
+    std::string raw;
+    std::thread reader([&] {
+        std::array<char, 4096> buf;
+        DWORD n = 0;
+        while (ReadFile(outRead, buf.data(), static_cast<DWORD>(buf.size()), &n, nullptr) && n > 0)
+            raw.append(buf.data(), n);
+    });
+
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<char> attrStorage(size);
+    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrStorage.data());
+    InitializeProcThreadAttributeList(attrs, 1, 0, &size);
+    UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, console, sizeof(console),
+        nullptr, nullptr);
+    STARTUPINFOEXW si { };
+    si.StartupInfo.cb = sizeof(si);
+    si.lpAttributeList = attrs;
+
+    std::wstring commandLine;
+    appendArgument(commandLine, binary().wstring());
+    for (const auto& a : args)
+        appendArgument(commandLine, widen(a));
+
+    auto merged = mergedEnvironment(m_env);
+    merged.erase("NO_COLOR"); // a terminal user's view
+    std::wstring envBlock;
+    for (const auto& [k, v] : merged) {
+        envBlock += widen(k + "=" + v);
+        envBlock += L'\0';
+    }
+    envBlock += L'\0';
+
+    PROCESS_INFORMATION pi { };
+    auto dir = cwd.wstring();
+    BOOL started = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, FALSE,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, envBlock.data(), dir.c_str(),
+        &si.StartupInfo, &pi);
+    DeleteProcThreadAttributeList(attrs);
+    if (!started) {
+        ClosePseudoConsole(console);
+        CloseHandle(inWrite);
+        reader.join();
+        CloseHandle(outRead);
+        throw std::runtime_error("cannot start " + binary().string() + " in a pseudo console");
+    }
+    CloseHandle(pi.hThread);
+
+    // Enter is a carriage return to a console.
+    std::string typed = input;
+    for (auto& c : typed)
+        if (c == '\n')
+            c = '\r';
+    if (!typed.empty()) {
+        DWORD written = 0;
+        WriteFile(inWrite, typed.data(), static_cast<DWORD>(typed.size()), &written, nullptr);
+    }
+
+    CliResult result;
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(timeout).count();
+    if (WaitForSingleObject(pi.hProcess, static_cast<DWORD>(ms)) == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        result.timedOut = true;
+    }
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    result.exitCode = result.timedOut ? -1 : static_cast<int>(code);
+    CloseHandle(pi.hProcess);
+
+    ClosePseudoConsole(console); // flushes, then ends the output pipe
+    reader.join();
+    CloseHandle(outRead);
+    CloseHandle(inWrite);
+    result.out = stripTerminalControls(raw);
+    return result;
+}
+
+#else
 CliResult CliRunner::runInTerminal(const std::vector<std::string>& args, const fs::path& cwd,
     const std::string& input, std::chrono::seconds timeout) const
 {
@@ -112,14 +352,7 @@ CliResult CliRunner::runInTerminal(const std::vector<std::string>& args, const f
         argv.push_back(a.data());
     argv.push_back(nullptr);
 
-    std::map<std::string, std::string> merged;
-    for (char** e = environ; *e; ++e) {
-        std::string_view entry(*e);
-        auto eq = entry.find('=');
-        merged[std::string(entry.substr(0, eq))] = std::string(entry.substr(eq + 1));
-    }
-    for (const auto& [k, v] : m_env)
-        merged[k] = v;
+    auto merged = mergedEnvironment(m_env);
     merged.erase("NO_COLOR"); // a terminal user's view
     std::vector<std::string> envStorage;
     for (const auto& [k, v] : merged)
@@ -171,6 +404,7 @@ CliResult CliRunner::runInTerminal(const std::vector<std::string>& args, const f
     std::erase(result.out, '\r');
     return result;
 }
+#endif
 
 FakeToolchain::FakeToolchain(fs::path dir)
     : m_dir(std::move(dir))
@@ -182,11 +416,23 @@ FakeToolchain::FakeToolchain(fs::path dir)
 
 void FakeToolchain::add(const std::string& name, const std::string& body)
 {
-    auto script = m_dir / name;
-    std::ofstream(script) << "#!/bin/sh\n"
-                          << "echo \"" << name << " $*\" >> " << shellQuote(m_log.string()) << "\n"
-                          << body << "\n";
-    fs::permissions(script, fs::perms::owner_all);
+    std::string script = "#!/bin/sh\n"
+                         "echo \""
+        + name + " $*\" >> " + shellQuote(m_log.string()) + "\n" + body + "\n";
+#ifdef _WIN32
+    // The shell script, plus a name.bat that Windows finds on PATH and runs
+    // it with Git's sh. MSYS must pass arguments that look like paths
+    // ("/foo.sty$") through untouched.
+    auto sh = m_dir / (name + ".sh");
+    std::ofstream(sh, std::ios::binary) << "#!/bin/sh\nexport MSYS_NO_PATHCONV=1\n"
+                                        << script.substr(script.find('\n') + 1);
+    std::ofstream(m_dir / (name + ".bat"), std::ios::binary)
+        << "@\"" << stubShell().string() << "\" \"" << sh.string() << "\" %*\r\n";
+#else
+    auto path = m_dir / name;
+    std::ofstream(path) << script;
+    fs::permissions(path, fs::perms::owner_all);
+#endif
 }
 
 void FakeToolchain::wrap(const std::string& name,

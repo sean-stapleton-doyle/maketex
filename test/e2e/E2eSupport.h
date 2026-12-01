@@ -4,12 +4,16 @@
 #include "CliRunner.h"
 #include "FixtureHarness.h"
 
+#include "maketex/PathList.h"
+#include "maketex/Process.h"
+
 #include <gtest/gtest.h>
 
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace maketex::e2e {
 
@@ -53,5 +57,52 @@ protected:
     std::filesystem::path m_sandbox;
     std::unique_ptr<CliRunner> m_cli;
 };
+
+// Ends maketex itself, not the processes it started, the way something
+// outside it would: SIGTERM on POSIX (a supervisor or editor plugin), a
+// forced termination on Windows (Task Manager's End task), which maketex
+// cannot intercept at all.
+inline void stopMaketexAlone(maketex::Process& process)
+{
+#ifdef _WIN32
+    auto pid = std::to_string(process.id());
+    maketex::Process(std::vector<std::string> { "taskkill", "/F", "/PID", pid }).wait();
+#else
+    process.kill();
+#endif
+}
+
+// The exit status stopMaketexAlone leaves: 128+SIGTERM from maketex's own
+// handler on POSIX; 1, set by taskkill, on Windows.
+inline int stoppedExitCode()
+{
+#ifdef _WIN32
+    return 1;
+#else
+    return 128 + 15; // SIGTERM
+#endif
+}
+
+// Whether any TeX engine process mentions dir on its command line.
+inline bool engineRunningIn(const std::filesystem::path& dir)
+{
+#ifdef _WIN32
+    auto query = "@(Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*latex*' -and "
+                 "$_.CommandLine -like '*"
+        + dir.string() + "*' }).Count";
+    auto r = maketex::Process(std::vector<std::string> { "powershell", "-NoProfile", "-Command", query }).wait();
+    return r.stdoutOutput.find_first_not_of("0\r\n") != std::string::npos;
+#else
+    auto r = maketex::Process(std::vector<std::string> { "pgrep", "-f", "latex.*" + dir.string() }).wait();
+    return r.exitCode == 0;
+#endif
+}
+
+// A search-path list holding only dir: kpathsea adds the default path
+// after the trailing separator.
+inline std::string searchPathWith(const std::filesystem::path& dir)
+{
+    return dir.string() + maketex::kPathListSeparator;
+}
 
 } // namespace maketex::e2e

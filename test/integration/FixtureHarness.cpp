@@ -2,6 +2,7 @@
 
 #include "../test_utils.h"
 #include "maketex/Process.h"
+#include "maketex/build/TexSystemRoots.h"
 
 #include <gtest/gtest.h>
 
@@ -58,22 +59,8 @@ namespace {
 
 bool hasProgram(const std::string& program)
 {
-    const char* pathEnv = std::getenv("PATH");
-    if (!pathEnv)
-        return false;
-    std::string_view rest(pathEnv);
-    while (!rest.empty()) {
-        auto colon = rest.find(':');
-        auto dir = rest.substr(0, colon);
-        std::error_code ec;
-        auto candidate = fs::path(dir) / program;
-        if (!dir.empty() && fs::is_regular_file(candidate, ec))
-            return true;
-        if (colon == std::string_view::npos)
-            break;
-        rest.remove_prefix(colon + 1);
-    }
-    return false;
+    // PATH as maketex reads it: ';' and PATHEXT (pdflatex.exe) on Windows.
+    return build::findOnPath(program).has_value();
 }
 
 bool hasTexFile(const std::string& file)

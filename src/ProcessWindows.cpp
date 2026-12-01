@@ -362,6 +362,11 @@ Process::Process(Process&&) noexcept = default;
 Process& Process::operator=(Process&&) noexcept = default;
 Process::~Process() = default;
 
+int Process::id() const noexcept
+{
+    return m_impl && m_impl->process ? static_cast<int>(GetProcessId(m_impl->process.get())) : -1;
+}
+
 void Process::kill() noexcept
 {
     if (m_impl && m_impl->process)

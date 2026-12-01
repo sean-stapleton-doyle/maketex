@@ -111,6 +111,11 @@ fs::path defaultCacheDir(const EnvLookup& env)
     const EnvLookup lookup = env ? env : processEnv();
     if (auto xdg = lookup("XDG_CACHE_HOME"); xdg && !xdg->empty())
         return fs::path(*xdg) / "maketex";
+#ifdef _WIN32
+    // Windows' per-user cache location; HOME is usually unset there.
+    if (auto local = lookup("LOCALAPPDATA"); local && !local->empty())
+        return fs::path(*local) / "maketex";
+#endif
     if (auto home = lookup("HOME"); home && !home->empty())
         return fs::path(*home) / ".cache" / "maketex";
     return { };

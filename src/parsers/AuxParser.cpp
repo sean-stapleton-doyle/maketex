@@ -46,7 +46,11 @@ namespace {
             "\\ifx\\rEfLiNK",
             "\\fi",
             "\\else",
-            "\\gdef\\minted@oldcachelist{", // minted: cache files to clean up
+            "\\gdef\\minted@oldcachelist{", // minted 2: cache files to clean up
+            "\\xdef \\mintedoldcachechecksum{", // minted 3: the same, as a checksum
+            // lineno's page-column marker, written even when no lines are
+            // numbered; numbered lines add \@LN records, which stay unchecked.
+            "\\def\\@LN@column{",
             "\\@newglossary{", // glossaries: tracked by MakeglossariesTool
             "\\@istfilename{",
             "\\glsxtr@", // glossaries-extra / bib2gls: tracked by Bib2glsTool

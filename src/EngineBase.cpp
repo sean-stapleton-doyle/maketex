@@ -95,12 +95,13 @@ std::vector<std::string> EngineBase::texEngineArgs(std::string_view program,
               "\\def\\maketex@doc{document}"
               "\\def\\maketex@done{\\makeatother\\begin{document}}"
               "\\expandafter\\maketex@skip\\@@input \""
-            + inv.texFile.string() + "\"";
+            + inv.texFile.generic_string() + "\"";
         args.emplace_back(std::move(skip));
     } else if (inv.preamble.empty()) {
         args.emplace_back(inv.texFile.string());
     } else {
-        args.emplace_back(inv.preamble + "\\input{\"" + inv.texFile.string() + "\"}");
+        // '/' even on Windows: inside TeX code a backslash starts a command.
+        args.emplace_back(inv.preamble + "\\input{\"" + inv.texFile.generic_string() + "\"}");
     }
     return args;
 }

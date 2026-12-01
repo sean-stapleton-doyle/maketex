@@ -6,6 +6,7 @@
 
 #include "maketex/DocumentProbe.h"
 
+#include <expected>
 #include <filesystem>
 #include <iosfwd>
 #include <optional>
@@ -24,8 +25,12 @@ public:
 
     virtual std::optional<std::filesystem::path> findProgram(
         const std::string& name) = 0;
-    virtual std::string programVersion(const std::filesystem::path& program,
-        std::string_view flag) = 0;
+    // The first line `program flag` prints (empty for an empty flag). An
+    // error, holding the first line of its output, when it runs but exits
+    // non-zero: installed but broken, like bib2gls without Java.
+    virtual std::expected<std::string, std::string> programVersion(
+        const std::filesystem::path& program, std::string_view flag)
+        = 0;
     virtual TexDistribution detectDistribution() = 0;
     virtual InstallCapability installCapability(TexDistribution distro,
         bool interactive) = 0;

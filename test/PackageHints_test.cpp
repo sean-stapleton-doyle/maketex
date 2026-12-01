@@ -34,10 +34,15 @@ TEST(PackageHints, unknownFilesAreLookedUp)
 
 TEST(PackageHints, texLiveSuggestsTlmgr)
 {
+#ifdef _WIN32
+    const std::string tlmgr = "tlmgr"; // from an administrator terminal: no sudo on Windows
+#else
+    const std::string tlmgr = "sudo tlmgr";
+#endif
     EXPECT_EQ(installHint("minted.sty", TexDistribution::TexLive, kNoLookup),
-        "install it: sudo tlmgr install minted");
+        "install it: " + tlmgr + " install minted");
     EXPECT_EQ(installHint("biber", TexDistribution::TexLive, kNoLookup),
-        "install it: sudo tlmgr install biber");
+        "install it: " + tlmgr + " install biber");
 }
 
 TEST(PackageHints, texLiveFallsBackToTlmgrSearch)

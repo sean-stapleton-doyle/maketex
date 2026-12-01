@@ -8,6 +8,8 @@
 #include "maketex/DocumentProbe.h"
 #include "maketex/PathList.h"
 #include "maketex/Process.h"
+#include "maketex/build/TexSystemRoots.h"
+#include "maketex/diagnostics/LogLines.h"
 
 #include <algorithm>
 #include <chrono>
@@ -52,13 +54,20 @@ namespace {
     }
 
     // The first line `program flag` prints, or empty.
-    std::string versionOf(const fs::path& program, std::string_view flag)
+    std::expected<std::string, std::string> versionOf(const fs::path& program, std::string_view flag)
     {
         if (flag.empty())
             return { };
         try {
             auto r = Process(std::vector<std::string> { program.string(), std::string(flag) }).wait({ .timeout = 5s });
-            return firstLine(r.stdoutOutput.empty() ? r.stderrOutput : r.stdoutOutput);
+            auto line = firstLine(r.stdoutOutput.empty() ? r.stderrOutput : r.stdoutOutput);
+            // A timeout says nothing about whether it works (a slow first
+            // start); only a clean non-zero exit means it is broken.
+            if (r.exitCode > 0) {
+                auto errors = firstLine(r.stderrOutput);
+                return std::unexpected(errors.empty() ? line : errors);
+            }
+            return line;
         } catch (const std::system_error&) {
             return { };
         }
@@ -89,14 +98,10 @@ namespace {
         }
         try {
             auto r = Process(args, workingDir, env).wait({ .timeout = 30s });
-            std::string_view rest = r.stdoutOutput;
-            while (!rest.empty()) {
-                auto nl = rest.find('\n');
-                auto line = rest.substr(0, nl);
+            // splitLines drops the \r of Windows' CRLF output.
+            for (const auto& line : diagnostics::splitLines(r.stdoutOutput))
                 if (!line.empty())
                     found.insert(fs::path(line).filename().string());
-                rest = nl == std::string_view::npos ? std::string_view { } : rest.substr(nl + 1);
-            }
         } catch (const std::system_error&) { // NOLINT(bugprone-empty-catch)
             // kpsewhich unavailable: report every file as not found.
         }
@@ -110,7 +115,8 @@ namespace {
             return maketex::cli::findProgram(name);
         }
 
-        std::string programVersion(const fs::path& program, std::string_view flag) override
+        std::expected<std::string, std::string> programVersion(
+            const fs::path& program, std::string_view flag) override
         {
             return versionOf(program, flag);
         }
@@ -127,7 +133,7 @@ namespace {
 
         PackageLookup packageLookup(TexDistribution distro) override
         {
-            return distro == TexDistribution::TexLive ? tlmgrLookup(userCacheDir())
+            return distro == TexDistribution::TexLive ? tlmgrLookup(build::defaultCacheDir())
                                                       : PackageLookup { };
         }
 
@@ -273,7 +279,7 @@ namespace {
         else if (*pending)
             report.warn("tlmgr needs updating", "it refuses to install packages until it updates itself",
                 access == InstallCapability::Access::Direct ? "run: tlmgr update --self"
-                                                            : "run: sudo tlmgr update --self");
+                                                            : "run: " + asAdministrator("tlmgr update --self"));
         else
             report.ok("tlmgr", "up to date with its package repository");
     }
@@ -284,7 +290,8 @@ namespace {
         auto distro = TexDistribution::Unknown;
         if (auto kpsewhich = env.findProgram("kpsewhich")) {
             distro = env.detectDistribution();
-            report.ok(distributionName(distro), env.programVersion(*kpsewhich, "--version"));
+            auto version = env.programVersion(*kpsewhich, "--version");
+            report.ok(distributionName(distro), version ? *version : version.error());
             auto capability = env.installCapability(distro, interactive);
             switch (capability.access) {
             case InstallCapability::Access::Direct:
@@ -320,6 +327,18 @@ namespace {
             env.installPackages(plan.packages, capability.access, env.err());
     }
 
+    // A program on PATH that fails when run: a problem when this document
+    // needs it, a warning otherwise.
+    void reportBroken(Report& report, const std::string& name, const std::string& error, bool needed)
+    {
+        auto detail = error.empty() ? std::string("installed, but fails when run")
+                                    : std::format("installed, but fails when run: {}", error);
+        if (needed)
+            report.fail(name, detail);
+        else
+            report.warn(name, detail);
+    }
+
     void checkEngines(Report& report, IDoctorEnv& env,
         const std::optional<DocumentRequirements>& req, const EngineChoice& engine,
         TexDistribution distro, const PackageLookup& lookup)
@@ -331,7 +350,10 @@ namespace {
             bool needed = req && engine.kind == kind;
             if (auto path = env.findProgram(name)) {
                 ++engines;
-                report.ok(name, env.programVersion(*path, "--version"));
+                if (auto version = env.programVersion(*path, "--version"))
+                    report.ok(name, *version);
+                else
+                    reportBroken(report, name, version.error(), needed);
             } else if (needed) {
                 report.fail(name, "not installed — this document needs it",
                     installHint(name, distro, lookup));
@@ -355,7 +377,10 @@ namespace {
             bool needed = req && need != req->programs.end();
             if (auto path = env.findProgram(name)) {
                 auto version = env.programVersion(*path, tool.versionFlag);
-                report.ok(name, version.empty() ? std::format("for {}", tool.purpose) : version);
+                if (!version)
+                    reportBroken(report, name, version.error(), needed);
+                else
+                    report.ok(name, version->empty() ? std::format("for {}", tool.purpose) : *version);
             } else if (needed) {
                 report.fail(name, std::format("not installed — this document {}", need->second),
                     installHint(name, distro, lookup));

@@ -167,6 +167,7 @@ TEST(BuildHeuristicsPureTest, mergeContentFiltersPreservesBuiltInDefaults)
     const auto* auxRe = findFilter("aux");
     ASSERT_NE(auxRe, nullptr);
     EXPECT_TRUE(std::regex_search(R"(\@writefile{toc}{...})", *auxRe));
+    EXPECT_TRUE(std::regex_search(R"(\xdef \mintedoldcachechecksum{\detokenize{59C1:3}})", *auxRe));
     EXPECT_TRUE(std::regex_search(R"(\custom{foo})", *auxRe));
     EXPECT_TRUE(std::regex_search(R"(\extra{bar})", *auxRe));
     EXPECT_FALSE(std::regex_search(R"(\newlabel{sec:1})", *auxRe));

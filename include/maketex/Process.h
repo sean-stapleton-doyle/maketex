@@ -62,6 +62,9 @@ public:
     // times or before wait().
     void kill() noexcept;
 
+    // The operating system's id for the process (its pid).
+    int id() const noexcept;
+
 private:
     // The platform's handles (a pid and pipe fds on POSIX), defined in
     // ProcessPosix.cpp / ProcessWindows.cpp so no system header leaks here.

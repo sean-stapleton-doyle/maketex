@@ -107,6 +107,23 @@ TEST(TexSystemRootsPureTest, defaultCacheDirPrecedence)
     EXPECT_TRUE(defaultCacheDir(mapEnv({ })).empty());
 }
 
+TEST(TexSystemRootsPureTest, defaultCacheDirUsesLocalAppDataOnWindows)
+{
+    auto dir = defaultCacheDir(mapEnv({
+        { "LOCALAPPDATA", "/users/me/appdata/local" },
+        { "HOME", "/project/home" },
+    }));
+#ifdef _WIN32
+    EXPECT_EQ(dir, fs::path("/users/me/appdata/local") / "maketex");
+#else
+    // Only Windows reads LOCALAPPDATA.
+    EXPECT_EQ(dir, fs::path("/project/home/.cache/maketex"));
+#endif
+    // XDG_CACHE_HOME, when set, still wins everywhere.
+    EXPECT_EQ(defaultCacheDir(mapEnv({ { "XDG_CACHE_HOME", "/xdg" }, { "LOCALAPPDATA", "/local" } })),
+        fs::path("/xdg/maketex"));
+}
+
 TEST(TexSystemRootsPureTest, rootsCacheKeyTracksBinaryStampAndEnv)
 {
     const std::string base = rootsCacheKey("/usr/bin/kpsewhich", "100:200", mapEnv({ }));

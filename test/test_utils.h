@@ -8,6 +8,7 @@
 
 #include <SQLiteCpp/SQLiteCpp.h>
 
+#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -120,6 +121,35 @@ inline fs::path uniqueTempDir(const std::string& stem)
 // uniqueTempDir(stem), created now and removed on scope exit. Declare it
 // before anything that keeps files in it open: Windows cannot delete an
 // open file, so the directory must outlive them.
+// Sets (or, with nullopt, unsets) an environment variable for one scope,
+// restoring what was there before.
+class ScopedEnv {
+public:
+    ScopedEnv(const char* name, std::optional<std::string> value)
+        : m_name(name)
+    {
+        if (const char* old = std::getenv(name))
+            m_saved = old;
+        if (value)
+            setEnv(name, *value);
+        else
+            unsetEnv(name);
+    }
+    ScopedEnv(const ScopedEnv&) = delete;
+    ScopedEnv& operator=(const ScopedEnv&) = delete;
+    ~ScopedEnv()
+    {
+        if (m_saved)
+            setEnv(m_name, *m_saved);
+        else
+            unsetEnv(m_name);
+    }
+
+private:
+    const char* m_name;
+    std::optional<std::string> m_saved;
+};
+
 class ScopedTempDir {
 public:
     explicit ScopedTempDir(const std::string& stem)

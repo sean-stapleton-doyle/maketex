@@ -10,7 +10,7 @@ namespace maketex::build {
 
 namespace {
 
-    constexpr std::size_t kMultiPassScanLimit = 256 * 1024;
+    constexpr std::size_t kMultiPassScanLimit = std::size_t { 256 } * 1024;
 
     bool hasMultiPassSignals(std::string_view text)
     {
@@ -107,7 +107,9 @@ std::vector<std::pair<std::string, std::regex>> mergeContentFilters(
     // .aux when the user adds another .aux ignore pattern).
     std::map<std::string, std::string> combined {
         { "eps", R"(^%%CreationDate: )" },
-        { "aux", R"(^\\@writefile\{)" },
+        // minted 3's cache checksum only decides which old cache files to
+        // delete; its value settles a pass later and changes no output.
+        { "aux", R"(^\\@writefile\{|^\\xdef \\mintedoldcachechecksum\{)" },
     };
     for (const auto& [ext, pattern] : userFilters) {
         auto it = combined.find(ext);

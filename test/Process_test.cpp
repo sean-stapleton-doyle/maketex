@@ -63,6 +63,16 @@ TEST(Process, capturesBothStreams)
     EXPECT_EQ(r.stderrOutput, "err\n");
 }
 
+TEST(Process, idIsTheChildsOwnProcessId)
+{
+    Process p(child({ "pid" }));
+    auto id = p.id();
+    auto r = p.wait();
+    ASSERT_EQ(r.exitCode, 0) << r.stderrOutput;
+    EXPECT_GT(id, 0);
+    EXPECT_EQ(r.stdoutOutput, std::to_string(id) + "\n");
+}
+
 TEST(Process, argumentsArriveExactlyAsGiven)
 {
     // Windows passes one command line the child splits again: quoting

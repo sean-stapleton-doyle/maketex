@@ -40,7 +40,7 @@ protected:
                 + m_installed.string() + "'/\"$p\".sty; done ;;\n"
                                          "esac");
         m_cli->prependPath(m_tools->dir());
-        m_cli->setEnv("TEXINPUTS", m_installed.string() + ":");
+        m_cli->setEnv("TEXINPUTS", searchPathWith(m_installed));
 
         m_doc = project("doc");
         write(m_doc / "main.tex",
@@ -79,12 +79,19 @@ TEST_F(InstallMissingTest, noInstallMissingOnlySuggests)
     auto r = m_cli->run({ "--no-install-missing" }, m_doc);
     EXPECT_EQ(r.exitCode, 1);
     EXPECT_FALSE(tlmgrInstalled());
+#ifdef _WIN32
+    EXPECT_TRUE(contains(r.err, "hint: install it: tlmgr install maketexfakepkg")) << r.err;
+#else
     EXPECT_TRUE(contains(r.err, "sudo tlmgr install maketexfakepkg")) << r.err;
+#endif
 }
 
 TEST_F(InstallMissingTest, rootOwnedTreeWithoutTerminalLeavesItToTheUser)
 {
-    if (::geteuid() == 0)
+#ifdef _WIN32
+    GTEST_SKIP() << "Windows has no read-only directories to stand in for a root-owned tree";
+#endif
+    if (maketex::test_utils::runningAsRoot())
         GTEST_SKIP() << "root can write anywhere";
     fs::permissions(m_root / "tlpkg", fs::perms::owner_read | fs::perms::owner_exec);
 

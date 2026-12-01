@@ -16,7 +16,11 @@ protected:
         E2eTest::SetUp();
         if (IsSkipped())
             return;
-        if (::geteuid() == 0)
+#ifdef _WIN32
+        GTEST_SKIP() << "maketex never offers sudo on Windows: an unwritable TeX tree gets "
+                        "administrator-terminal advice instead";
+#endif
+        if (maketex::test_utils::runningAsRoot())
             GTEST_SKIP() << "root can write anywhere";
         m_root = m_sandbox / "texlive";
         fs::create_directories(m_root / "tlpkg");
@@ -35,7 +39,7 @@ protected:
                 + m_installed.string() + "/maketexfakepkg.sty' ;;\n"
                                          "esac");
         m_cli->prependPath(m_tools->dir());
-        m_cli->setEnv("TEXINPUTS", m_installed.string() + ":");
+        m_cli->setEnv("TEXINPUTS", searchPathWith(m_installed));
 
         m_doc = project("doc");
         write(m_doc / "main.tex",

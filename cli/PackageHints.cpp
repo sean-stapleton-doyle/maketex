@@ -1,6 +1,8 @@
 #include "PackageHints.h"
 
 #include "maketex/Process.h"
+#include "maketex/build/TexSystemRoots.h"
+#include "maketex/diagnostics/LogLines.h"
 
 #include <nlohmann/json.hpp>
 
@@ -132,6 +134,15 @@ std::optional<std::string> packageProviding(const std::string& file,
     return std::nullopt;
 }
 
+std::string asAdministrator(std::string_view command)
+{
+#ifdef _WIN32
+    return std::string(command);
+#else
+    return std::format("sudo {}", command);
+#endif
+}
+
 std::string installHint(const std::string& missing, TexDistribution distro,
     const PackageLookup& lookup)
 {
@@ -141,10 +152,11 @@ std::string installHint(const std::string& missing, TexDistribution distro,
 
     switch (distro) {
     case TexDistribution::TexLive: {
-        // BasicTeX and MacTeX install under a root-owned prefix.
+        // BasicTeX and MacTeX install under a root-owned prefix; a TeX Live
+        // installed for all Windows users needs an administrator terminal.
         auto package = packageProviding(missing, lookup);
         if (package)
-            return std::format("install it: sudo tlmgr install {}", *package);
+            return "install it: " + asAdministrator("tlmgr install " + *package);
         return std::format("find the package that provides it: "
                            "tlmgr search --global --file /{}",
             missing);
@@ -168,15 +180,6 @@ std::string installHint(const std::string& missing, TexDistribution distro,
     if (auto package = packageProviding(missing, { }))
         return std::format("install the TeX package `{}`", *package);
     return std::format("{} is not installed", missing);
-}
-
-fs::path userCacheDir()
-{
-    if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
-        return fs::path(xdg) / "maketex";
-    if (const char* home = std::getenv("HOME"); home && *home)
-        return fs::path(home) / ".cache" / "maketex";
-    return { };
 }
 
 PackageLookup tlmgrLookup(fs::path cacheDir)
@@ -223,14 +226,13 @@ PackageLookup tlmgrLookup(fs::path cacheDir)
             return std::nullopt;
         }
         std::optional<std::string> package;
-        std::string_view rest = *out;
-        while (!rest.empty() && !package) {
-            auto nl = rest.find('\n');
-            auto line = rest.substr(0, nl);
+        // splitLines drops the \r of tlmgr's CRLF output on Windows.
+        for (const auto& line : diagnostics::splitLines(*out)) {
             if (!line.empty() && line.back() == ':' && !line.starts_with("tlmgr")
-                && !line.starts_with(' ') && !line.starts_with('\t'))
-                package = std::string(line.substr(0, line.size() - 1));
-            rest = nl == std::string_view::npos ? std::string_view { } : rest.substr(nl + 1);
+                && !line.starts_with(' ') && !line.starts_with('\t')) {
+                package = line.substr(0, line.size() - 1);
+                break;
+            }
         }
         // tlmgr answered (it was reachable): remember the result either way,
         // so a program no package provides (pygmentize) costs one network
@@ -276,7 +278,7 @@ void addInstallHints(std::vector<Diagnostic>& diagnostics)
         if (!tex) {
             auto distro = detectDistribution();
             tex.emplace(distro,
-                distro == TexDistribution::TexLive ? tlmgrLookup(userCacheDir()) : PackageLookup { });
+                distro == TexDistribution::TexLive ? tlmgrLookup(build::defaultCacheDir()) : PackageLookup { });
         }
         d.hint = installHint(d.missingFile, tex->first, tex->second);
     }

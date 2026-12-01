@@ -189,6 +189,11 @@ Process::Process(Process&&) noexcept = default;
 Process& Process::operator=(Process&&) noexcept = default;
 Process::~Process() = default;
 
+int Process::id() const noexcept
+{
+    return m_impl ? static_cast<int>(m_impl->pid) : -1;
+}
+
 void Process::kill() noexcept
 {
     if (m_impl && m_impl->pid != -1)
