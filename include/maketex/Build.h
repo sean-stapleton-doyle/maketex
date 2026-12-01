@@ -140,6 +140,13 @@ struct BuildOptions {
     // stderr (see WaitLimits::maxOutputBytes), so a document printing
     // without end cannot exhaust memory. Unset keeps everything.
     std::optional<std::size_t> maxProcessOutputBytes;
+
+    // The directory a build must stay inside: a tenant's workspace on a
+    // server. When set, runBuild refuses, before starting anything, a
+    // document, output directory or symlink that leads outside it, and
+    // maketex's own reading of the source does not follow \input outside
+    // it. TeX itself is not confined by this: that is the sandbox's job.
+    std::optional<std::filesystem::path> projectRoot;
 };
 
 // The engine a build of options would use: options.engine when set, else

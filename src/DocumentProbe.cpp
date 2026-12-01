@@ -1,5 +1,7 @@
 #include "maketex/DocumentProbe.h"
 
+#include "maketex/build/Containment.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -266,7 +268,7 @@ MagicComments readMagicComments(const fs::path& texFile)
     return magic;
 }
 
-fs::path resolveRootDocument(const fs::path& texFile)
+fs::path resolveRootDocument(const fs::path& texFile, const std::optional<fs::path>& within)
 {
     fs::path current = texFile;
     std::set<fs::path> seen { fs::weakly_canonical(current) };
@@ -275,6 +277,8 @@ fs::path resolveRootDocument(const fs::path& texFile)
         std::error_code ec;
         if (!root || !fs::is_regular_file(*root, ec))
             return current;
+        if (within && !build::isWithin(*root, *within))
+            return current; // never follow a root out of the project
         if (!seen.insert(fs::weakly_canonical(*root)).second)
             return texFile; // a cycle names no real root
         current = *root;
@@ -295,7 +299,7 @@ std::vector<fs::path> findRootDocuments(const fs::path& dir)
     return roots;
 }
 
-EngineChoice detectEngine(const fs::path& texFile)
+EngineChoice detectEngine(const fs::path& texFile, const std::optional<fs::path>& within)
 {
     if (auto magic = readMagicComments(texFile); magic.program)
         return { .kind = *magic.program, .reason = magic.programComment };
@@ -306,7 +310,8 @@ EngineChoice detectEngine(const fs::path& texFile)
         fs::path included = texFile.parent_path() / trim(name);
         if (!included.has_extension())
             included += ".tex";
-        preamble += readPreamble(included);
+        if (!within || build::isWithin(included, *within))
+            preamble += readPreamble(included);
     }
     preamble = withoutEngineConditionals(preamble);
     std::set<std::string> packages;
@@ -378,20 +383,22 @@ namespace {
 
 } // namespace
 
-DocumentRequirements analyzeRequirements(const fs::path& texFile)
+DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::optional<fs::path>& within)
 {
     DocumentRequirements req;
-    req.engine = detectEngine(texFile);
+    req.engine = detectEngine(texFile, within);
 
     // The root plus the files it pulls in directly: chapters often hold
     // the \bibliography or \printindex.
     std::string text = readSource(texFile);
     for (auto command : { std::string_view { "\\input" }, std::string_view { "\\include" } }) {
-        for (const auto& name : argumentsOf(std::string(text), command)) {
+        // argumentsOf returns copies, made before the loop appends to text.
+        for (const auto& name : argumentsOf(text, command)) {
             fs::path child = texFile.parent_path() / trim(name);
             if (!child.has_extension())
                 child += ".tex";
-            text += readSource(child);
+            if (!within || build::isWithin(child, *within))
+                text += readSource(child);
         }
     }
 

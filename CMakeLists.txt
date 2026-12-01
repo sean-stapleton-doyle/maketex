@@ -218,6 +218,7 @@ add_library(maketex STATIC
     src/build/Environment.cpp
     src/build/JobName.cpp
     src/build/TexSystemRoots.cpp
+    src/build/Containment.cpp
     src/build/Fingerprint.cpp
     src/build/BuildHeuristics.cpp
     src/build/PreambleHooks.cpp

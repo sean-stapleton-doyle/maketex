@@ -29,6 +29,7 @@ std::string buildPreambleHooks(const std::filesystem::path& texFile,
     EngineKind engineKind,
     std::string_view engineProgram,
     bool shellEscape,
-    const ProcessRunner& runner = { });
+    const ProcessRunner& runner = { },
+    const std::optional<std::filesystem::path>& within = std::nullopt);
 
 } // namespace maketex::build
