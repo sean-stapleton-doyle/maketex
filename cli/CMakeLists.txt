@@ -31,6 +31,7 @@ target_link_libraries(maketex_cli_core PUBLIC
     ftxui::component
     nlohmann_json::nlohmann_json
 )
+target_link_libraries(maketex_cli_core PRIVATE efsw)
 
 target_link_libraries(maketex_cli_core PRIVATE maketex_build_settings)
 

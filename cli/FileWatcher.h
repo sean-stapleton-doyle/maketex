@@ -56,10 +56,11 @@ public:
     virtual void nudge() = 0;
 };
 
-// Watches a fixed set of files for mtime/size/existence changes using native
-// OS file notifications (kqueue on macOS, inotify on Linux; polling alone
-// elsewhere, Windows included) with a periodic stat fallback so save-to-rebuild latency is near-instant while remaining
-// reliable on network filesystems or large watch sets.
+// Watches a fixed set of files for mtime/size/existence changes. Native OS
+// file events (through efsw: FSEvents on macOS, inotify on Linux,
+// ReadDirectoryChangesW on Windows) wake it as soon as a file is saved; a
+// periodic stat fallback keeps it reliable on network filesystems, large
+// watch sets, and anywhere events do not arrive.
 class FileWatcher : public IFileWatcher {
 public:
     using Entry = FileWatcherEntry;
@@ -94,7 +95,7 @@ private:
     bool sleepFor(std::chrono::milliseconds duration, std::stop_token& stopToken);
 
     // Signals an active native event waiter (if any) to wake immediately.
-    void wakeNativeLocked() noexcept;
+    void wakeNativeLocked();
 
     std::chrono::milliseconds m_pollInterval;
     std::chrono::milliseconds m_quietPeriod;
@@ -104,7 +105,8 @@ private:
     mutable std::mutex m_mutex;
     std::condition_variable m_wake;
     bool m_nudged = false;
-    int m_wakeWriteFd = -1;
+    // Wakes the native waiter of the waitForChange in progress, if any.
+    std::function<void()> m_wakeNative;
 };
 
 } // namespace maketex::cli
