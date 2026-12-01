@@ -9,6 +9,8 @@
 
 #include "maketex/Process.h"
 
+#include "maketex/BoundedOutput.h"
+
 #include "maketex/build/TexSystemRoots.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -386,12 +388,14 @@ ProcessResult Process::wait(const WaitLimits& limits)
     std::mutex mutex;
     std::condition_variable drained;
     int open = 2;
-    auto drain = [&](HANDLE pipe, std::string& out) {
+    BoundedOutput stdoutKept(limits.maxOutputBytes);
+    BoundedOutput stderrKept(limits.maxOutputBytes);
+    auto drain = [&](HANDLE pipe, BoundedOutput& out) {
         std::array<char, 65536> buf;
         DWORD n = 0;
         // Fails with ERROR_BROKEN_PIPE once every writer has closed.
         while (::ReadFile(pipe, buf.data(), static_cast<DWORD>(buf.size()), &n, nullptr) && n > 0)
-            out.append(buf.data(), n);
+            out.append({ buf.data(), n });
         std::lock_guard lock(mutex);
         --open;
         drained.notify_all();
@@ -404,8 +408,8 @@ ProcessResult Process::wait(const WaitLimits& limits)
     constexpr auto kSlice = std::chrono::milliseconds(100);
 
     {
-        std::jthread outReader(drain, self.stdoutRead.get(), std::ref(result.stdoutOutput));
-        std::jthread errReader(drain, self.stderrRead.get(), std::ref(result.stderrOutput));
+        std::jthread outReader(drain, self.stdoutRead.get(), std::ref(stdoutKept));
+        std::jthread errReader(drain, self.stderrRead.get(), std::ref(stderrKept));
         // Declared after the readers, so it runs before they are joined:
         // whatever ends this scope, a killed tree lets the pipes reach EOF.
         struct EndTreeOnUnwind {
@@ -440,6 +444,10 @@ ProcessResult Process::wait(const WaitLimits& limits)
     }
     self.stdoutRead.reset();
     self.stderrRead.reset();
+    // The readers have been joined: the buffers are ours alone.
+    result.outputTruncated = stdoutKept.truncated() || stderrKept.truncated();
+    result.stdoutOutput = stdoutKept.take();
+    result.stderrOutput = stderrKept.take();
 
     ::WaitForSingleObject(self.process.get(), INFINITE);
     DWORD code = 0;

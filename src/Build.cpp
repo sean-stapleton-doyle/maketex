@@ -274,18 +274,22 @@ EngineChoice chooseEngine(const BuildOptions& options)
 BuildResult runBuild(const BuildOptions& options)
 {
     SystemBuildAttempts attempts;
-    if (options.inheritEnvironment)
+    if (options.inheritEnvironment && !options.maxProcessOutputBytes)
         return build::runBuild(options, attempts);
 
-    // Every launch site builds its own spec; marking each one here keeps
+    // Every launch site builds its own spec; applying the policy here keeps
     // them all covered, the runner a caller supplied included.
-    auto clean = options;
-    clean.processRunner = [inner = options.processRunner](const ProcessLaunchSpec& spec) {
-        auto isolated = spec;
-        isolated.inheritEnvironment = false;
-        return inner ? inner(isolated) : runSystemProcess(isolated);
+    auto policed = options;
+    policed.processRunner = [inner = options.processRunner,
+                                inherit = options.inheritEnvironment,
+                                maxOutput = options.maxProcessOutputBytes](const ProcessLaunchSpec& spec) {
+        auto applied = spec;
+        applied.inheritEnvironment = applied.inheritEnvironment && inherit;
+        if (maxOutput)
+            applied.limits.maxOutputBytes = maxOutput;
+        return inner ? inner(applied) : runSystemProcess(applied);
     };
-    return build::runBuild(clean, attempts);
+    return build::runBuild(policed, attempts);
 }
 
 } // namespace maketex

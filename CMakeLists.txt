@@ -176,6 +176,7 @@ add_library(maketex STATIC
     src/PathCodec.cpp
     $<IF:$<BOOL:${WIN32}>,src/ProcessWindows.cpp,src/ProcessPosix.cpp>
     src/ProcessRunner.cpp
+    src/BoundedOutput.cpp
     src/EngineBase.cpp
     src/ToolContext.cpp
     src/ToolFactory.cpp
