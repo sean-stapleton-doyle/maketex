@@ -1,7 +1,7 @@
 #include "maketex/tools/InputLocator.h"
 
 #include "maketex/PathList.h"
-#include "maketex/Process.h"
+#include "maketex/ProcessRunner.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -41,7 +41,8 @@ std::vector<std::pair<std::string, std::string>> toolSearchEnv(
 std::optional<fs::path> locateToolInput(std::string_view name,
     std::string_view extension,
     const EngineInvocation& inv,
-    std::optional<std::string_view> kpsewhichFormat)
+    std::optional<std::string_view> kpsewhichFormat,
+    const ProcessRunner& runner)
 {
     fs::path file { name };
     if (file.empty())
@@ -61,13 +62,16 @@ std::optional<fs::path> locateToolInput(std::string_view name,
         return std::nullopt;
 
     try {
-        std::vector<std::string> args {
-            "kpsewhich",
-            "-format=" + std::string(*kpsewhichFormat),
-            file.string(),
+        ProcessLaunchSpec spec {
+            .argv = {
+                "kpsewhich",
+                "-format=" + std::string(*kpsewhichFormat),
+                file.string(),
+            },
+            .workingDir = inv.outputDir,
+            .extraEnv = toolSearchEnv(inv.texFile.parent_path(), inv.extraEnv),
         };
-        auto env = toolSearchEnv(inv.texFile.parent_path(), inv.extraEnv);
-        auto result = Process(args, inv.outputDir, env).wait();
+        auto result = runner ? runner(spec) : runSystemProcess(spec);
         auto found = result.stdoutOutput;
         while (!found.empty() && (found.back() == '\n' || found.back() == '\r'))
             found.pop_back();

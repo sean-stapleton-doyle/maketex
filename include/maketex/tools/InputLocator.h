@@ -1,6 +1,7 @@
 #pragma once
 
 #include "maketex/EngineInvocation.h"
+#include "maketex/ProcessRunner.h"
 
 #include <filesystem>
 #include <optional>
@@ -26,10 +27,12 @@ std::vector<std::pair<std::string, std::string>> toolSearchEnv(
 // e.g. "refs" or "refs.bib"), adding `extension` when name has none. Looks
 // beside the document, then in the output directory, then — when
 // `kpsewhichFormat` is set — asks kpsewhich under toolSearchEnv, which
-// covers BIBINPUTS and the TeX tree. Returns nullopt when not found.
+// covers BIBINPUTS and the TeX tree, running it through runner (empty:
+// spawn directly). Returns nullopt when not found.
 std::optional<std::filesystem::path> locateToolInput(std::string_view name,
     std::string_view extension,
     const EngineInvocation& inv,
-    std::optional<std::string_view> kpsewhichFormat);
+    std::optional<std::string_view> kpsewhichFormat,
+    const ProcessRunner& runner = { });
 
 } // namespace maketex

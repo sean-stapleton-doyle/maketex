@@ -33,15 +33,15 @@ std::string_view engineKindName(EngineKind kind)
 }
 
 std::unique_ptr<EngineBase> createEngine(EngineKind kind,
-    EngineArguments arguments)
+    EngineArguments arguments, ProcessRunner runner)
 {
     switch (kind) {
     case EngineKind::PdfLaTeX:
-        return std::make_unique<PdfLatexEngine>(std::move(arguments));
+        return std::make_unique<PdfLatexEngine>(std::move(arguments), std::move(runner));
     case EngineKind::XeLaTeX:
-        return std::make_unique<XeLatexEngine>(std::move(arguments));
+        return std::make_unique<XeLatexEngine>(std::move(arguments), std::move(runner));
     case EngineKind::LuaLaTeX:
-        return std::make_unique<LuaLatexEngine>(std::move(arguments));
+        return std::make_unique<LuaLatexEngine>(std::move(arguments), std::move(runner));
     }
     std::unreachable();
 }

@@ -25,7 +25,8 @@ std::optional<EngineKind> parseEngineKind(std::string_view name);
 std::string_view engineKindName(EngineKind kind);
 
 // Constructs the engine for kind. Total: every EngineKind yields an engine.
+// The engine runs through runner (empty: spawn directly).
 std::unique_ptr<EngineBase> createEngine(EngineKind kind,
-    EngineArguments arguments = { });
+    EngineArguments arguments = { }, ProcessRunner runner = { });
 
 } // namespace maketex

@@ -133,7 +133,8 @@ ToolContext BuildDriver::makeToolContext() const
                 return AuxRecord { };
             return AuxParser { }.parse(auxFile).value_or(AuxRecord { });
         },
-        [flsFile, flsParser] { return flsParser.parse(flsFile).value_or(FlsRecord { }); });
+        [flsFile, flsParser] { return flsParser.parse(flsFile).value_or(FlsRecord { }); },
+        m_processRunner);
 }
 
 // ── BuildDriver::updateGraphFromFls ───────────────────────────────────────────

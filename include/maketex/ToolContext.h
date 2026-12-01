@@ -1,5 +1,7 @@
 #pragma once
 
+#include "maketex/ProcessRunner.h"
+
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -26,13 +28,16 @@ public:
     ToolContext(const EngineInvocation& inv,
         LogSource logSource,
         AuxSource auxSource,
-        FlsSource flsSource);
+        FlsSource flsSource,
+        ProcessRunner runner = { });
     ~ToolContext();
 
     ToolContext(const ToolContext&) = delete;
     ToolContext& operator=(const ToolContext&) = delete;
 
     const EngineInvocation& inv() const { return m_inv; }
+    // Runs programs a tool's hooks start, such as kpsewhich lookups.
+    const ProcessRunner& runner() const { return m_runner; }
     const LogRecord& log() const;
     const AuxRecord& aux() const;
     const FlsRecord& fls() const;
@@ -45,6 +50,7 @@ private:
     LogSource m_logSource;
     AuxSource m_auxSource;
     FlsSource m_flsSource;
+    ProcessRunner m_runner;
     mutable std::unique_ptr<LogRecord> m_log;
     mutable std::unique_ptr<AuxRecord> m_aux;
     mutable std::unique_ptr<FlsRecord> m_fls;
