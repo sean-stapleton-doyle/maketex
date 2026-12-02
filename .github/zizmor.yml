@@ -12,6 +12,12 @@ rules:
   cache-poisoning:
     ignore:
       - release.yml
+  # Suggests `uses: $/...` for the local reusable workflow call. GitHub
+  # documents `./` for that; release.yml keeps it until `$/` is documented
+  # for reusable workflows, since this call only runs on release tags.
+  self-repository:
+    ignore:
+      - release.yml
   # Informational only (gh release vs softprops/action-gh-release).
   superfluous-actions:
     disable: true
