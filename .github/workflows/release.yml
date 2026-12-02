@@ -439,6 +439,56 @@ jobs:
           installers-regex: '-windows-(x86_64|arm64)\.zip$'
           token: ${{ secrets.WINGET_TOKEN }}
 
+  # Uploads the .deb and .rpm packages to Cloudsmith's free open-source
+  # hosting, which serves them as signed apt and dnf/yum repositories, so
+  # `apt install maketex` and `dnf install maketex` work after a one-time
+  # setup line (README). "any-distro/any-version": the packages hold one
+  # static binary and depend on nothing distribution-specific.
+  publish-cloudsmith:
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    env:
+      CLOUDSMITH_REPOSITORY: ${{ vars.CLOUDSMITH_REPOSITORY || 'sean-stapleton-doyle/maketex' }}
+    steps:
+      - name: Check Cloudsmith API key
+        id: cloudsmith_check
+        env:
+          HAS_KEY: ${{ secrets.CLOUDSMITH_API_KEY != '' }}
+        run: |
+          echo "enabled=${HAS_KEY}" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::CLOUDSMITH_API_KEY secret is not set; skipping the upload to Cloudsmith."
+          fi
+
+      - name: Download .deb and .rpm packages from the release
+        if: steps.cloudsmith_check.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --dir dist --pattern '*.deb' --pattern '*.rpm'
+          ls -lh dist
+
+      - name: Install Cloudsmith CLI
+        if: steps.cloudsmith_check.outputs.enabled == 'true'
+        uses: cloudsmith-io/cloudsmith-cli-action@43ad6309c0e532af72d816fb256fa2f3161f765a # v3.3.1
+        with:
+          api-key: ${{ secrets.CLOUDSMITH_API_KEY }}
+
+      # --republish replaces a package already uploaded for this version, so
+      # re-running a release job is safe.
+      - name: Push packages
+        if: steps.cloudsmith_check.outputs.enabled == 'true'
+        run: |
+          for f in dist/*.deb; do
+            cloudsmith push deb "${CLOUDSMITH_REPOSITORY}/any-distro/any-version" "$f" --republish
+          done
+          for f in dist/*.rpm; do
+            cloudsmith push rpm "${CLOUDSMITH_REPOSITORY}/any-distro/any-version" "$f" --republish
+          done
+
   publish-aur:
     needs: publish
     if: startsWith(github.ref, 'refs/tags/v')

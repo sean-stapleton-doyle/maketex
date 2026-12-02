@@ -32,6 +32,22 @@ brew install sean-stapleton-doyle/tap/maketex
 curl -fsSL https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.sh | sh
 ```
 
+On Debian or Ubuntu, add the maketex apt repository once, then install:
+
+```sh
+curl -1sLf 'https://dl.cloudsmith.io/public/sean-stapleton-doyle/maketex/setup.deb.sh' | sudo -E bash
+sudo apt install maketex
+```
+
+On Fedora, RHEL, or another dnf/yum system:
+
+```sh
+curl -1sLf 'https://dl.cloudsmith.io/public/sean-stapleton-doyle/maketex/setup.rpm.sh' | sudo -E bash
+sudo dnf install maketex
+```
+
+Package repository hosting is graciously provided by [Cloudsmith](https://cloudsmith.com).
+
 On Windows 10 or 11 (x64 or ARM64), with Scoop or WinGet:
 
 ```powershell

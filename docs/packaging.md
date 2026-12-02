@@ -1,6 +1,6 @@
 # Packaging & Distribution
 
-Pushing a `v*` tag triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml). It builds release tarballs for `macos-arm64`, `macos-x86_64`, `linux-x86_64`, and `linux-arm64`, zips for `windows-x86_64` and `windows-arm64`, packages `.deb` (Debian/Ubuntu) and `.rpm` (Fedora/RHEL) via [nFPM](../packaging/nfpm/nfpm.yaml), writes `SHA256SUMS.txt`, and renders the Homebrew, AUR, Scoop, and WinGet packages.
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml). It builds release tarballs for `macos-arm64`, `macos-x86_64`, `linux-x86_64`, and `linux-arm64`, zips for `windows-x86_64` and `windows-arm64`, packages `.deb` (Debian/Ubuntu) and `.rpm` (Fedora/RHEL) via [nFPM](../packaging/nfpm/nfpm.yaml), writes `SHA256SUMS.txt`, uploads the `.deb` and `.rpm` packages to Cloudsmith's apt and dnf repositories, and renders the Homebrew, AUR, Scoop, and WinGet packages.
 
 ## Debian / Ubuntu (`.deb`) & Fedora (`.rpm`)
 
@@ -12,6 +12,25 @@ sudo apt install ./maketex_<version>_amd64.deb
 
 # Fedora / RHEL
 sudo dnf install ./maketex-<version>-1.x86_64.rpm
+```
+
+## apt and dnf repositories (Cloudsmith)
+
+[Cloudsmith](https://cloudsmith.com) hosts the packages as signed apt and dnf/yum repositories, free under its [open-source hosting policy](https://docs.cloudsmith.com/resources/open-source-hosting-policy). The policy asks for a public repository, an open-source licence, and credit to Cloudsmith as the host, which the README's install section gives.
+
+1. Create a Cloudsmith account and a **public, open-source** repository named `maketex`.
+2. In Cloudsmith, copy your API key and add it to `maketex` as Actions secret `CLOUDSMITH_API_KEY`.
+3. If your Cloudsmith workspace isn't `sean-stapleton-doyle`, set Actions variable `CLOUDSMITH_REPOSITORY` to `<workspace>/maketex`, and change the setup URLs in the README to match.
+4. Push a tag. The `publish-cloudsmith` job downloads the release's `.deb` and `.rpm` files and pushes them as `any-distro/any-version`. Until the secret is set, the job is skipped with a notice.
+
+To upload an existing release by hand:
+
+```sh
+pip install cloudsmith-cli
+export CLOUDSMITH_API_KEY=...
+gh release download v1.3.0 --pattern '*.deb' --pattern '*.rpm'
+for f in *.deb; do cloudsmith push deb sean-stapleton-doyle/maketex/any-distro/any-version "$f"; done
+for f in *.rpm; do cloudsmith push rpm sean-stapleton-doyle/maketex/any-distro/any-version "$f"; done
 ```
 
 ## Homebrew tap setup
