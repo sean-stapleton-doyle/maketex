@@ -24,22 +24,52 @@ A fast, zero-config C++ replacement for `latexmk`. Run `maketex` in any LaTeX fo
 
 ## Install
 
-```sh
-# Homebrew (macOS & Linux)
-brew install sean-stapleton-doyle/tap/maketex
+| Platform | Command |
+|---|---|
+| macOS | `brew install sean-stapleton-doyle/tap/maketex` |
+| Debian, Ubuntu | `sudo apt install maketex`, after adding the repository (below) |
+| Fedora, RHEL | `sudo dnf install maketex`, after adding the repository (below) |
+| Windows | `irm https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.ps1 \| iex` |
 
-# Shell installer (macOS & Linux)
+maketex drives your TeX installation, so you also need [TeX Live](https://tug.org/texlive/), [MacTeX](https://tug.org/mactex/), or [MiKTeX](https://miktex.org/). Expand your platform below for details.
+
+<details>
+<summary><b>macOS</b>: Homebrew or the shell installer</summary>
+
+Apple silicon and Intel Macs are both supported.
+
+```sh
+brew install sean-stapleton-doyle/tap/maketex
+```
+
+Without Homebrew, the shell installer puts `maketex` in `~/.local/bin`:
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.sh | sh
 ```
 
-On Debian or Ubuntu, add the maketex apt repository once, then install:
+</details>
+
+<details>
+<summary><b>Debian and Ubuntu</b>: apt</summary>
+
+Add the maketex apt repository once, then install as usual:
 
 ```sh
 curl -1sLf 'https://dl.cloudsmith.io/public/seanstapletondoyle/maketex/setup.deb.sh' | sudo -E bash
 sudo apt install maketex
 ```
 
-On Fedora, RHEL, or another dnf/yum system:
+`sudo apt upgrade` picks up new releases from then on. Packages are built for `amd64` and `arm64`.
+
+The current build needs glibc 2.38 or newer: Ubuntu 24.04 or Debian 13 and later.
+
+</details>
+
+<details>
+<summary><b>Fedora and RHEL</b>: dnf</summary>
+
+Add the maketex dnf repository once, then install as usual:
 
 ```sh
 curl -1sLf 'https://dl.cloudsmith.io/public/seanstapletondoyle/maketex/setup.rpm.sh' | sudo -E bash
@@ -48,18 +78,31 @@ sudo sed -i '/^sslcacert=/d' /etc/yum.repos.d/seanstapletondoyle-maketex.repo
 sudo dnf install maketex
 ```
 
-Package repository hosting is graciously provided by [Cloudsmith](https://cloudsmith.com).
+`sudo dnf upgrade` picks up new releases from then on. Packages are built for `x86_64` and `aarch64`.
 
-On Windows 10 or 11 (x64 or ARM64), with Scoop or WinGet:
+The current build needs glibc 2.38 or newer: Fedora 39 and later. RHEL 9 and its rebuilds are too old for now.
 
-```powershell
-scoop bucket add maketex https://github.com/sean-stapleton-doyle/scoop-bucket
-scoop install maketex
+</details>
 
-winget install SeanStapletonDoyle.maketex
+<details>
+<summary><b>Other Linux</b>: Homebrew, the shell installer, or a tarball</summary>
+
+```sh
+# Homebrew on Linux
+brew install sean-stapleton-doyle/tap/maketex
+
+# Or the shell installer, into ~/.local/bin (--prefix <dir> to change)
+curl -fsSL https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.sh | sh
 ```
 
-Or with the PowerShell installer:
+The shell installer and the tarballs need glibc 2.38 or newer.
+
+</details>
+
+<details>
+<summary><b>Windows</b>: PowerShell installer</summary>
+
+Windows 10 and 11, on x64 or ARM64. In PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.ps1 | iex
@@ -67,9 +110,40 @@ irm https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/
 
 This installs `maketex.exe` to `%LOCALAPPDATA%\Programs\maketex\bin` and adds that folder to your user `PATH`.
 
-Prebuilt `.deb`, `.rpm`, `.tar.gz`, and Windows `.zip` packages are on [GitHub Releases](https://github.com/sean-stapleton-doyle/maketex/releases).
+</details>
 
-To upgrade a shell-installer, PowerShell-installer or manual install, run `maketex update`. Homebrew, Scoop, WinGet, `.deb`, `.rpm`, and AUR installs upgrade through their package manager; `maketex update` tells you which command to use.
+<details>
+<summary><b>Manual download</b></summary>
+
+Every [release](https://github.com/sean-stapleton-doyle/maketex/releases) has:
+
+| File | For |
+|---|---|
+| `maketex-<version>-macos-{arm64,x86_64}.tar.gz` | macOS |
+| `maketex-<version>-linux-{x86_64,arm64}.tar.gz` | Linux |
+| `maketex_<version>-1_{amd64,arm64}.deb` | Debian, Ubuntu |
+| `maketex-<version>-1.{x86_64,aarch64}.rpm` | Fedora, RHEL |
+| `maketex-<version>-windows-{x86_64,arm64}.zip` | Windows |
+| `SHA256SUMS.txt` | Checksums for all of the above |
+
+Each archive holds `bin/maketex` (`bin\maketex.exe` on Windows), the licence and this README.
+
+</details>
+
+<details>
+<summary><b>Upgrading</b></summary>
+
+If you installed with the shell installer, the PowerShell installer or a manual download, run:
+
+```sh
+maketex update
+```
+
+Homebrew, apt and dnf installs upgrade through their package manager. `maketex update` recognises them and tells you which command to run.
+
+</details>
+
+Package repository hosting is graciously provided by [Cloudsmith](https://cloudsmith.com).
 
 ### Building from source
 
