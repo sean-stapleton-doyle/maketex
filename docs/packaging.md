@@ -1,6 +1,6 @@
 # Packaging & Distribution
 
-Pushing a `v*` tag triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml). It builds release tarballs for `macos-arm64`, `macos-x86_64`, `linux-x86_64`, and `linux-arm64`, packages `.deb` (Debian/Ubuntu) and `.rpm` (Fedora/RHEL) via [nFPM](../packaging/nfpm/nfpm.yaml), writes `SHA256SUMS.txt`, and renders the Homebrew and AUR packages.
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml). It builds release tarballs for `macos-arm64`, `macos-x86_64`, `linux-x86_64`, and `linux-arm64`, zips for `windows-x86_64` and `windows-arm64`, packages `.deb` (Debian/Ubuntu) and `.rpm` (Fedora/RHEL) via [nFPM](../packaging/nfpm/nfpm.yaml), writes `SHA256SUMS.txt`, and renders the Homebrew, AUR, Scoop, and WinGet packages.
 
 ## Debian / Ubuntu (`.deb`) & Fedora (`.rpm`)
 
@@ -40,6 +40,41 @@ Manual render for an existing release:
 curl -fsSLO https://github.com/sean-stapleton-doyle/maketex/releases/download/v0.2.2/SHA256SUMS.txt
 ./packaging/aur/render-aur.sh 0.2.2 SHA256SUMS.txt /tmp/maketex-bin
 ```
+
+## Scoop bucket setup
+
+1. Create a public repo named `sean-stapleton-doyle/scoop-bucket`.
+2. Create a Fine-Grained PAT for that repo with **Contents: Read and write**.
+3. Add it to `maketex` as Actions secret `SCOOP_BUCKET_TOKEN`.
+4. Push a tag. CI writes `bucket/maketex.json` in the bucket repo.
+
+Users then run `scoop bucket add maketex https://github.com/sean-stapleton-doyle/scoop-bucket` once, and `scoop install maketex`. The manifest also carries `checkver` and `autoupdate`, so it can later be proposed to Scoop's community `extras` bucket, which would make the `bucket add` step unnecessary.
+
+Manual render for an existing release:
+
+```sh
+curl -fsSLO https://github.com/sean-stapleton-doyle/maketex/releases/download/v1.3.0/SHA256SUMS.txt
+./packaging/scoop/render-manifest.sh 1.3.0 SHA256SUMS.txt > maketex.json
+```
+
+## WinGet setup
+
+WinGet installs from [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), where every version is a pull request that Microsoft's bots and moderators review. The package identifier is `SeanStapletonDoyle.maketex`.
+
+The first version is submitted by hand, because the release job only updates a package that already exists:
+
+1. Render the manifests for the current release:
+
+   ```sh
+   curl -fsSLO https://github.com/sean-stapleton-doyle/maketex/releases/download/v1.3.0/SHA256SUMS.txt
+   ./packaging/winget/render-manifests.sh 1.3.0 SHA256SUMS.txt out
+   ```
+
+   (Every release run also uploads them as the `winget-manifests` artifact.)
+2. Fork `microsoft/winget-pkgs` under your account, copy `out/manifests/s/SeanStapletonDoyle/maketex/1.3.0/` into the fork at the same path, and open a pull request. Optionally check them first on Windows with `winget validate --manifest <dir>`.
+3. Once it merges, create a **classic** PAT with the `public_repo` scope (winget-releaser forks and opens PRs, which fine-grained tokens can't do on a repo you don't own) and add it to `maketex` as Actions secret `WINGET_TOKEN`.
+
+From then on, each tag opens the update PR on `winget-pkgs` automatically. It still waits for Microsoft's review, usually a day or two, before `winget upgrade` sees it.
 
 ## Shell installer
 
