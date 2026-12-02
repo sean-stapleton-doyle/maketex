@@ -9,6 +9,7 @@
 #include "maketex/build/BuildAttempts.h"
 #include "maketex/build/BuildHeuristics.h"
 #include "maketex/build/BuildLock.h"
+#include "maketex/build/Containment.h"
 #include "maketex/build/EngineMemory.h"
 #include "maketex/build/Environment.h"
 #include "maketex/build/Fingerprint.h"
@@ -121,15 +122,15 @@ namespace {
         BuildDriver::Config driverConfig {
             .maxPasses = options.maxPasses,
             .tools = std::move(toolPtrs),
-            .ignorePrefixes = texSystemRoots(),
+            .ignorePrefixes = texSystemRootsFor(options),
             .observer = options.observer,
             .processLimits = WaitLimits {
                 .timeout = options.processTimeout,
                 .stop = options.stopToken,
             },
             .diagnosticPolicy = options.diagnosticPolicy,
-            .preambleProvider = [texFile = options.texFile, outDir, engineKind, prog = engineArguments.program, shellEscape = options.shellEscape, runner = options.processRunner] {
-                return build::buildPreambleHooks(texFile, outDir, engineKind, prog, shellEscape, runner);
+            .preambleProvider = [texFile = options.texFile, outDir, engineKind, prog = engineArguments.program, shellEscape = options.shellEscape, runner = options.processRunner, within = options.projectRoot] {
+                return build::buildPreambleHooks(texFile, outDir, engineKind, prog, shellEscape, runner, within);
             },
             .draftFirstPass = modes.draftFirstPass,
             .xelatexXdvSplit = modes.xelatexXdvSplit,
@@ -268,13 +269,43 @@ EngineChoice chooseEngine(const BuildOptions& options)
 {
     if (options.engine)
         return { .kind = *options.engine, .reason = "" };
-    return detectEngine(options.texFile);
+    return detectEngine(options.texFile, options.projectRoot);
 }
 
 BuildResult runBuild(const BuildOptions& options)
 {
+    if (options.projectRoot) {
+        auto problem = build::checkContainment(
+            *options.projectRoot, options.texFile, options.resolvedOutputDir());
+        if (problem) {
+            BuildResult refused;
+            refused.success = false;
+            refused.lastError = *problem;
+            refused.diagnostics.push_back(Diagnostic {
+                .severity = Diagnostic::Severity::Error,
+                .message = *problem,
+            });
+            return refused;
+        }
+    }
+
     SystemBuildAttempts attempts;
-    return build::runBuild(options, attempts);
+    if (options.inheritEnvironment && !options.maxProcessOutputBytes)
+        return build::runBuild(options, attempts);
+
+    // Every launch site builds its own spec; applying the policy here keeps
+    // them all covered, the runner a caller supplied included.
+    auto policed = options;
+    policed.processRunner = [inner = options.processRunner,
+                                inherit = options.inheritEnvironment,
+                                maxOutput = options.maxProcessOutputBytes](const ProcessLaunchSpec& spec) {
+        auto applied = spec;
+        applied.inheritEnvironment = applied.inheritEnvironment && inherit;
+        if (maxOutput)
+            applied.limits.maxOutputBytes = maxOutput;
+        return inner ? inner(applied) : runSystemProcess(applied);
+    };
+    return build::runBuild(policed, attempts);
 }
 
 } // namespace maketex

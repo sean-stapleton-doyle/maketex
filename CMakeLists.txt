@@ -176,6 +176,7 @@ add_library(maketex STATIC
     src/PathCodec.cpp
     $<IF:$<BOOL:${WIN32}>,src/ProcessWindows.cpp,src/ProcessPosix.cpp>
     src/ProcessRunner.cpp
+    src/BoundedOutput.cpp
     src/EngineBase.cpp
     src/ToolContext.cpp
     src/ToolFactory.cpp
@@ -217,6 +218,7 @@ add_library(maketex STATIC
     src/build/Environment.cpp
     src/build/JobName.cpp
     src/build/TexSystemRoots.cpp
+    src/build/Containment.cpp
     src/build/Fingerprint.cpp
     src/build/BuildHeuristics.cpp
     src/build/PreambleHooks.cpp

@@ -177,7 +177,10 @@ std::string preparePreambleFormat(const BuildOptions& options,
 
     auto computeKey = [&] {
         auto digests = collectPreambleInputDigests(
-            options.texFile.parent_path(), fmtFls, preambleTex, hasher, systemRoots);
+            options.texFile.parent_path(), fmtFls, preambleTex, hasher,
+            systemRoots                  ? systemRoots
+                : options.texSystemRoots ? std::optional<std::span<const fs::path>>(*options.texSystemRoots)
+                                         : std::nullopt);
         auto material = preambleCacheMaterial(engineArguments.program, options.shellEscape,
             engineArguments.extraOptions, extraEnv, *preambleText, digests);
         return hexDigest(hasher.hashBytes(material));

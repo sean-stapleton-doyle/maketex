@@ -132,6 +132,21 @@ not deadlock on a full pipe) while discarding excess bytes and setting a
   API responses must return `Diagnostic::file` (project-relative) and **never**
   expose `Diagnostic::sourcePath` or absolute host paths in `BuildResult::published`.
 
+**Not covered by `projectRoot`: files maketex itself opens because of what
+the sandbox wrote.** The sandbox confines TeX, but the maketex process
+reads files outside it at paths a document controls:
+
+- it hashes every input and output listed in the `.fls`, and the `.bib`
+  files named in the `.aux` (bibtex, biber and bib2gls inputs);
+- the `.fls` and `.aux` are written inside the sandbox, so a document can
+  forge them (`\openout` to `main.fls`) to name `/etc/shadow`, `/dev/zero`
+  or a FIFO.
+
+Only hashes are stored, so no content leaks, but the server can be made to
+hang or burn CPU. Phase 2 closes this: the sandbox runner already has to
+map sandbox paths (`/work/...`) back to host paths, and that mapping is the
+one place to refuse anything outside the workspace or the TeX tree.
+
 ---
 
 ## Sandboxing Strategy
@@ -368,8 +383,13 @@ suite verifying that malicious `.tex` fixtures are blocked cleanly:
 1. **Phase 1 — Core seams (`maketex` repo)**: `POSIX_SPAWN_SETPGROUP`,
    `WaitLimits::maxOutputBytes`, `inheritEnv`/`baseEnv`, `ProcessRunner` hook,
    `projectRoot` containment, and optional `texSystemRoots` override.
+   Built as `BuildOptions::processRunner`, `inheritEnvironment`,
+   `maxProcessOutputBytes` and `projectRoot`, and process groups on POSIX
+   (Windows job objects already end the whole tree).
 2. **Phase 2 — Sandbox runner**: `bwrap` / `nsjail` `ProcessRunner`
-   implementation + cgroups v2 + automated security test suite above.
+   implementation + cgroups v2 + automated security test suite above, and
+   the host-side path guard for `.fls`/`.aux`-named files (see "Not covered
+   by `projectRoot`").
 3. **Phase 3 — Drogon service**: worker pool, per-project latest-wins
    cancellation, REST + WebSocket streaming, PDF serving with `ETag`, SyncTeX
    forward/inverse endpoints.

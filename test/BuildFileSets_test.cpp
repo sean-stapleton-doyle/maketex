@@ -120,3 +120,25 @@ TEST_F(BuildFileSetsTest, includesBiberInputsAsSources)
     // The .bcf trigger is generated and must not be watched as a source.
     EXPECT_FALSE(contains(sets->sources, m_dir / ".maketex/main.bcf"));
 }
+
+TEST_F(BuildFileSetsTest, suppliedTexSystemRootsAreUsedInsteadOfKpsewhich)
+{
+    // A server knows where TeX Live sits inside its sandbox; files there
+    // are the distribution's, not the document's.
+    fs::create_directories(m_dir / ".maketex");
+    writeFile(".maketex/main.fls",
+        "PWD " + m_dir.string() + "\n"
+            + "INPUT main.tex\n"
+            + "INPUT " + (m_dir / "texmf" / "article.cls").string() + "\n");
+
+    auto unaware = scanBuildFiles(makeOptions());
+    ASSERT_TRUE(unaware.has_value());
+    EXPECT_TRUE(contains(unaware->sources, m_dir / "texmf" / "article.cls"));
+
+    auto options = makeOptions();
+    options.texSystemRoots = std::vector<fs::path> { m_dir / "texmf" };
+    auto told = scanBuildFiles(options);
+    ASSERT_TRUE(told.has_value());
+    EXPECT_TRUE(contains(told->sources, m_dir / "main.tex"));
+    EXPECT_FALSE(contains(told->sources, m_dir / "texmf" / "article.cls"));
+}

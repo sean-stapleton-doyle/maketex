@@ -32,8 +32,11 @@ MagicComments readMagicComments(const std::filesystem::path& texFile);
 
 // Follows "!TEX root" from texFile to the document it belongs to — what an
 // editor passes when the user builds from a chapter file. Returns texFile
-// itself when it names no root (or the chain is broken or cyclic).
-std::filesystem::path resolveRootDocument(const std::filesystem::path& texFile);
+// itself when it names no root (or the chain is broken or cyclic). With
+// within set, a root outside that directory is not followed: the chain
+// stops at the last file inside it.
+std::filesystem::path resolveRootDocument(const std::filesystem::path& texFile,
+    const std::optional<std::filesystem::path>& within = std::nullopt);
 
 // The .tex files directly in dir that start a document (an uncommented
 // \documentclass near the top), sorted by name.
@@ -52,7 +55,9 @@ struct EngineChoice {
 // Lua-only packages or \directlua → lualatex; XeTeX-only packages
 // (xeCJK, mathspec, …) → xelatex; other Unicode-engine packages (fontspec,
 // unicode-math, polyglossia) → lualatex; otherwise pdflatex.
-EngineChoice detectEngine(const std::filesystem::path& texFile);
+// With within set, \input files outside that directory are not read.
+EngineChoice detectEngine(const std::filesystem::path& texFile,
+    const std::optional<std::filesystem::path>& within = std::nullopt);
 
 // What building a document will take, read from its source (the root file
 // plus the files it \input/\includes directly). Static analysis: it sees what
@@ -69,6 +74,8 @@ struct DocumentRequirements {
     bool needsShellEscape = false;
 };
 
-DocumentRequirements analyzeRequirements(const std::filesystem::path& texFile);
+// With within set, files outside that directory are not read.
+DocumentRequirements analyzeRequirements(const std::filesystem::path& texFile,
+    const std::optional<std::filesystem::path>& within = std::nullopt);
 
 } // namespace maketex

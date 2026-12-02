@@ -138,7 +138,7 @@ std::optional<BuildFileSets> scanBuildFiles(const BuildOptions& options)
         .extraEnv = build::searchPathEnv(options),
     };
     fs::path flsPath = inv.jobFile(".fls");
-    auto systemRoots = texSystemRoots();
+    auto systemRoots = texSystemRootsFor(options);
     auto flsParser = projectFlsParser(options.texFile.parent_path(), systemRoots);
 
     auto record = flsParser.parse(flsPath);

@@ -9,6 +9,8 @@
 
 #include "maketex/Process.h"
 
+#include "maketex/BoundedOutput.h"
+
 #include "maketex/build/TexSystemRoots.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -195,18 +197,19 @@ namespace {
         return { std::wstring(system.data()) + L"\\cmd.exe", std::move(cmd) };
     }
 
-    // The inherited environment with extraEnv overriding variables of the
-    // same name (case-insensitively, as Windows compares them), as the
-    // sorted, double-NUL-terminated block CreateProcessW takes.
+    // The inherited environment (unless inherit is false) with extraEnv
+    // overriding variables of the same name (case-insensitively, as Windows
+    // compares them), as the sorted, double-NUL-terminated block
+    // CreateProcessW takes.
     std::vector<wchar_t> environmentBlock(
-        std::span<const std::pair<std::string, std::string>> extraEnv)
+        std::span<const std::pair<std::string, std::string>> extraEnv, bool inherit)
     {
         std::vector<std::wstring> overrides;
         for (const auto& [key, value] : extraEnv)
             overrides.push_back(widen(key) + L"=" + widen(value));
 
         std::vector<std::wstring> entries;
-        if (wchar_t* inherited = ::GetEnvironmentStringsW()) {
+        if (wchar_t* inherited = inherit ? ::GetEnvironmentStringsW() : nullptr) {
             for (const wchar_t* e = inherited; *e; e += std::wcslen(e) + 1) {
                 std::wstring_view entry(e);
                 bool replaced = std::ranges::any_of(overrides,
@@ -231,6 +234,8 @@ namespace {
             block.push_back(L'\0');
         }
         block.push_back(L'\0');
+        if (entries.empty())
+            block.push_back(L'\0'); // an empty block is still two NULs
         return block;
     }
 
@@ -281,7 +286,8 @@ struct Process::Impl {
 
 Process::Process(std::span<const std::string> argv,
     const std::filesystem::path& workingDir,
-    std::span<const std::pair<std::string, std::string>> extraEnv)
+    std::span<const std::pair<std::string, std::string>> extraEnv,
+    bool inheritEnvironment)
 {
     if (argv.empty())
         throw std::invalid_argument("Process: argv must not be empty");
@@ -325,8 +331,8 @@ Process::Process(std::span<const std::string> argv,
     si.lpAttributeList = attrs;
 
     std::vector<wchar_t> env;
-    if (!extraEnv.empty())
-        env = environmentBlock(extraEnv);
+    if (!extraEnv.empty() || !inheritEnvironment)
+        env = environmentBlock(extraEnv, inheritEnvironment);
     std::wstring dir = workingDir.empty() ? std::wstring { } : workingDir.wstring();
 
     self.job = Handle(::CreateJobObjectW(nullptr, nullptr));
@@ -382,12 +388,14 @@ ProcessResult Process::wait(const WaitLimits& limits)
     std::mutex mutex;
     std::condition_variable drained;
     int open = 2;
-    auto drain = [&](HANDLE pipe, std::string& out) {
+    BoundedOutput stdoutKept(limits.maxOutputBytes);
+    BoundedOutput stderrKept(limits.maxOutputBytes);
+    auto drain = [&](HANDLE pipe, BoundedOutput& out) {
         std::array<char, 65536> buf;
         DWORD n = 0;
         // Fails with ERROR_BROKEN_PIPE once every writer has closed.
         while (::ReadFile(pipe, buf.data(), static_cast<DWORD>(buf.size()), &n, nullptr) && n > 0)
-            out.append(buf.data(), n);
+            out.append({ buf.data(), n });
         std::lock_guard lock(mutex);
         --open;
         drained.notify_all();
@@ -400,8 +408,8 @@ ProcessResult Process::wait(const WaitLimits& limits)
     constexpr auto kSlice = std::chrono::milliseconds(100);
 
     {
-        std::jthread outReader(drain, self.stdoutRead.get(), std::ref(result.stdoutOutput));
-        std::jthread errReader(drain, self.stderrRead.get(), std::ref(result.stderrOutput));
+        std::jthread outReader(drain, self.stdoutRead.get(), std::ref(stdoutKept));
+        std::jthread errReader(drain, self.stderrRead.get(), std::ref(stderrKept));
         // Declared after the readers, so it runs before they are joined:
         // whatever ends this scope, a killed tree lets the pipes reach EOF.
         struct EndTreeOnUnwind {
@@ -436,6 +444,10 @@ ProcessResult Process::wait(const WaitLimits& limits)
     }
     self.stdoutRead.reset();
     self.stderrRead.reset();
+    // The readers have been joined: the buffers are ours alone.
+    result.outputTruncated = stdoutKept.truncated() || stderrKept.truncated();
+    result.stdoutOutput = stdoutKept.take();
+    result.stderrOutput = stderrKept.take();
 
     ::WaitForSingleObject(self.process.get(), INFINITE);
     DWORD code = 0;

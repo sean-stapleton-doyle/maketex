@@ -1,5 +1,7 @@
 #include "maketex/Process.h"
 
+#include "maketex/BoundedOutput.h"
+
 #include <array>
 #include <cerrno>
 #include <cstring>
@@ -70,7 +72,8 @@ struct Process::Impl {
 
 Process::Process(std::span<const std::string> argv,
     const std::filesystem::path& workingDir,
-    std::span<const std::pair<std::string, std::string>> extraEnv)
+    std::span<const std::pair<std::string, std::string>> extraEnv,
+    bool inheritEnvironment)
 {
     if (argv.empty())
         throw std::invalid_argument("Process: argv must not be empty");
@@ -121,8 +124,13 @@ Process::Process(std::span<const std::string> argv,
     for (int sig : { SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGUSR1 })
         sigaddset(&defaults, sig);
     posix_spawnattr_setsigdefault(&attr, &defaults);
+    // The child leads a process group of its own, so stopping it also stops
+    // whatever it started (a shell-escape command, epstopdf, gs). It never
+    // needs the terminal: stdin is /dev/null and its output goes to pipes.
+    posix_spawnattr_setpgroup(&attr, 0);
     // The flag macros are plain ints; combine them unsigned.
-    auto flags = static_cast<unsigned>(POSIX_SPAWN_SETSIGMASK) | static_cast<unsigned>(POSIX_SPAWN_SETSIGDEF);
+    auto flags = static_cast<unsigned>(POSIX_SPAWN_SETSIGMASK) | static_cast<unsigned>(POSIX_SPAWN_SETSIGDEF)
+        | static_cast<unsigned>(POSIX_SPAWN_SETPGROUP);
 #ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
     // macOS: the child gets only the descriptors set up above, never one
     // the parent happens to hold (the state database, a watched file).
@@ -136,12 +144,13 @@ Process::Process(std::span<const std::string> argv,
         cargv.push_back(const_cast<char*>(s.c_str())); // NOLINT — POSIX API
     cargv.push_back(nullptr);
 
-    // Inherited environment with extraEnv overrides appended. envStorage owns
-    // the "KEY=VALUE" strings; cenvp must outlive posix_spawnp only.
+    // Inherited environment (unless a clean one was asked for) with extraEnv
+    // overrides appended. envStorage owns the "KEY=VALUE" strings; cenvp
+    // must outlive posix_spawnp only.
     std::vector<std::string> envStorage;
     std::vector<char*> cenv;
     char** cenvp = environ;
-    if (!extraEnv.empty()) {
+    if (!extraEnv.empty() || !inheritEnvironment) {
         auto overridden = [&](std::string_view entry) {
             auto eq = entry.find('=');
             auto name = entry.substr(0, eq);
@@ -150,7 +159,7 @@ Process::Process(std::span<const std::string> argv,
                     return true;
             return false;
         };
-        for (char** e = environ; *e; ++e)
+        for (char** e = environ; inheritEnvironment && *e; ++e)
             if (!overridden(*e))
                 cenv.push_back(*e);
         envStorage.reserve(extraEnv.size());
@@ -197,28 +206,32 @@ int Process::id() const noexcept
 void Process::kill() noexcept
 {
     if (m_impl && m_impl->pid != -1)
-        ::kill(m_impl->pid, SIGTERM);
+        ::kill(-m_impl->pid, SIGTERM); // the child's whole process group
 }
 
 int Process::Impl::terminateAndReap() noexcept
 {
     using namespace std::chrono_literals;
     int status = 0;
-    ::kill(pid, SIGTERM);
-    // TeX and the tools exit promptly on SIGTERM; something wedged (a
-    // shell-escape child ignoring signals) gets SIGKILL after the grace.
+    // Signals go to the child's process group (-pid): TeX and anything it
+    // started. TeX and the tools exit promptly on SIGTERM; something wedged
+    // (a shell-escape child ignoring signals) gets SIGKILL after the grace.
+    ::kill(-pid, SIGTERM);
     auto deadline = std::chrono::steady_clock::now() + 2s;
     while (true) {
         pid_t r = ::waitpid(pid, &status, WNOHANG);
         if (r == pid || (r < 0 && errno != EINTR))
             break;
         if (std::chrono::steady_clock::now() >= deadline) {
-            ::kill(pid, SIGKILL);
+            ::kill(-pid, SIGKILL);
             while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
             break;
         }
         ::usleep(10'000);
     }
+    // A grandchild that outlived its parent (one ignoring SIGTERM) is still
+    // in the group; the group id cannot be reused while it is.
+    ::kill(-pid, SIGKILL);
     pid = -1;
     return status;
 }
@@ -233,7 +246,13 @@ ProcessResult Process::wait(const WaitLimits& limits)
         { self.stdoutFd, POLLIN, 0 },
         { self.stderrFd, POLLIN, 0 },
     };
-    std::string* bufs[2] = { &result.stdoutOutput, &result.stderrOutput };
+    BoundedOutput outputs[2] = { BoundedOutput(limits.maxOutputBytes), BoundedOutput(limits.maxOutputBytes) };
+    // Moves what was kept into result, on every return path below.
+    auto collect = [&] {
+        result.outputTruncated = outputs[0].truncated() || outputs[1].truncated();
+        result.stdoutOutput = outputs[0].take();
+        result.stderrOutput = outputs[1].take();
+    };
     int open = 2;
 
     // Closes one pipe end and mirrors the change into the member fd, so the
@@ -275,7 +294,7 @@ ProcessResult Process::wait(const WaitLimits& limits)
             if (hasEvent(fds[i].revents, POLLIN | POLLHUP)) {
                 ssize_t r = ::read(fds[i].fd, buf.data(), buf.size());
                 if (r > 0)
-                    bufs[i]->append(buf.data(), static_cast<size_t>(r));
+                    outputs[i].append({ buf.data(), static_cast<size_t>(r) });
                 else if (r == 0 || errno != EINTR)
                     closeEnd(i); // EOF, or a real read error
             } else if (hasEvent(fds[i].revents, POLLERR | POLLNVAL)) {
@@ -289,6 +308,7 @@ ProcessResult Process::wait(const WaitLimits& limits)
             if (fds[i].fd >= 0)
                 closeEnd(i);
         self.terminateAndReap();
+        collect();
         result.exitCode = -1;
         return result;
     }
@@ -300,6 +320,7 @@ ProcessResult Process::wait(const WaitLimits& limits)
     }
     self.pid = -1;
 
+    collect();
     result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     return result;
 }

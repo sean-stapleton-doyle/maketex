@@ -90,7 +90,7 @@ std::string tikzExternalHook(std::string_view source,
 
 std::string buildPreambleHooks(const fs::path& texFile, const fs::path& outDir,
     EngineKind engineKind, std::string_view engineProgram, bool shellEscape,
-    const ProcessRunner& runner)
+    const ProcessRunner& runner, const std::optional<fs::path>& within)
 {
     std::error_code ec;
     if (fs::equivalent(texFile.parent_path(), outDir, ec))
@@ -101,7 +101,7 @@ std::string buildPreambleHooks(const fs::path& texFile, const fs::path& outDir,
         return { };
 
     std::string preamble;
-    auto req = analyzeRequirements(texFile);
+    auto req = analyzeRequirements(texFile, within);
     if (std::ranges::find(req.packages, "minted") != req.packages.end())
         preamble += detectMintedV2Hook(rel, runner);
 
