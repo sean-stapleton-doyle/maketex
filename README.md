@@ -43,6 +43,8 @@ On Fedora, RHEL, or another dnf/yum system:
 
 ```sh
 curl -1sLf 'https://dl.cloudsmith.io/public/seanstapletondoyle/maketex/setup.rpm.sh' | sudo -E bash
+# Fedora 45 and later: the generated repo file names a CA bundle Fedora no longer ships
+sudo sed -i '/^sslcacert=/d' /etc/yum.repos.d/seanstapletondoyle-maketex.repo
 sudo dnf install maketex
 ```
 
