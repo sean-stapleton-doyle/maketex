@@ -35,14 +35,14 @@ curl -fsSL https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/s
 On Debian or Ubuntu, add the maketex apt repository once, then install:
 
 ```sh
-curl -1sLf 'https://dl.cloudsmith.io/public/sean-stapleton-doyle/maketex/setup.deb.sh' | sudo -E bash
+curl -1sLf 'https://dl.cloudsmith.io/public/seanstapletondoyle/maketex/setup.deb.sh' | sudo -E bash
 sudo apt install maketex
 ```
 
 On Fedora, RHEL, or another dnf/yum system:
 
 ```sh
-curl -1sLf 'https://dl.cloudsmith.io/public/sean-stapleton-doyle/maketex/setup.rpm.sh' | sudo -E bash
+curl -1sLf 'https://dl.cloudsmith.io/public/seanstapletondoyle/maketex/setup.rpm.sh' | sudo -E bash
 sudo dnf install maketex
 ```
 

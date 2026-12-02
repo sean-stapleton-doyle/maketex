@@ -18,19 +18,26 @@ sudo dnf install ./maketex-<version>-1.x86_64.rpm
 
 [Cloudsmith](https://cloudsmith.com) hosts the packages as signed apt and dnf/yum repositories, free under its [open-source hosting policy](https://docs.cloudsmith.com/resources/open-source-hosting-policy). The policy asks for a public repository, an open-source licence, and credit to Cloudsmith as the host, which the README's install section gives.
 
-1. Create a Cloudsmith account and a **public, open-source** repository named `maketex`.
+1. Create a Cloudsmith account and a **public, open-source** repository named `maketex`. The workspace is `seanstapletondoyle`.
 2. In Cloudsmith, copy your API key and add it to `maketex` as Actions secret `CLOUDSMITH_API_KEY`.
-3. If your Cloudsmith workspace isn't `sean-stapleton-doyle`, set Actions variable `CLOUDSMITH_REPOSITORY` to `<workspace>/maketex`, and change the setup URLs in the README to match.
-4. Push a tag. The `publish-cloudsmith` job downloads the release's `.deb` and `.rpm` files and pushes them as `any-distro/any-version`. Until the secret is set, the job is skipped with a notice.
+3. Push a tag. `release.yml` calls [`cloudsmith.yml`](../.github/workflows/cloudsmith.yml), which downloads the release's `.deb` and `.rpm` files and pushes them as `any-distro/any-version`. Until the secret is set, it is skipped with a notice.
 
-To upload an existing release by hand:
+If the repository moves, set Actions variable `CLOUDSMITH_REPOSITORY` to `<workspace>/<repo>` and change the setup URLs in the README.
+
+To upload a release made before the job existed, run **Actions > Cloudsmith upload > Run workflow** with its tag, or:
+
+```sh
+gh workflow run cloudsmith.yml -f tag=v1.3.0
+```
+
+Or by hand, without GitHub Actions:
 
 ```sh
 pip install cloudsmith-cli
 export CLOUDSMITH_API_KEY=...
 gh release download v1.3.0 --pattern '*.deb' --pattern '*.rpm'
-for f in *.deb; do cloudsmith push deb sean-stapleton-doyle/maketex/any-distro/any-version "$f"; done
-for f in *.rpm; do cloudsmith push rpm sean-stapleton-doyle/maketex/any-distro/any-version "$f"; done
+for f in *.deb; do cloudsmith push deb seanstapletondoyle/maketex/any-distro/any-version "$f"; done
+for f in *.rpm; do cloudsmith push rpm seanstapletondoyle/maketex/any-distro/any-version "$f"; done
 ```
 
 ## Homebrew tap setup
