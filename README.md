@@ -24,23 +24,40 @@ A fast, zero-config C++ replacement for `latexmk`. Run `maketex` in any LaTeX fo
 
 ## Install
 
-| Platform | Command |
-|---|---|
-| macOS | `brew install sean-stapleton-doyle/tap/maketex` |
-| Debian, Ubuntu | `sudo apt install maketex`, after adding the repository (below) |
-| Fedora, RHEL | `sudo dnf install maketex`, after adding the repository (below) |
-| Windows | `irm https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.ps1 \| iex` |
-
-maketex drives your TeX installation, so you also need [TeX Live](https://tug.org/texlive/), [MacTeX](https://tug.org/mactex/), or [MiKTeX](https://miktex.org/). Expand your platform below for details.
-
-<details>
-<summary><b>macOS</b>: Homebrew or the shell installer</summary>
-
-Apple silicon and Intel Macs are both supported.
+**macOS**
 
 ```sh
 brew install sean-stapleton-doyle/tap/maketex
 ```
+
+**Debian and Ubuntu**
+
+```sh
+curl -1sLf 'https://dl.cloudsmith.io/public/seanstapletondoyle/maketex/setup.deb.sh' | sudo -E bash
+sudo apt install maketex
+```
+
+**Fedora and RHEL**
+
+```sh
+curl -1sLf 'https://dl.cloudsmith.io/public/seanstapletondoyle/maketex/setup.rpm.sh' | sudo -E bash
+# Fedora 45 and later: the generated repo file names a CA bundle Fedora no longer ships
+sudo sed -i '/^sslcacert=/d' /etc/yum.repos.d/seanstapletondoyle-maketex.repo
+sudo dnf install maketex
+```
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.ps1 | iex
+```
+
+maketex drives your TeX installation, so you also need [TeX Live](https://tug.org/texlive/), [MacTeX](https://tug.org/mactex/), or [MiKTeX](https://miktex.org/). Expand a section below for other install methods, supported versions and upgrading.
+
+<details>
+<summary><b>macOS</b></summary>
+
+Apple silicon and Intel Macs are both supported. `brew upgrade maketex` picks up new releases.
 
 Without Homebrew, the shell installer puts `maketex` in `~/.local/bin`:
 
@@ -51,34 +68,18 @@ curl -fsSL https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/s
 </details>
 
 <details>
-<summary><b>Debian and Ubuntu</b>: apt</summary>
+<summary><b>Debian and Ubuntu</b></summary>
 
-Add the maketex apt repository once, then install as usual:
-
-```sh
-curl -1sLf 'https://dl.cloudsmith.io/public/seanstapletondoyle/maketex/setup.deb.sh' | sudo -E bash
-sudo apt install maketex
-```
-
-`sudo apt upgrade` picks up new releases from then on. Packages are built for `amd64` and `arm64`.
+The first command adds the maketex apt repository and its signing key; you only run it once. `sudo apt upgrade` picks up new releases from then on. Packages are built for `amd64` and `arm64`.
 
 The current build needs glibc 2.38 or newer: Ubuntu 24.04 or Debian 13 and later.
 
 </details>
 
 <details>
-<summary><b>Fedora and RHEL</b>: dnf</summary>
+<summary><b>Fedora and RHEL</b></summary>
 
-Add the maketex dnf repository once, then install as usual:
-
-```sh
-curl -1sLf 'https://dl.cloudsmith.io/public/seanstapletondoyle/maketex/setup.rpm.sh' | sudo -E bash
-# Fedora 45 and later: the generated repo file names a CA bundle Fedora no longer ships
-sudo sed -i '/^sslcacert=/d' /etc/yum.repos.d/seanstapletondoyle-maketex.repo
-sudo dnf install maketex
-```
-
-`sudo dnf upgrade` picks up new releases from then on. Packages are built for `x86_64` and `aarch64`.
+The first command adds the maketex dnf repository and its signing key; you only run it once. The `sed` line works around a Cloudsmith repo file that points at a certificate bundle Fedora 45 removed; it's harmless on older releases. `sudo dnf upgrade` picks up new releases from then on. Packages are built for `x86_64` and `aarch64`.
 
 The current build needs glibc 2.38 or newer: Fedora 39 and later. RHEL 9 and its rebuilds are too old for now.
 
@@ -100,15 +101,9 @@ The shell installer and the tarballs need glibc 2.38 or newer.
 </details>
 
 <details>
-<summary><b>Windows</b>: PowerShell installer</summary>
+<summary><b>Windows</b></summary>
 
-Windows 10 and 11, on x64 or ARM64. In PowerShell:
-
-```powershell
-irm https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/install.ps1 | iex
-```
-
-This installs `maketex.exe` to `%LOCALAPPDATA%\Programs\maketex\bin` and adds that folder to your user `PATH`.
+Windows 10 and 11, on x64 or ARM64. The PowerShell installer `maketex.exe` to `%LOCALAPPDATA%\Programs\maketex\bin` and adds that folder to your user `PATH`.
 
 </details>
 
