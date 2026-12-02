@@ -60,8 +60,9 @@ jobs:
         with:
           api-key: ${{ secrets.CLOUDSMITH_API_KEY }}
 
-      # "any-distro/any-version": the packages hold one static binary and
-      # depend on nothing distribution-specific. --republish replaces a
+      # "any-distro/any-version": the binary links libstdc++ statically and
+      # needs only the system glibc, so one upload serves every distribution
+      # whose glibc is new enough for the build. --republish replaces a
       # package already uploaded for this version, so re-running is safe.
       - name: Push packages
         if: steps.cloudsmith_check.outputs.enabled == 'true'
