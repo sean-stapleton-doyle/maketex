@@ -54,7 +54,7 @@ irm https://raw.githubusercontent.com/sean-stapleton-doyle/maketex/main/scripts/
 
 For Windows users, if you do not trust executing scripts found on the internet and are unfamiliar with WinGet or Scoop, I suggest doing manual download and adding the file to your path. See the Releases tab for these files.
 
-maketex drives your TeX installation, so you also need [TeX Live](https://tug.org/texlive/), [MacTeX](https://tug.org/mactex/), or [MiKTeX](https://miktex.org/). Expand a section below for other install methods, supported versions and upgrading.
+maketex drives your TeX installation, so you also need [TeX Live](https://tug.org/texlive/), [MacTeX](https://tug.org/mactex/), [MiKTeX](https://miktex.org/), or a more exotic TeX distribution. Expand a section below for other install methods, supported versions and upgrading.
 
 <details>
 <summary><b>macOS</b></summary>
