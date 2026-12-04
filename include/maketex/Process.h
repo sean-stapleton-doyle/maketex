@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -17,6 +18,8 @@ struct ProcessResult {
     std::string stderrOutput;
     bool timedOut = false; // killed because the timeout expired
     bool cancelled = false; // killed because the stop token fired
+    // Some output was dropped to respect WaitLimits::maxOutputBytes.
+    bool outputTruncated = false;
 };
 
 // How long wait() may block, and how a caller can interrupt it.
@@ -27,6 +30,11 @@ struct WaitLimits {
     // Kill the process when stop is requested — how watch mode's quit
     // interrupts an engine pass.
     std::stop_token stop;
+    // Keep at most about this many bytes of each of stdout and stderr: the
+    // first and last halves, with a line where the middle was dropped (see
+    // BoundedOutput). The rest is still read, so the process never blocks
+    // on a full pipe. Unset keeps everything.
+    std::optional<std::size_t> maxOutputBytes;
 };
 
 // Launches a subprocess and captures its stdout and stderr. Its stdin is
@@ -41,10 +49,15 @@ public:
     // argv[0] is looked up via PATH (posix_spawnp semantics).
     // If workingDir is non-empty the child process starts in that directory.
     // extraEnv entries are added to the inherited environment, overriding
-    // any variable of the same name.
+    // any variable of the same name. With inheritEnvironment false the child
+    // gets extraEnv alone: nothing of this process's environment (secrets a
+    // server holds) reaches it, so extraEnv must supply PATH, HOME and the
+    // like (SystemRoot on Windows) itself. argv[0] is still found through
+    // this process's PATH.
     explicit Process(std::span<const std::string> argv,
         const std::filesystem::path& workingDir = { },
-        std::span<const std::pair<std::string, std::string>> extraEnv = { });
+        std::span<const std::pair<std::string, std::string>> extraEnv = { },
+        bool inheritEnvironment = true);
 
     Process(const Process&) = delete;
     Process& operator=(const Process&) = delete;

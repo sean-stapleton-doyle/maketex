@@ -264,4 +264,10 @@ std::vector<fs::path> texSystemRoots()
     return roots;
 }
 
+std::vector<fs::path> texSystemRootsFor(const BuildOptions& options)
+{
+    // Checked first, so a caller that supplies roots never runs kpsewhich.
+    return options.texSystemRoots ? *options.texSystemRoots : texSystemRoots();
+}
+
 } // namespace maketex

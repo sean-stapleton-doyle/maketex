@@ -10,6 +10,7 @@
 #include "maketex/tools/HashTriggeredTool.h"
 
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <stop_token>
@@ -28,6 +29,12 @@ std::string_view version();
 // as inputs would mean hashing the whole distribution closure every build.
 // Returns an empty list (track everything) when kpsewhich is unavailable.
 std::vector<std::filesystem::path> texSystemRoots();
+
+struct BuildOptions;
+
+// The roots a build of options treats as the TeX distribution:
+// options.texSystemRoots when set, else texSystemRoots().
+std::vector<std::filesystem::path> texSystemRootsFor(const BuildOptions& options);
 
 // Extra kpathsea search directories prepended to TEXINPUTS/BIBINPUTS/etc.
 // Stored as strings so kpathsea's recursive "//" suffix is preserved verbatim.
@@ -128,6 +135,30 @@ struct BuildOptions {
     // spawns each directly (runSystemProcess). A server sets it to run
     // them inside a sandbox; it may be called from several threads at once.
     ProcessRunner processRunner;
+
+    // False: every program the build starts gets extraEnv (plus the
+    // kpathsea variables maketex sets) and nothing of maketex's own
+    // environment, so a server's secrets never reach a document's Lua code.
+    // extraEnv must then provide PATH, HOME and whatever else TeX needs.
+    bool inheritEnvironment = true;
+
+    // Keep at most about this many bytes of each program's stdout and
+    // stderr (see WaitLimits::maxOutputBytes), so a document printing
+    // without end cannot exhaust memory. Unset keeps everything.
+    std::optional<std::size_t> maxProcessOutputBytes;
+
+    // The directory a build must stay inside: a tenant's workspace on a
+    // server. When set, runBuild refuses, before starting anything, a
+    // document, output directory or symlink that leads outside it, and
+    // maketex's own reading of the source does not follow \input outside
+    // it. TeX itself is not confined by this: that is the sandbox's job.
+    std::optional<std::filesystem::path> projectRoot;
+
+    // The TeX distribution's roots, when the caller knows them: a server
+    // whose TeX Live sits at a fixed path inside the sandbox. Unset asks
+    // kpsewhich once per process (see texSystemRoots()), which runs it
+    // outside any runner and with maketex's own environment and cache.
+    std::optional<std::vector<std::filesystem::path>> texSystemRoots;
 };
 
 // The engine a build of options would use: options.engine when set, else

@@ -16,6 +16,9 @@ struct ProcessLaunchSpec {
     std::filesystem::path workingDir;
     std::vector<std::pair<std::string, std::string>> extraEnv;
     WaitLimits limits;
+    // False: the program gets extraEnv alone, none of maketex's own
+    // environment. See Process.
+    bool inheritEnvironment = true;
 };
 
 // Subprocess execution seam shared by engines, auxiliary tools, and build
