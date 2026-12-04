@@ -247,15 +247,16 @@ Settled before implementation (December 2026):
   the sandbox, `/sys/class/net` still lists the host's interfaces (sysfs
   comes from the bound host `/sys`), so appearances prove nothing.
 
-Order of work:
+Order of work. Phase 2 PRs are numbered by their `maketex-server` pull
+request; the one maketex change goes by its maketex number:
 
-| # | Repository | Change | Security tests added |
-|---|---|---|---|
-| 1 | maketex-server | `BwrapRunner`: namespaces, real-path workspace, read-only TeX tree, private `/tmp`, clean environment | environment leak, host file read and write, network, process-tree teardown |
-| 2 | maketex-server | `maketex-sandbox-exec`: cgroup and rlimits | infinite loop leaves no survivors, fork bomb, memory, disk |
-| 3 | maketex-server | Locked-down `texmf.cnf`; prebuilt format and font caches in the image | `\openin`/`\openout` refusal, LuaLaTeX cold-start time |
-| 4 | maketex | Path guard on hashing; release 1.4.0 | forged `.fls` naming `/dev/zero`, a FIFO, `/etc/shadow` |
-| 5 | maketex-server | Full suite through `runBuild` with malicious documents | everything above, end to end |
+| PR | Change | Security tests added |
+|---|---|---|
+| maketex-server#2 | `BwrapRunner`: namespaces, real-path workspace, read-only TeX tree, private `/tmp`, clean environment | environment leak, host file read and write, network, process-tree teardown |
+| maketex-server#3 | `maketex-sandbox-exec` and per-build cgroups: memory, processes, CPU, file size, open files | memory, fork bomb, disk, open files, fail-closed cgroup join |
+| maketex-server, next | Locked-down `texmf.cnf`; prebuilt format and font caches in the image | `\openin`/`\openout` refusal, LuaLaTeX cold-start time |
+| maketex | Path guard on hashing; release 1.4.0 | forged `.fls` naming `/dev/zero`, a FIFO, `/etc/shadow` |
+| maketex-server, last | Full suite through `runBuild` with malicious documents | everything above, end to end |
 
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)
 If exposing the service to anonymous public users on the internet, run each
