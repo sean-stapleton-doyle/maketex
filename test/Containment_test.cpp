@@ -91,6 +91,38 @@ TEST_F(ContainmentTest, symlinkStayingInsideIsFine)
     EXPECT_EQ(checkContainment(m_project, tex, m_project / ".maketex"), std::nullopt);
 }
 
+// A relative target is resolved from the link's own directory, so climbing
+// out with ".." is caught even though the link names no absolute path.
+TEST_F(ContainmentTest, relativeSymlinkLeadingOutsideIsRefused)
+{
+    auto tex = writeFile("project/main.tex", kDocument);
+    writeFile("other/secret.txt", "s3cret\n");
+    linkOrSkip(fs::path("..") / ".." / "other" / "secret.txt", m_project / "chapters" / "evil.tex");
+    auto problem = checkContainment(m_project, tex, m_project / ".maketex");
+    ASSERT_TRUE(problem.has_value());
+    EXPECT_EQ(*problem, "chapters/evil.tex links outside the project");
+}
+
+TEST_F(ContainmentTest, relativeSymlinksStayingInsideAreFine)
+{
+    auto tex = writeFile("project/main.tex", kDocument);
+    writeFile("project/chapters/one.tex", "One.\n");
+    linkOrSkip(fs::path("chapters") / "one.tex", m_project / "one.tex");
+    // Up one level from chapters/ is still the project.
+    linkOrSkip(fs::path("..") / "main.tex", m_project / "chapters" / "root.tex");
+    EXPECT_EQ(checkContainment(m_project, tex, m_project / ".maketex"), std::nullopt);
+}
+
+// Fails closed: a project that cannot be listed may hide a link, so the
+// build is refused rather than allowed.
+TEST_F(ContainmentTest, projectThatCannotBeListedIsRefused)
+{
+    auto missing = m_dir / "missing";
+    auto problem = checkContainment(missing, missing / "main.tex", missing / ".maketex");
+    ASSERT_TRUE(problem.has_value());
+    EXPECT_TRUE(problem->starts_with("cannot list the project: ")) << *problem;
+}
+
 TEST_F(ContainmentTest, texRootIsNotFollowedOutOfTheProject)
 {
     writeFile("other/main.tex", kDocument);
