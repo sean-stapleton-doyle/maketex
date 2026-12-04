@@ -199,6 +199,65 @@ Pair with:
 - **Pre-build symlink check**: reject any symlink inside `/work` whose target
   resolves outside `/work`.
 
+### Phase 2 decisions
+
+Settled before implementation (December 2026):
+
+- **Where it lives.** The runner, the helper below, and the security suite
+  are in the separate `maketex-server` repository, which consumes maketex
+  through CPM. maketex keeps only the `ProcessRunner` seam.
+- **bwrap, not nsjail.** Simpler, packaged everywhere, and enough for one
+  TeX job per sandbox. seccomp filtering is deferred to Phase 4: namespaces
+  plus cgroups already cover every row of the threat model.
+- **Target host: a VM or bare host with systemd.** The server runs as a
+  systemd service with `Delegate=yes` and creates one child cgroup per
+  build under its own. Running inside Docker or Kubernetes is possible but
+  needs the container's seccomp and AppArmor profiles relaxed (bwrap cannot
+  create namespaces under Docker's defaults) and a writable cgroup
+  namespace, which weakens the container's own boundary. Development and CI
+  use exactly that relaxed container, or a runner directly.
+- **The workspace is mounted at its real path, not `/work`.** bwrap binds
+  `/srv/maketex/w/<id>` at the same path inside the sandbox. maketex's
+  arguments, `-output-directory`, search-path variables, and the paths TeX
+  records in `.fls`/`.aux` then need no translation. A document can see its
+  own workspace path, which reveals nothing useful if the path is neutral.
+  The bwrap example above shows `/work` for readability.
+- **Only what TeX needs is mounted.** `/usr` and the TeX tree read-only;
+  for Debian's packaged TeX Live also `/etc/texmf` and `/var/lib/texmf`,
+  never `/etc` as a whole. `/tmp` is a private tmpfs, and `HOME` and
+  `TEXMFVAR` point into it.
+- **Limits are set before bwrap starts, by a small helper.** bwrap does
+  not do cgroups or rlimits, and moving a running build into a cgroup
+  leaves a window in which a fork bomb's children escape it. The runner
+  launches `maketex-sandbox-exec`, which joins the build's cgroup
+  (`memory.max`, `cpu.max`, `pids.max`), sets `RLIMIT_FSIZE` and
+  `RLIMIT_NOFILE`, then execs bwrap. Everything after inherits both.
+- **Limits are per build, not per pass.** The server gives the runner a
+  profile (workspace, read-only mounts, limits) for the whole build, as
+  the lease in "Keep it out of the runner" describes, so a runaway
+  document exhausts its build's budget rather than one pass's.
+- **The host-side path guard is a maketex change.** With real-path
+  mounts, nothing needs mapping back; what remains is that maketex hashes
+  paths a document controls. maketex skips any path outside `projectRoot`
+  and `texSystemRoots`, and anything that is not a regular file, released
+  as maketex 1.4.0 for the server to pin.
+- **Tests check outcomes.** Each threat is a fixture or a command run
+  through the runner, and the test checks what actually happened: the
+  connection failed, the file was not read, no process survived. Inside
+  the sandbox, `/sys/class/net` still lists the host's interfaces (sysfs
+  comes from the bound host `/sys`), so appearances prove nothing.
+
+Order of work. Phase 2 PRs are numbered by their `maketex-server` pull
+request; the one maketex change goes by its maketex number:
+
+| PR | Change | Security tests added |
+|---|---|---|
+| maketex-server#2 | `BwrapRunner`: namespaces, real-path workspace, read-only TeX tree, private `/tmp`, clean environment | environment leak, host file read and write, network, process-tree teardown |
+| maketex-server#3 | `maketex-sandbox-exec` and per-build cgroups: memory, processes, CPU, file size, open files | memory, fork bomb, disk, open files, fail-closed cgroup join |
+| maketex-server, next | Locked-down `texmf.cnf`; prebuilt format and font caches in the image | `\openin`/`\openout` refusal, LuaLaTeX cold-start time |
+| maketex | Path guard on hashing; release 1.4.0 | forged `.fls` naming `/dev/zero`, a FIFO, `/etc/shadow` |
+| maketex-server, last | Full suite through `runBuild` with malicious documents | everything above, end to end |
+
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)
 If exposing the service to anonymous public users on the internet, run each
 compile worker (or per-compile container) inside **gVisor (`runsc`)** or
@@ -386,10 +445,11 @@ suite verifying that malicious `.tex` fixtures are blocked cleanly:
    Built as `BuildOptions::processRunner`, `inheritEnvironment`,
    `maxProcessOutputBytes` and `projectRoot`, and process groups on POSIX
    (Windows job objects already end the whole tree).
-2. **Phase 2 — Sandbox runner**: `bwrap` / `nsjail` `ProcessRunner`
-   implementation + cgroups v2 + automated security test suite above, and
-   the host-side path guard for `.fls`/`.aux`-named files (see "Not covered
-   by `projectRoot`").
+2. **Phase 2 — Sandbox runner** (`maketex-server`, plus the path guard in
+   maketex): `bwrap` `ProcessRunner`, the `maketex-sandbox-exec` helper for
+   cgroups v2 and rlimits, TeX hardening, the host-side path guard for
+   `.fls`/`.aux`-named files, and the security test suite. See "Phase 2
+   decisions".
 3. **Phase 3 — Drogon service**: worker pool, per-project latest-wins
    cancellation, REST + WebSocket streaming, PDF serving with `ETag`, SyncTeX
    forward/inverse endpoints.
