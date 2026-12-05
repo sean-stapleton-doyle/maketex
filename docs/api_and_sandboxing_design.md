@@ -198,9 +198,14 @@ maketex's own writes never go through a link (`NewFile`, maketex#62):
 What remains: a hard link inside the project to a host file has a real
 path inside the project, so it passes. Making one needs a file on the same
 filesystem, and maketex-server's filter refuses it. The engine's own writes
-into the output directory follow whatever links are there: on the server
-the filter means there are none, but a project someone shares can ship
-them.
+into the output directory follow whatever links are there; on the server
+the filter means there are none.
+
+Locally, maketex doesn't guard against links a project ships, in `.maketex`
+or as `.maketex` itself. Building a project locally is trusted, as running
+its Makefile is: its `maketex.toml` can run any command through `[[tool]]`,
+turn on `shell-escape`, and set `output-dir` to any path, so refusing links
+would not stop a hostile project.
 
 ---
 
@@ -512,7 +517,10 @@ suite verifying that malicious `.tex` fixtures are blocked cleanly:
    decisions".
 3. **Phase 3 — Drogon service**: worker pool, per-project latest-wins
    cancellation, REST + WebSocket streaming, PDF serving with `ETag`, SyncTeX
-   forward/inverse endpoints.
+   forward/inverse endpoints. The service sets the build options itself: it
+   never honours an uploaded `maketex.toml`'s `[[tool]]`, `shell-escape` or
+   `output-dir`, which would let the project choose what runs and where it
+   writes. Uploads refuse symlinks and special files.
 4. **Phase 4 — Scale & hardening**: LRU workspace cache eviction, Prometheus
    metrics (compile duration, pass count, queue depth, cache hit rate), and
    optional gVisor/Firecracker backend for public multi-tenant deployments.
