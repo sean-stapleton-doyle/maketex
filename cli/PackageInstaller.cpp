@@ -193,7 +193,7 @@ bool installPackages(const std::vector<std::string>& packages,
     try {
         auto r = Process(args).wait({ .timeout = std::chrono::minutes(10) });
         if (r.exitCode != 0) {
-            log << r.stdoutOutput << r.stderrOutput;
+            log << terminalSafe(r.stdoutOutput) << terminalSafe(r.stderrOutput);
             return false;
         }
         return true;

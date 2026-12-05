@@ -14,6 +14,7 @@
 using maketex::Diagnostic;
 using maketex::cli::InstallCapability;
 using maketex::cli::installCapability;
+using maketex::cli::installPackages;
 using maketex::cli::InstallPolicy;
 using maketex::cli::PackageLookup;
 using maketex::cli::parseSelfUpdateListing;
@@ -220,6 +221,20 @@ protected:
 };
 
 } // namespace
+
+#ifndef _WIN32
+TEST_F(OutdatedTlmgrTest, aFailedInstallsOutputCannotSendTheTerminalEscapes)
+{
+    // Sets the window title as it fails.
+    auto tlmgr = m_dir / "bin" / "tlmgr";
+    std::ofstream(tlmgr) << "#!/bin/sh\nprintf 'failed\\033]0;pwned\\007\\n'\nexit 1\n";
+    fs::permissions(tlmgr, fs::perms::owner_all);
+
+    EXPECT_FALSE(installPackages({ "enumitem" }, InstallCapability::Access::Direct, m_log));
+    EXPECT_EQ(m_log.str().find('\x1b'), std::string::npos) << m_log.str();
+    EXPECT_NE(m_log.str().find("failed\\x1b]0;pwned\\x07"), std::string::npos) << m_log.str();
+}
+#endif
 
 TEST_F(OutdatedTlmgrTest, offersTheSelfUpdateThenInstalls)
 {
