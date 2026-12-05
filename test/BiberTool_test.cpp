@@ -3,6 +3,7 @@
 #include "maketex/tools/HashTriggeredTool.h"
 
 #include "maketex/EngineInvocation.h"
+#include "maketex/ReadGuard.h"
 #include "maketex/parsers/AuxParser.h"
 #include "maketex/parsers/FlsParser.h"
 #include "maketex/parsers/LogParser.h"
@@ -12,6 +13,8 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <system_error>
+#include <utility>
 
 using maketex::AuxRecord;
 using maketex::BiberTool;
@@ -133,4 +136,36 @@ TEST(PythontexRecipe, invokesPythontexWithJobName)
     };
     EXPECT_EQ(tool->buildArgs(inv),
         (std::vector<std::string> { "pythontex", "main" }));
+}
+
+// The .bcf names the .bib files to track; one linked out of the project is
+// not read through a confined guard.
+TEST_F(BiberToolTest, aBcfLinkedOutOfTheProjectNamesNoInputs)
+{
+    writeFile("paper/refs.bib", "@book{k, title={K}}\n");
+    fs::create_directories(m_dir / "other");
+    auto evil = writeFile("other/evil.bcf",
+        "<bcf:controlfile>\n"
+        "  <bcf:datasource type=\"file\" datatype=\"bibtex\">refs.bib</bcf:datasource>\n"
+        "</bcf:controlfile>\n");
+    std::error_code ec;
+    fs::create_symlink(evil, m_inv.jobFile(".bcf"), ec);
+    if (ec)
+        GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
+
+    auto inputs = [&](maketex::ReadGuard guard) {
+        ToolContext ctx(
+            m_inv,
+            [] { return LogRecord { }; },
+            [] { return AuxRecord { }; },
+            [] { return FlsRecord { }; },
+            { },
+            std::move(guard));
+        return m_tool.inputs(ctx).size();
+    };
+
+    // Only the .bcf itself, none of what it names.
+    EXPECT_EQ(inputs(maketex::ReadGuard({ m_dir / "paper" })), 1u);
+    // The control: unconfined, refs.bib is tracked too.
+    EXPECT_EQ(inputs({ }), 2u);
 }

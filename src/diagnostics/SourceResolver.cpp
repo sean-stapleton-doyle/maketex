@@ -1,41 +1,41 @@
 #include "maketex/diagnostics/SourceResolver.h"
 
-#include <fstream>
+#include "maketex/RegularFile.h"
+
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 namespace fs = std::filesystem;
 
 namespace maketex::diagnostics {
 
-namespace {
+FilesystemSourceResolver::FilesystemSourceResolver(ReadGuard guard)
+    : m_guard(std::move(guard))
+{
+}
 
-    class FilesystemSourceResolver final : public ISourceResolver {
-    public:
-        bool isFile(const fs::path& p) const override
-        {
-            std::error_code ec;
-            return fs::is_regular_file(p, ec);
-        }
+bool FilesystemSourceResolver::isFile(const fs::path& p) const
+{
+    std::error_code ec;
+    return fs::is_regular_file(p, ec) && m_guard.allows(p);
+}
 
-        fs::path canonical(const fs::path& p) const override
-        {
-            std::error_code ec;
-            return fs::weakly_canonical(p, ec);
-        }
+fs::path FilesystemSourceResolver::canonical(const fs::path& p) const
+{
+    std::error_code ec;
+    return fs::weakly_canonical(p, ec);
+}
 
-        std::optional<std::string> readText(const fs::path& p) const override
-        {
-            std::ifstream in(p);
-            if (!in)
-                return std::nullopt;
-            std::ostringstream ss;
-            ss << in.rdbuf();
-            return ss.str();
-        }
-    };
-
-} // namespace
+std::optional<std::string> FilesystemSourceResolver::readText(const fs::path& p) const
+{
+    auto file = RegularFile::open(p, m_guard);
+    if (!file)
+        return std::nullopt;
+    std::ostringstream ss;
+    ss << file->stream().rdbuf();
+    return ss.str();
+}
 
 const ISourceResolver& filesystemResolver()
 {

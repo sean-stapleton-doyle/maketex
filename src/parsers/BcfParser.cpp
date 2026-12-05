@@ -13,7 +13,7 @@ std::expected<BcfRecord, std::error_code> BcfParser::parse(
     // biblatex writes each datasource on its own line:
     //   <bcf:datasource type="file" datatype="bibtex" glob="false">refs.bib</bcf:datasource>
     // Remote sources (type="url") are not files and are skipped.
-    auto r = detail::forEachLine(path, [&](std::string_view line) {
+    auto r = detail::forEachLine(path, m_guard, [&](std::string_view line) {
         constexpr std::string_view kOpen = "<bcf:datasource";
         constexpr std::string_view kClose = "</bcf:datasource>";
         auto open = line.find(kOpen);

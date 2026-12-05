@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -54,6 +55,12 @@ constexpr const char* kDocument = "\\documentclass{article}\n\\begin{document}\n
 struct ForgedEngine {
     std::string fls;
     std::string aux;
+    // Files left as a symlink to a target instead of being written, by
+    // extension: { ".aux", "/elsewhere/evil.aux" }.
+    std::map<std::string, fs::path> links;
+    // What pdflatex prints, and how it exits.
+    std::string stdoutOutput;
+    int exitCode = 0;
     std::mutex mutex;
     std::vector<std::string> launches;
 
@@ -71,11 +78,20 @@ struct ForgedEngine {
             for (const auto& arg : spec.argv)
                 if (arg.starts_with("-output-directory="))
                     outDir = arg.substr(std::string_view("-output-directory=").size());
-            std::ofstream(outDir / "main.fls") << fls;
-            std::ofstream(outDir / "main.aux") << aux;
-            std::ofstream(outDir / "main.log") << "This is pdfTeX\n";
-            std::ofstream(outDir / "main.pdf") << "%PDF-1.5\n";
-            return maketex::ProcessResult { .exitCode = 0 };
+            auto write = [&](const std::string& ext, const std::string& content) {
+                auto file = outDir / ("main" + ext);
+                if (auto link = links.find(ext); link != links.end()) {
+                    fs::remove(file);
+                    fs::create_symlink(link->second, file);
+                } else {
+                    std::ofstream(file) << content;
+                }
+            };
+            write(".fls", fls);
+            write(".aux", aux);
+            write(".log", "This is pdfTeX\n" + stdoutOutput);
+            write(".pdf", "%PDF-1.5\n");
+            return maketex::ProcessResult { .exitCode = exitCode, .stdoutOutput = stdoutOutput };
         };
     }
 
@@ -283,4 +299,144 @@ TEST_F(ContainmentTest, aForgedAuxCannotMakeTheBuildReadAChildOutsideTheProject)
     maketex::runBuild(options);
 
     EXPECT_EQ(engine.launchesOf("bibtex"), 0);
+}
+
+// maketex reads the root .aux itself, not only the children it \@inputs:
+// one left as a link out of the project is not read either.
+TEST_F(ContainmentTest, aLinkedAuxCannotMakeTheBuildReadAFileOutsideTheProject)
+{
+    auto tex = writeFile("project/main.tex", kDocument);
+    auto evil = writeFile("other/evil.aux", "\\citation{x}\n\\bibdata{refs}\n");
+    linkOrSkip(evil, m_dir / "can-link");
+    if (IsSkipped())
+        return;
+
+    auto build = [&](bool confined) {
+        ForgedEngine engine;
+        engine.fls = "PWD " + real(m_project) + "\nINPUT " + real(tex) + "\n";
+        engine.links[".aux"] = evil;
+        maketex::BuildOptions options;
+        options.texFile = tex;
+        options.engine = maketex::EngineKind::PdfLaTeX;
+        if (confined)
+            options.projectRoot = m_project;
+        options.texSystemRoots = std::vector<fs::path> { };
+        options.processRunner = engine.runner();
+        fs::remove_all(options.resolvedOutputDir());
+        maketex::runBuild(options);
+        return engine.launchesOf("bibtex");
+    };
+
+    EXPECT_EQ(build(true), 0);
+    // The control: unconfined, the linked .aux is read and starts bibtex.
+    EXPECT_GT(build(false), 0);
+}
+
+// The engine's output says which file each error is in, and a missing-file
+// error makes maketex read that file for the line loading the package. A
+// forged "(/elsewhere/secret.tex" must not make it name or read that file.
+TEST_F(ContainmentTest, aForgedLogCannotMakeTheDiagnosticsNameOrReadAFileOutsideTheProject)
+{
+    auto tex = writeFile("project/main.tex", kDocument);
+    auto secret = writeFile("other/secret.tex", "%\n%\n\\usepackage{missing}\n");
+
+    auto build = [&](bool confined) {
+        ForgedEngine engine;
+        engine.fls = "PWD " + real(m_project) + "\nINPUT " + real(tex) + "\n";
+        engine.stdoutOutput = "(" + real(secret) + "\n! LaTeX Error: File `missing.sty' not found.\n";
+        engine.exitCode = 1;
+        maketex::BuildOptions options;
+        options.texFile = tex;
+        options.engine = maketex::EngineKind::PdfLaTeX;
+        if (confined)
+            options.projectRoot = m_project;
+        options.texSystemRoots = std::vector<fs::path> { };
+        options.processRunner = engine.runner();
+        fs::remove_all(options.resolvedOutputDir());
+        return maketex::runBuild(options).diagnostics;
+    };
+    auto namesSecret = [](const std::vector<maketex::Diagnostic>& diagnostics) {
+        return std::ranges::any_of(diagnostics, [](const maketex::Diagnostic& d) {
+            return d.file.contains("secret") || d.sourcePath.string().contains("secret") || d.line == 3;
+        });
+    };
+
+    EXPECT_FALSE(namesSecret(build(true)));
+    // The control: unconfined, the error is put in secret.tex, at the line
+    // that loads the package, which only reading secret.tex can tell.
+    auto unconfined = build(false);
+    ASSERT_TRUE(namesSecret(unconfined));
+    auto missing = std::ranges::find(unconfined, "missing-file", &maketex::Diagnostic::category);
+    ASSERT_NE(missing, unconfined.end());
+    EXPECT_EQ(missing->line, 3);
+    EXPECT_EQ(missing->sourcePath, fs::path(real(secret)));
+}
+
+// The log decides whether LaTeX runs again: one linked out of the project
+// cannot ask for more passes.
+TEST_F(ContainmentTest, aLinkedLogCannotMakeTheBuildRunAgain)
+{
+    auto tex = writeFile("project/main.tex", kDocument);
+    auto evil = writeFile("other/evil.log", "LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right.\n");
+    linkOrSkip(evil, m_dir / "can-link");
+    if (IsSkipped())
+        return;
+
+    auto passes = [&](bool confined) {
+        ForgedEngine engine;
+        engine.fls = "PWD " + real(m_project) + "\nINPUT " + real(tex) + "\n";
+        engine.aux = "\\relax\n";
+        engine.links[".log"] = evil;
+        maketex::BuildOptions options;
+        options.texFile = tex;
+        options.engine = maketex::EngineKind::PdfLaTeX;
+        if (confined)
+            options.projectRoot = m_project;
+        options.texSystemRoots = std::vector<fs::path> { };
+        options.processRunner = engine.runner();
+        fs::remove_all(options.resolvedOutputDir());
+        maketex::runBuild(options);
+        return engine.launchesOf("pdflatex");
+    };
+
+    EXPECT_EQ(passes(true), 1);
+    // The control: unconfined, the linked log's rerun request is followed.
+    EXPECT_GT(passes(false), 1);
+}
+
+// The .fls decides what the build tracks: one linked out of the project
+// cannot add files to it, even files inside the project.
+TEST_F(ContainmentTest, aLinkedRecorderFileCannotChooseWhatTheBuildTracks)
+{
+    auto tex = writeFile("project/main.tex", kDocument);
+    auto extra = writeFile("project/extra.tex", "x\n");
+    auto evil = writeFile("other/evil.fls",
+        "PWD " + real(m_project) + "\nINPUT " + real(tex) + "\nINPUT " + real(extra) + "\n");
+    linkOrSkip(evil, m_dir / "can-link");
+    if (IsSkipped())
+        return;
+
+    auto tracksExtra = [&](bool confined) {
+        ForgedEngine engine;
+        engine.aux = "\\relax\n";
+        engine.links[".fls"] = evil;
+        maketex::BuildOptions options;
+        options.texFile = tex;
+        options.engine = maketex::EngineKind::PdfLaTeX;
+        if (confined)
+            options.projectRoot = m_project;
+        options.texSystemRoots = std::vector<fs::path> { };
+        options.processRunner = engine.runner();
+        fs::remove_all(options.resolvedOutputDir());
+        maketex::runBuild(options);
+        maketex::StateDatabase db(std::make_unique<SQLite::Database>(
+                                      (options.resolvedOutputDir() / ".maketex.db").string(), SQLite::OPEN_READWRITE),
+            { .projectRoot = m_project });
+        auto state = db.getFileState(real(extra));
+        return state && state->exists;
+    };
+
+    EXPECT_FALSE(tracksExtra(true));
+    // The control: unconfined, the linked .fls is read and extra.tex tracked.
+    EXPECT_TRUE(tracksExtra(false));
 }

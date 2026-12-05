@@ -152,12 +152,38 @@ hang or burn CPU. Phase 2 closes this in maketex itself (`ReadGuard`):
   a regular file, so a FIFO or a device is never read;
 - the preamble format's key hashes its inputs under the same rules.
 
-What remains: a document able to create links or FIFOs, and to swap one in
-between maketex's check and its open, could still reach one. That takes
-running arbitrary programs, which the server never allows (shell escape is
-restricted), and the sandbox bounds what such a program could do anyway.
-The diagnostics reader also opens source files named in the log, but only
-regular files, and uses them only for a line number.
+**The document controls every name in the workspace.** Even with shell
+escape restricted, a LuaLaTeX document's Lua code can rename and remove
+files, make directories, and create symlinks (`lfs.link`); `--safer` does
+not stop `lfs.link` and breaks fontspec. So any path maketex opens in the
+workspace can be a link to a host file, and can become one between a check
+and the open. maketex-server refuses creating links, FIFOs and device
+nodes with a seccomp filter (maketex-server#7). maketex does not rely on
+it: maketex also runs without the server, on projects someone else wrote.
+
+So every read is checked on the file that was opened, not on its path
+(`RegularFile`, maketex#61):
+
+- Each file maketex reads because a build named it, or because a document
+  could have put it there, is opened without blocking and checked with
+  `fstat`. A directory, FIFO or device is refused unread. A FIFO is not
+  opened at all when it can be seen beforehand, since opening one releases
+  a writer waiting on it.
+- With a `projectRoot`, the real path of the open file, as the system
+  reports it (`/proc/self/fd` on Linux, `F_GETPATH` on macOS,
+  `GetFinalPathNameByHandleW` on Windows), must lie inside the project or
+  `texSystemRoots`. If it cannot be found, the read is refused.
+- This covers the hasher; the `.log`, `.aux`, `.fls` and `.bcf` parsers;
+  the engine probe; and the diagnostics. A log that names a file outside
+  the project (a forged `(/etc/...` line) no longer makes the diagnostics
+  name that file or read it for a line number.
+
+What remains: a hard link inside the project to a host file has a real
+path inside the project, so it passes. Making one needs a file on the same
+filesystem, and maketex-server's filter refuses it. maketex's own writes
+into the workspace (the published PDF, `.gitignore`, the preamble `.tex`,
+the build lock, the state database) still follow links; the next change
+refuses that.
 
 ---
 
@@ -219,8 +245,10 @@ Settled before implementation (December 2026):
   are in the separate `maketex-server` repository, which consumes maketex
   through CPM. maketex keeps only the `ProcessRunner` seam.
 - **bwrap, not nsjail.** Simpler, packaged everywhere, and enough for one
-  TeX job per sandbox. seccomp filtering is deferred to Phase 4: namespaces
-  plus cgroups already cover every row of the threat model.
+  TeX job per sandbox. A general seccomp profile is deferred to Phase 4.
+  One narrow filter came earlier (maketex-server#7): it refuses creating
+  links, FIFOs and device nodes, after LuaTeX's Lua turned out able to plant
+  a symlink to a host file.
 - **Target host: a VM or bare host with systemd.** The server runs as a
   systemd service with `Delegate=yes` and creates one child cgroup per
   build under its own. Running inside Docker or Kubernetes is possible but
@@ -260,14 +288,17 @@ Settled before implementation (December 2026):
   comes from the bound host `/sys`), so appearances prove nothing.
 
 Order of work. Phase 2 PRs are numbered by their `maketex-server` pull
-request; the one maketex change goes by its maketex number:
+request; maketex changes go by their maketex number:
 
 | PR | Change | Security tests added |
 |---|---|---|
 | maketex-server#2 | `BwrapRunner`: namespaces, real-path workspace, read-only TeX tree, private `/tmp`, clean environment | environment leak, host file read and write, network, process-tree teardown |
 | maketex-server#3 | `maketex-sandbox-exec` and per-build cgroups: memory, processes, CPU, file size, open files | memory, fork bomb, disk, open files, fail-closed cgroup join |
-| maketex-server, next | Locked-down `texmf.cnf`; prebuilt format and font caches in the image | `\openin`/`\openout` refusal, LuaLaTeX cold-start time |
-| maketex | Path guard on hashing; release 1.4.0 | forged `.fls` naming `/dev/zero`, a FIFO, `/etc/shadow` |
+| maketex-server#4 | Locked-down `texmf.cnf`; prebuilt format and font caches in the image | `\openin`/`\openout` refusal, LuaLaTeX cold-start time |
+| maketex#56 | Path guard on hashing; release 1.4.0 | forged `.fls` naming `/dev/zero`, a FIFO, `/etc/shadow` |
+| maketex-server#7 | seccomp filter: no links, FIFOs or device nodes | Lua `lfs.link`, shell `ln`/`mkfifo`/`mknod`, io_uring, x32 |
+| maketex#61 | Reads checked on the opened file (`RegularFile`) | `.aux` linked out of the project, forged log naming a host file, FIFO, device |
+| maketex, next | Writes refuse links | linked published PDF, `.gitignore`, lock and state database |
 | maketex-server, last | Full suite through `runBuild` with malicious documents | everything above, end to end |
 
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)

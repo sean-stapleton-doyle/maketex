@@ -36,7 +36,7 @@ std::expected<LogRecord, std::error_code> LogParser::parse(
     const std::filesystem::path& path) const
 {
     LogRecord rec;
-    auto r = detail::forEachLine(path, [&](std::string_view line) {
+    auto r = detail::forEachLine(path, m_guard, [&](std::string_view line) {
         if (requestsRerun(line))
             rec.rerunNeeded = true;
         // "No file main.toc." — LaTeX's \@input on a not-yet-written file.

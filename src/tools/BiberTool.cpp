@@ -36,7 +36,7 @@ std::vector<ToolInput> BiberTool::inputs(const ToolContext& ctx) const
     // Latex never reads the .bib files of a biblatex document, so they are
     // not in the .fls: without tracking them here an edited .bib would leave
     // the build "up to date".
-    if (auto rec = BcfParser { }.parse(bcf)) {
+    if (auto rec = BcfParser { ctx.readGuard() }.parse(bcf)) {
         for (const auto& name : rec->dataSources)
             if (auto bib = locateToolInput(name, ".bib", inv, "bib", ctx.runner()))
                 inputs.push_back({ .path = *bib });

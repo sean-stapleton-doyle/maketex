@@ -274,9 +274,15 @@ ReadGuard readGuardFor(const BuildOptions& options)
 {
     if (!options.projectRoot)
         return { };
-    auto roots = texSystemRootsFor(options);
-    roots.push_back(*options.projectRoot);
-    return ReadGuard(roots);
+    return readGuardFor(options, texSystemRootsFor(options));
+}
+
+ReadGuard readGuardFor(const BuildOptions& options, std::vector<fs::path> systemRoots)
+{
+    if (!options.projectRoot)
+        return { };
+    systemRoots.push_back(*options.projectRoot);
+    return ReadGuard(systemRoots);
 }
 
 } // namespace maketex

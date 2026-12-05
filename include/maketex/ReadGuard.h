@@ -18,9 +18,9 @@ namespace maketex {
 // file (see FileStateTracker and detail::forEachLine), confined or not.
 //
 // Paths are compared after resolving symlinks and "..", so a link inside a
-// root that leads out of it is refused. A document that could create links
-// or swap files between the check and the open (one allowed to run any
-// program) is outside what this guards; the sandbox is what stops that.
+// root that leads out of it is refused. Checking a path before opening it
+// leaves a moment in which a link could be swapped in; RegularFile closes
+// it by checking the file it actually opened against the guard.
 class ReadGuard {
 public:
     // Unconfined: any path.

@@ -41,6 +41,8 @@ std::vector<std::filesystem::path> texSystemRootsFor(const BuildOptions& options
 // records name them: with a projectRoot, only those inside it or the TeX
 // distribution (texSystemRootsFor); without one, any.
 ReadGuard readGuardFor(const BuildOptions& options);
+// The same, from TeX system roots already looked up for options.
+ReadGuard readGuardFor(const BuildOptions& options, std::vector<std::filesystem::path> systemRoots);
 
 // Extra kpathsea search directories prepended to TEXINPUTS/BIBINPUTS/etc.
 // Stored as strings so kpathsea's recursive "//" suffix is preserved verbatim.

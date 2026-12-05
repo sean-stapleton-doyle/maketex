@@ -1,12 +1,12 @@
 #include "maketex/build/PreambleHooks.h"
 
 #include "maketex/DocumentProbe.h"
+#include "maketex/RegularFile.h"
 #include "maketex/diagnostics/LogLines.h"
 
 #include <algorithm>
 #include <charconv>
 #include <chrono>
-#include <fstream>
 #include <iterator>
 #include <system_error>
 
@@ -32,7 +32,10 @@ namespace {
         } catch (const std::system_error&) {
             return { }; // no kpsewhich: no minted.sty to check
         }
-        std::ifstream in(sty);
+        auto file = RegularFile::open(sty);
+        if (!file)
+            return { };
+        auto& in = file->stream();
         std::string head;
         std::string line;
         for (int i = 0; i < 60 && std::getline(in, line); ++i) {
@@ -108,8 +111,9 @@ std::string buildPreambleHooks(const fs::path& texFile, const fs::path& outDir,
     // TikZ externalization: pass -output-directory into the child engine
     // call when the user hasn't customized `system call` themselves.
     if (shellEscape) {
-        std::ifstream in(texFile);
-        std::string source((std::istreambuf_iterator<char>(in)), { });
+        std::string source;
+        if (auto file = RegularFile::open(texFile))
+            source.assign(std::istreambuf_iterator<char>(file->stream()), { });
         std::string bin = engineProgram.empty()
             ? std::string(engineKindName(engineKind))
             : std::string(engineProgram);

@@ -15,12 +15,14 @@ ToolContext::ToolContext(const EngineInvocation& inv,
     LogSource logSource,
     AuxSource auxSource,
     FlsSource flsSource,
-    ProcessRunner runner)
+    ProcessRunner runner,
+    ReadGuard readGuard)
     : m_inv(inv)
     , m_logSource(std::move(logSource))
     , m_auxSource(std::move(auxSource))
     , m_flsSource(std::move(flsSource))
     , m_runner(std::move(runner))
+    , m_readGuard(std::move(readGuard))
 {
 }
 

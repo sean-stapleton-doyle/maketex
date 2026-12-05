@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
@@ -29,7 +30,9 @@
 #include <process.h> // _getpid
 #include <stdlib.h> // _putenv_s
 #else
+#include <csignal>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -93,14 +96,30 @@ public:
         if (::mkfifo(m_path.c_str(), 0600) != 0)
             throw std::system_error(errno, std::generic_category(), "mkfifo");
         m_writer = std::thread([this, content = std::move(content)] {
+            // A reader that opened and closed again leaves nobody to write
+            // to: the write fails with EPIPE instead of killing the tests.
+            // Linux signals the writing thread, macOS the whole process.
+            sigset_t pipeSignal;
+            sigemptyset(&pipeSignal);
+            sigaddset(&pipeSignal, SIGPIPE);
+            pthread_sigmask(SIG_BLOCK, &pipeSignal, nullptr);
+            m_waiting = true;
             int fd = ::open(m_path.c_str(), O_WRONLY | O_CLOEXEC); // until a reader opens
             if (fd < 0)
                 return;
+#ifdef F_SETNOSIGPIPE
+            ::fcntl(fd, F_SETNOSIGPIPE, 1);
+#endif
             if (!m_releasing)
                 m_opened = true;
             (void)::write(fd, content.data(), content.size());
             ::close(fd);
         });
+        // Not before the writer waits in open(): a reader that opened before
+        // it got there would release nothing.
+        while (!m_waiting)
+            std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
     WaitingFifo(const WaitingFifo&) = delete;
@@ -117,11 +136,22 @@ public:
 
     const fs::path& path() const { return m_path; }
     bool opened() const { return m_opened; }
+    // Whether a reader opened it within timeout. A reader that opens and
+    // closes again at once still releases the writer, on Linux and macOS
+    // alike, but the writer notices only once it is scheduled.
+    bool openedWithin(std::chrono::milliseconds timeout) const
+    {
+        auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (!m_opened && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return m_opened;
+    }
 
 private:
     fs::path m_path;
     std::atomic<bool> m_opened { false };
     std::atomic<bool> m_releasing { false };
+    std::atomic<bool> m_waiting { false };
     std::thread m_writer;
 };
 #endif

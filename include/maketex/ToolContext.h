@@ -1,6 +1,7 @@
 #pragma once
 
 #include "maketex/ProcessRunner.h"
+#include "maketex/ReadGuard.h"
 
 #include <filesystem>
 #include <functional>
@@ -29,7 +30,8 @@ public:
         LogSource logSource,
         AuxSource auxSource,
         FlsSource flsSource,
-        ProcessRunner runner = { });
+        ProcessRunner runner = { },
+        ReadGuard readGuard = { });
     ~ToolContext();
 
     ToolContext(const ToolContext&) = delete;
@@ -38,6 +40,9 @@ public:
     const EngineInvocation& inv() const { return m_inv; }
     // Runs programs a tool's hooks start, such as kpsewhich lookups.
     const ProcessRunner& runner() const { return m_runner; }
+    // What the build may read (see ReadGuard): for files a tool's hooks
+    // read themselves, such as biber's .bcf.
+    const ReadGuard& readGuard() const { return m_readGuard; }
     const LogRecord& log() const;
     const AuxRecord& aux() const;
     const FlsRecord& fls() const;
@@ -51,6 +56,7 @@ private:
     AuxSource m_auxSource;
     FlsSource m_flsSource;
     ProcessRunner m_runner;
+    ReadGuard m_readGuard;
     mutable std::unique_ptr<LogRecord> m_log;
     mutable std::unique_ptr<AuxRecord> m_aux;
     mutable std::unique_ptr<FlsRecord> m_fls;
