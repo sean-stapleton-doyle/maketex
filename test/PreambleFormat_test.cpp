@@ -251,3 +251,46 @@ TEST_F(PreambleFormatTest, preparePreambleFormatFallsBackOnFailures)
         std::span<const fs::path>(noSystemRoots))
             .empty());
 }
+
+// The format's .fls is written by pdflatex -ini, so a document can forge
+// it. A contained build hashes only the preamble inputs inside the project,
+// and only regular files among them.
+TEST_F(PreambleFormatTest, aContainedBuildHashesOnlyPreambleInputsInsideTheProject)
+{
+    fs::path project = m_dir / "project";
+    fs::path outDir = project / ".maketex";
+    fs::create_directories(outDir);
+    fs::path texFile = writeFile("project/main.tex",
+        "\\documentclass{article}\n\\input{defs.tex}\n\\begin{document}Hi\\end{document}\n");
+    fs::path defsFile = writeFile("project/defs.tex", "\\newcommand{\\foo}{1}\n");
+    fs::path secret = writeFile("secret.tex", "s3cret\n");
+    fs::path notAFile = project / "chapters"; // inside the project, not a regular file
+    fs::create_directories(notAFile);
+
+    BuildOptions options { .texFile = texFile, .preambleCache = true, .projectRoot = project };
+    StateDatabase stateDb(maketex::test_utils::makeMemoryDb());
+    maketex::test_utils::MockHasher hasher;
+    const std::vector<fs::path> noSystemRoots;
+    options.texSystemRoots = noSystemRoots;
+    ProcessRunner forgedIni = [&](const ProcessLaunchSpec&) {
+        std::ofstream(outDir / "main-preamble.fmt") << "fake-fmt";
+        std::ofstream(outDir / "main-preamble.fls")
+            << "PWD " << project.string() << "\n"
+            << "INPUT " << defsFile.string() << "\n"
+            << "INPUT " << secret.string() << "\n"
+            << "INPUT " << notAFile.string() << "\n";
+        return ProcessResult { .exitCode = 0 };
+    };
+
+    EXPECT_EQ(preparePreambleFormat(options, EngineArguments { }, outDir, "main", { },
+                  stateDb, hasher, forgedIni, std::span<const fs::path>(noSystemRoots)),
+        "main-preamble");
+
+    std::vector<fs::path> hashed;
+    for (const auto& p : hasher.hashedPaths())
+        hashed.push_back(fs::weakly_canonical(p));
+    // The control: the input inside the project was hashed.
+    EXPECT_TRUE(std::ranges::contains(hashed, fs::weakly_canonical(defsFile)));
+    EXPECT_FALSE(std::ranges::contains(hashed, fs::weakly_canonical(secret)));
+    EXPECT_FALSE(std::ranges::contains(hashed, fs::weakly_canonical(notAFile)));
+}

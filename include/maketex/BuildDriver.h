@@ -7,6 +7,7 @@
 #include "maketex/IEngine.h"
 #include "maketex/ITool.h"
 #include "maketex/ProcessRunner.h"
+#include "maketex/ReadGuard.h"
 #include "maketex/RunResult.h"
 #include "maketex/StateDatabase.h"
 #include "maketex/ToolContext.h"
@@ -109,6 +110,10 @@ public:
         // Wall-clock epoch seconds for recorded rule timestamps. Defaults to
         // std::time(nullptr) when unset.
         std::function<std::int64_t()> clock;
+        // Which files named by the .fls, .aux and the tools' records maketex
+        // may hash or read: confined to the project and the TeX installation
+        // when the build has a projectRoot (see readGuardFor).
+        ReadGuard readGuard;
     };
 
     // engine, db, and hasher are non-owning — caller must ensure they
@@ -240,6 +245,7 @@ private:
     bool m_xelatexXdvSplit = false;
     ProcessRunner m_processRunner;
     std::function<std::int64_t()> m_clock;
+    ReadGuard m_readGuard;
 
     BuildGraph m_graph;
 };

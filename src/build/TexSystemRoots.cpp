@@ -270,4 +270,13 @@ std::vector<fs::path> texSystemRootsFor(const BuildOptions& options)
     return options.texSystemRoots ? *options.texSystemRoots : texSystemRoots();
 }
 
+ReadGuard readGuardFor(const BuildOptions& options)
+{
+    if (!options.projectRoot)
+        return { };
+    auto roots = texSystemRootsFor(options);
+    roots.push_back(*options.projectRoot);
+    return ReadGuard(roots);
+}
+
 } // namespace maketex

@@ -143,9 +143,21 @@ reads files outside it at paths a document controls:
   or a FIFO.
 
 Only hashes are stored, so no content leaks, but the server can be made to
-hang or burn CPU. Phase 2 closes this: the sandbox runner already has to
-map sandbox paths (`/work/...`) back to host paths, and that mapping is the
-one place to refuse anything outside the workspace or the TeX tree.
+hang or burn CPU. Phase 2 closes this in maketex itself (`ReadGuard`):
+
+- with a `projectRoot`, the state tracker hashes, and the `.aux` reader
+  follows `\@input` into, only paths that resolve (symlinks included)
+  inside the project or `texSystemRoots`; anything else counts as absent;
+- in every build, nothing maketex hashes or parses is opened unless it is
+  a regular file, so a FIFO or a device is never read;
+- the preamble format's key hashes its inputs under the same rules.
+
+What remains: a document able to create links or FIFOs, and to swap one in
+between maketex's check and its open, could still reach one. That takes
+running arbitrary programs, which the server never allows (shell escape is
+restricted), and the sandbox bounds what such a program could do anyway.
+The diagnostics reader also opens source files named in the log, but only
+regular files, and uses them only for a line number.
 
 ---
 

@@ -47,6 +47,7 @@ BuildDriver::BuildDriver(IEngine& engine,
     , m_xelatexXdvSplit(config.xelatexXdvSplit)
     , m_processRunner(std::move(config.processRunner))
     , m_clock(std::move(config.clock))
+    , m_readGuard(std::move(config.readGuard))
 {
 }
 
@@ -102,6 +103,7 @@ FileStateTracker BuildDriver::makeTracker() const
     FileStateTracker tracker(m_db, m_hasher);
     for (const auto& [extension, pattern] : m_contentFilters)
         tracker.setIgnorePattern(extension, pattern);
+    tracker.setReadGuard(m_readGuard);
     return tracker;
 }
 
@@ -128,10 +130,10 @@ ToolContext BuildDriver::makeToolContext() const
     return ToolContext(
         m_inv,
         [logFile] { return LogParser { }.parse(logFile).value_or(LogRecord { }); },
-        [auxFile] {
+        [auxFile, guard = m_readGuard] {
             if (!fs::exists(auxFile))
                 return AuxRecord { };
-            return AuxParser { }.parse(auxFile).value_or(AuxRecord { });
+            return AuxParser { guard }.parse(auxFile).value_or(AuxRecord { });
         },
         [flsFile, flsParser] { return flsParser.parse(flsFile).value_or(FlsRecord { }); },
         m_processRunner);
@@ -234,7 +236,7 @@ std::optional<std::string> BuildDriver::appearedInput(const LogRecord& log) cons
         if (name == ownAux) {
             auto aux = m_inv.jobFile(".aux");
             if (fs::exists(aux, ec))
-                if (auto rec = AuxParser { }.parse(aux); rec && rec->hasUncheckedContent)
+                if (auto rec = AuxParser { m_readGuard }.parse(aux); rec && rec->hasUncheckedContent)
                     return name + " holds package data LaTeX doesn't check";
             continue;
         }

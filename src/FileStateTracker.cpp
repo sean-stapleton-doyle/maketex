@@ -45,6 +45,7 @@ FileStateTracker::statFile(const std::filesystem::path& path)
         .mtimeNanos = (ticks - kTicksFrom1601To1970) * 100,
         .size = (static_cast<int64_t>(data.nFileSizeHigh) << 32)
             | static_cast<int64_t>(data.nFileSizeLow),
+        .regular = (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) == 0,
     };
 }
 
@@ -68,6 +69,7 @@ FileStateTracker::statFile(const std::filesystem::path& path)
         .mtimeNanos = static_cast<int64_t>(ts.tv_sec) * 1'000'000'000
             + static_cast<int64_t>(ts.tv_nsec),
         .size = static_cast<int64_t>(st.st_size),
+        .regular = S_ISREG(st.st_mode),
     };
 }
 
@@ -76,10 +78,12 @@ FileStateTracker::statFile(const std::filesystem::path& path)
 std::expected<FileState, std::error_code> FileStateTracker::snapshot(
     const std::filesystem::path& path) const
 {
+    if (!m_guard.allows(path))
+        return FileState::absent(path.string());
     auto stat = statFile(path);
     if (!stat)
         return std::unexpected(stat.error());
-    if (!*stat)
+    if (!*stat || !(*stat)->regular)
         return FileState::absent(path.string());
     auto mtime = (*stat)->mtimeNanos;
     auto size = (*stat)->size;

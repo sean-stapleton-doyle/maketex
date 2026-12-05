@@ -209,7 +209,7 @@ std::expected<AuxRecord, std::error_code> AuxParser::parse(const fs::path& path)
             if (child.empty() || stack.size() > kMaxAuxDepth)
                 continue;
             auto childPath = frame.file.parent_path() / child;
-            if (!visited.insert(fs::weakly_canonical(childPath)).second)
+            if (!m_guard.allows(childPath) || !visited.insert(fs::weakly_canonical(childPath)).second)
                 continue;
             if (auto childLines = readLines(childPath))
                 stack.push_back({ std::move(childPath), std::move(*childLines) });

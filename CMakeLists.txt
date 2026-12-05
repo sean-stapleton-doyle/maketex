@@ -202,6 +202,7 @@ add_library(maketex STATIC
     src/DocumentProbe.cpp
     src/Blake3Hasher.cpp
     src/FileStateTracker.cpp
+    src/ReadGuard.cpp
     src/parsers/FlsParser.cpp
     src/parsers/LogParser.cpp
     src/parsers/AuxParser.cpp

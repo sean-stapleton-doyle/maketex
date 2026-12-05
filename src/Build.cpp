@@ -136,6 +136,7 @@ namespace {
             .xelatexXdvSplit = modes.xelatexXdvSplit,
         };
         driverConfig.processRunner = options.processRunner;
+        driverConfig.readGuard = readGuardFor(options);
         if (!options.contentFilters.empty())
             driverConfig.contentFilters = build::mergeContentFilters(options.contentFilters);
         return driverConfig;

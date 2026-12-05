@@ -17,7 +17,8 @@ namespace {
         const fs::path& fmtFls,
         const fs::path& preambleTex,
         IFileHasher& hasher,
-        std::optional<std::span<const fs::path>> systemRoots)
+        std::optional<std::span<const fs::path>> systemRoots,
+        const ReadGuard& guard)
     {
         std::vector<std::pair<std::string, std::string>> digests;
         std::error_code ec;
@@ -35,6 +36,13 @@ namespace {
         for (const auto& inp : rec->inputs) {
             if (fs::weakly_canonical(inp, ec) == selfCanon)
                 continue;
+            // Never opened: a FIFO would block, a device never end, and a
+            // path outside the guard is not this build's to read. Recorded
+            // like a missing file, so the key still changes if one appears.
+            if (!guard.allows(inp) || !fs::is_regular_file(inp, ec)) {
+                digests.emplace_back(inp.string(), "MISSING");
+                continue;
+            }
             if (auto h = hasher.hashFile(inp, std::nullopt))
                 digests.emplace_back(inp.string(), hexDigest(*h));
             else
@@ -180,7 +188,8 @@ std::string preparePreambleFormat(const BuildOptions& options,
             options.texFile.parent_path(), fmtFls, preambleTex, hasher,
             systemRoots                  ? systemRoots
                 : options.texSystemRoots ? std::optional<std::span<const fs::path>>(*options.texSystemRoots)
-                                         : std::nullopt);
+                                         : std::nullopt,
+            readGuardFor(options));
         auto material = preambleCacheMaterial(engineArguments.program, options.shellEscape,
             engineArguments.extraOptions, extraEnv, *preambleText, digests);
         return hexDigest(hasher.hashBytes(material));
