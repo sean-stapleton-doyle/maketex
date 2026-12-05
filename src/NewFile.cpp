@@ -167,9 +167,11 @@ std::expected<NewFile, std::error_code> NewFile::create(
     if (ifExists == IfExists::Replace && !::DeleteFileW(path.c_str())
         && ::GetLastError() != ERROR_FILE_NOT_FOUND)
         return std::unexpected(lastError());
-    // CREATE_NEW fails on any existing name, a link included.
+    // CREATE_NEW fails on any existing name, a link included. Without
+    // FILE_FLAG_OPEN_REPARSE_POINT it follows a dangling link and makes
+    // the file the link leads to.
     HANDLE handle = ::CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE,
-        nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         if (::GetLastError() == ERROR_FILE_EXISTS)
             return std::unexpected(std::make_error_code(std::errc::file_exists));

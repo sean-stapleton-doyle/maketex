@@ -324,6 +324,15 @@ protected:
         std::ofstream(p) << content;
         return p;
     }
+
+    // As given on every platform: "\n" is not written as "\r\n".
+    fs::path writeBinaryFile(const std::string& name, const std::string& content) const
+    {
+        fs::path p = m_dir / name;
+        p.make_preferred();
+        std::ofstream(p, std::ios::binary) << content;
+        return p;
+    }
 };
 
 } // namespace maketex::test_utils

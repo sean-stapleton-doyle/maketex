@@ -57,13 +57,24 @@ std::unique_ptr<SQLite::Database> openDatabaseFile(const fs::path& path, int fla
     std::error_code ec;
     auto dir = fs::weakly_canonical(path.parent_path(), ec);
     fs::path file = (ec ? path.parent_path() : dir) / path.filename();
-    if ((flags & SQLite::OPEN_CREATE) != 0) {
-        for (const char* suffix : { "", "-journal", "-wal", "-shm" }) {
-            fs::path name = file;
-            name += suffix;
-            if (fs::is_symlink(fs::symlink_status(name, ec)))
-                fs::remove(name, ec);
-        }
+    // A link at a journal's name is removed: on Windows SQLite would write
+    // the journal through it.
+    for (const char* suffix : { "-journal", "-wal", "-shm" }) {
+        fs::path name = file;
+        name += suffix;
+        if (fs::is_symlink(fs::symlink_status(name, ec)))
+            fs::remove(name, ec);
+    }
+    // A link at the database's own name is replaced when creating it, and
+    // otherwise refused: by OPEN_NOFOLLOW, which SQLite's Windows VFS
+    // does not implement, so there it is refused here.
+    if (fs::is_symlink(fs::symlink_status(file, ec))) {
+        if ((flags & SQLite::OPEN_CREATE) != 0)
+            fs::remove(file, ec);
+#ifdef _WIN32
+        else
+            throw SQLite::Exception("cannot open " + file.string() + ": it is a link");
+#endif
     }
     return std::make_unique<SQLite::Database>(file.string(), flags | SQLite::OPEN_NOFOLLOW);
 }

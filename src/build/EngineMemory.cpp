@@ -39,6 +39,7 @@ void saveDetectedEngine(const BuildOptions& options, EngineKind engine)
         StateDatabase stateDb(std::move(db));
         stateDb.setJobMeta(jobNameFor(options), "detected_engine",
             std::string(engineKindName(engine)));
+        // NOLINTNEXTLINE(bugprone-empty-catch): see the comment inside
     } catch (const std::exception&) {
         // Best-effort cache; the build already succeeded.
     }

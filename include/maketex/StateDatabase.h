@@ -55,17 +55,18 @@ struct StateDbConfig {
     std::string jobName;
 };
 
+// Opens the SQLite database file at path, never through a link. A link
+// left at a journal's name is removed first, and so is one at the
+// database's own name with SQLite::OPEN_CREATE (the name only, never what
+// it leads to); without it, a database reached through a link is refused.
+// SQLite is given the canonical path and, outside Windows, refuses one
+// with a link anywhere in it, so none swapped in later is followed either.
+// Throws SQLite::Exception as SQLite::Database does.
+std::unique_ptr<SQLite::Database> openDatabaseFile(const std::filesystem::path& path, int flags);
+
 // Wraps all SQL operations against the maketex state database.
 // Takes ownership of the SQLite::Database — pass an in-memory database in
 // tests, a file-backed one in production.
-// Opens the SQLite database file at path, never through a link. SQLite is
-// given the canonical path and refuses one with a link anywhere in it, so
-// none swapped in later is followed either; and with SQLite::OPEN_CREATE,
-// a link left at the database's own name, or a journal's, is removed first
-// (the name only, never what it leads to). SQLite opens its journals with
-// O_NOFOLLOW itself. Throws SQLite::Exception as SQLite::Database does.
-std::unique_ptr<SQLite::Database> openDatabaseFile(const std::filesystem::path& path, int flags);
-
 class StateDatabase {
 public:
     // Bumped when the schema or the path encoding changes incompatibly;

@@ -74,7 +74,7 @@ protected:
 
 TEST_F(WriteThroughLinksTest, aPdfLinkedOutOfTheProjectIsNotPublished)
 {
-    auto secret = writeFile("other/secret.txt", "s3cret\n");
+    auto secret = writeBinaryFile("other/secret.txt", "s3cret\n");
     linkOrSkip(secret, m_outDir / "main.pdf");
     if (IsSkipped())
         return;
@@ -88,8 +88,8 @@ TEST_F(WriteThroughLinksTest, aPdfLinkedOutOfTheProjectIsNotPublished)
 
 TEST_F(WriteThroughLinksTest, publishingNeverWritesThroughALinkAtTheTempName)
 {
-    writeFile("project/.maketex/main.pdf", "%PDF-1.5 new\n");
-    auto victim = writeFile("other/victim.txt", "untouched\n");
+    writeBinaryFile("project/.maketex/main.pdf", "%PDF-1.5 new\n");
+    auto victim = writeBinaryFile("other/victim.txt", "untouched\n");
     auto tmp = m_project / ("main.pdf.maketex-tmp-" + std::to_string(maketex::test_utils::processId()));
     linkOrSkip(victim, tmp);
     if (IsSkipped())
@@ -104,8 +104,8 @@ TEST_F(WriteThroughLinksTest, publishingNeverWritesThroughALinkAtTheTempName)
 
 TEST_F(WriteThroughLinksTest, publishingReplacesALinkAtThePublishedName)
 {
-    writeFile("project/.maketex/main.pdf", "%PDF-1.5 new\n");
-    auto victim = writeFile("other/victim.txt", "untouched\n");
+    writeBinaryFile("project/.maketex/main.pdf", "%PDF-1.5 new\n");
+    auto victim = writeBinaryFile("other/victim.txt", "untouched\n");
     linkOrSkip(victim, m_project / "main.pdf");
     if (IsSkipped())
         return;
@@ -135,8 +135,8 @@ TEST_F(WriteThroughLinksTest, mirroringNeverMakesDirectoriesThroughALink)
 {
     fs::create_directories(m_project / "chapters" / "sub");
     fs::create_directories(m_project / "notes" / "sub");
-    writeFile("project/chapters/sub/one.tex", "x\n");
-    writeFile("project/notes/sub/two.tex", "x\n");
+    writeBinaryFile("project/chapters/sub/one.tex", "x\n");
+    writeBinaryFile("project/notes/sub/two.tex", "x\n");
     linkOrSkip(m_other, m_outDir / "chapters");
     if (IsSkipped())
         return;
@@ -166,7 +166,7 @@ TEST_F(WriteThroughLinksTest, theBuildLockIsNeverMadeThroughALink)
 
 TEST_F(WriteThroughLinksTest, theStateDatabaseIsNeverOpenedThroughALink)
 {
-    auto victim = writeFile("other/victim.db", "untouched\n");
+    auto victim = writeBinaryFile("other/victim.db", "untouched\n");
     auto planted = m_other / "planted-journal";
     linkOrSkip(victim, m_outDir / ".maketex.db");
     if (IsSkipped())
@@ -187,7 +187,7 @@ TEST_F(WriteThroughLinksTest, theStateDatabaseIsNeverOpenedThroughALink)
 
 TEST_F(WriteThroughLinksTest, withoutCreateALinkedStateDatabaseIsRefused)
 {
-    auto victim = writeFile("other/victim.db", "untouched\n");
+    auto victim = writeBinaryFile("other/victim.db", "untouched\n");
     linkOrSkip(victim, m_outDir / ".maketex.db");
     if (IsSkipped())
         return;
@@ -201,8 +201,8 @@ TEST_F(WriteThroughLinksTest, withoutCreateALinkedStateDatabaseIsRefused)
 
 TEST_F(WriteThroughLinksTest, thePreambleIsNeverWrittenThroughALink)
 {
-    auto tex = writeFile("project/main.tex", "\\documentclass{article}\n\\begin{document}Hi\\end{document}\n");
-    auto victim = writeFile("other/victim.txt", "untouched\n");
+    auto tex = writeBinaryFile("project/main.tex", "\\documentclass{article}\n\\begin{document}Hi\\end{document}\n");
+    auto victim = writeBinaryFile("other/victim.txt", "untouched\n");
     linkOrSkip(victim, m_outDir / ".main-preamble.tex");
     if (IsSkipped())
         return;
@@ -229,7 +229,7 @@ TEST_F(WriteThroughLinksTest, thePreambleIsNeverWrittenThroughALink)
 
 TEST_F(WriteThroughLinksTest, theEngineMemoryIsNeverWrittenThroughALink)
 {
-    auto victim = writeFile("other/victim.db", "untouched\n");
+    auto victim = writeBinaryFile("other/victim.db", "untouched\n");
     linkOrSkip(victim, m_outDir / ".maketex.db");
     if (IsSkipped())
         return;
@@ -248,9 +248,9 @@ TEST_F(WriteThroughLinksTest, theEngineMemoryIsNeverWrittenThroughALink)
 // lead to is touched.
 TEST_F(WriteThroughLinksTest, aBuildWritesNothingThroughLinksAtItsNames)
 {
-    auto tex = writeFile("project/main.tex", "\\documentclass{article}\n\\begin{document}x\\end{document}\n");
-    auto victimDb = writeFile("other/victim.db", "untouched\n");
-    auto victimPdf = writeFile("other/victim.pdf", "untouched\n");
+    auto tex = writeBinaryFile("project/main.tex", "\\documentclass{article}\n\\begin{document}x\\end{document}\n");
+    auto victimDb = writeBinaryFile("other/victim.db", "untouched\n");
+    auto victimPdf = writeBinaryFile("other/victim.pdf", "untouched\n");
     linkOrSkip(victimDb, m_outDir / ".maketex.db");
     if (IsSkipped())
         return;
@@ -269,7 +269,7 @@ TEST_F(WriteThroughLinksTest, aBuildWritesNothingThroughLinksAtItsNames)
                                              << fs::weakly_canonical(tex).string() << "\n";
         std::ofstream(m_outDir / "main.aux") << "\\relax\n";
         std::ofstream(m_outDir / "main.log") << "This is pdfTeX\n";
-        std::ofstream(m_outDir / "main.pdf") << "%PDF-1.5\n";
+        std::ofstream(m_outDir / "main.pdf", std::ios::binary) << "%PDF-1.5\n";
         return maketex::ProcessResult { .exitCode = 0 };
     };
 

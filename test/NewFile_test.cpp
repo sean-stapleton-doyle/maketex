@@ -75,14 +75,14 @@ TEST_F(NewFileTest, writesANewFile)
 
 TEST_F(NewFileTest, replacingReplacesAFileThere)
 {
-    writeFile("project/a.txt", "old\n");
+    writeBinaryFile("project/a.txt", "old\n");
     EXPECT_FALSE(write(m_project / "a.txt", "new\n"));
     EXPECT_EQ(slurp(m_project / "a.txt"), "new\n");
 }
 
 TEST_F(NewFileTest, replacingRemovesALinkThereNotWhatItLeadsTo)
 {
-    auto secret = writeFile("other/secret.txt", "s3cret\n");
+    auto secret = writeBinaryFile("other/secret.txt", "s3cret\n");
     linkOrSkip(secret, m_project / "a.txt");
     if (IsSkipped())
         return;
@@ -98,7 +98,7 @@ TEST_F(NewFileTest, replacingRemovesALinkThereNotWhatItLeadsTo)
 
 TEST_F(NewFileTest, keepingLeavesAFileThereAlone)
 {
-    writeFile("project/.gitignore", "the user's own\n");
+    writeBinaryFile("project/.gitignore", "the user's own\n");
     EXPECT_EQ(write(m_project / ".gitignore", "*\n", { }, NewFile::IfExists::Keep), std::errc::file_exists);
     EXPECT_EQ(slurp(m_project / ".gitignore"), "the user's own\n");
 }
@@ -142,7 +142,7 @@ TEST_F(NewFileTest, confinedALinkedDirectoryLeadingOutIsRefused)
 
 TEST_F(NewFileTest, renamingReplacesALinkAtTheNewNameNotWhatItLeadsTo)
 {
-    auto secret = writeFile("other/secret.txt", "s3cret\n");
+    auto secret = writeBinaryFile("other/secret.txt", "s3cret\n");
     linkOrSkip(secret, m_project / "main.pdf");
     if (IsSkipped())
         return;
