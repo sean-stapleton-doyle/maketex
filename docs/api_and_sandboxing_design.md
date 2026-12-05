@@ -323,6 +323,67 @@ request; maketex changes go by their maketex number:
 | maketex#62 | Writes never go through links (`NewFile`) | links at the published PDF, its temp file, `.gitignore`, preamble, lock, state database and mirrored directories |
 | maketex-server, last | Full suite through `runBuild` with malicious documents | everything above, end to end |
 
+### Phase 3 decisions: workspaces and build limits
+
+Settled and built in maketex-server#10 (December 2026). The full design,
+with the alternatives considered, is in that repository's
+`openspec/changes/archive/2026-12-05-add-workspaces-and-build-limits/`.
+
+- **The kernel caps each workspace: XFS project quotas.** The workspaces
+  volume is XFS mounted with `prjquota`. Each workspace gets a project ID
+  of its own and `PROJINHERIT`, so everything made inside it is charged to
+  that ID, and the volume's default project limits cap it. No privilege is
+  needed: the owner of a directory may set its project ID, and `statfs` on
+  it reports the project's usage. ext4 has no default limits, so every
+  workspace would need a privileged helper to set its own.
+- **A full workspace looks like a full disk.** XFS fails a write past the
+  limit with `ENOSPC`, not `EDQUOT`. After a failed build the server reads
+  the workspace's usage, and if it is within a margin of either limit, adds
+  a `disk-quota` diagnostic giving the usage and the limits. Freeing space
+  or clearing the build state is enough for the next build.
+- **The server refuses to start without enforced quotas.** It checks that
+  the volume is XFS with project quotas enforced, and that a probe
+  workspace gets exactly the configured limits.
+- **A workspace is capped before anyone can use it.** It is made under a
+  staging name, given its project ID, then renamed to its 128-bit random
+  ID. Project IDs come from a locked counter and are never reused.
+- **Uploads go through directory descriptors.** Each path is walked with
+  `openat2` and `RESOLVE_NO_SYMLINKS`, and the content goes to a temporary
+  file renamed into place. No upload follows a link, leaves a partial
+  file, or writes into `.maketex/`.
+- **A build can't change its own quota.** The seccomp filter also refuses
+  `FS_IOC_FSSETXATTR`, `FS_IOC_SETFLAGS` and `file_setattr`, so nothing in
+  the sandbox can move a file to another project ID or clear
+  `PROJINHERIT`. Under unprivileged bwrap the kernel refuses these anyway;
+  the filter covers bwrap run as root.
+- **`/tmp` has a size.** bwrap's `--size` caps the sandbox's tmpfs below
+  the memory limit, so filling it fails a write with `ENOSPC` instead of
+  ending in an out-of-memory kill.
+- **One place decides each build.** `BuildLease` makes the build's cgroup
+  and sandbox profile from the server's configuration, and destroying it
+  kills whatever is left. `buildOptionsFor` sets every one of maketex's
+  build options from the configuration and the request's main file,
+  engine and SyncTeX setting. Nothing comes from the workspace, so an
+  uploaded `maketex.toml` changes nothing. `buildProject` runs a build
+  through both.
+- **Starting limits**, to be replaced by Phase 4's measurements:
+
+  | Setting | Default |
+  |---|---|
+  | Quota | 1 GiB and 50 000 files per workspace |
+  | Largest file | 256 MiB |
+  | Memory | 1 GiB |
+  | Processes | 64 |
+  | CPU | 1 CPU |
+  | Open files | 256 |
+  | `/tmp` | 64 MiB |
+  | Per-program timeout | 60 s |
+  | Output kept per program | 1 MiB |
+
+Still to come in Phase 3: the worker pool and cancellation, the HTTP and
+WebSocket API, archive uploads, and the workspace lifecycle (leases held
+across builds, and the warm, hot and cold states).
+
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)
 If exposing the service to anonymous public users on the internet, run each
 compile worker (or per-compile container) inside **gVisor (`runsc`)** or
@@ -521,6 +582,9 @@ suite verifying that malicious `.tex` fixtures are blocked cleanly:
    never honours an uploaded `maketex.toml`'s `[[tool]]`, `shell-escape` or
    `output-dir`, which would let the project choose what runs and where it
    writes. Uploads refuse symlinks and special files.
+   Built so far: workspaces with a disk quota the kernel enforces, uploads,
+   and the build options and limits, in maketex-server#10. See "Phase 3
+   decisions".
 4. **Phase 4 — Scale & hardening**: LRU workspace cache eviction, Prometheus
    metrics (compile duration, pass count, queue depth, cache hit rate), and
    optional gVisor/Firecracker backend for public multi-tenant deployments.
