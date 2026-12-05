@@ -9,6 +9,7 @@ add_library(maketex_cli_core STATIC
     PackageInstaller.cpp
     Platform.cpp
     SignalStop.cpp
+    TerminalText.cpp
     commands/DoctorCommand.cpp
     commands/UpdateCommand.cpp
     commands/VersionCommand.cpp
