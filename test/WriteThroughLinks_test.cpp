@@ -18,7 +18,6 @@
 
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <span>
 #include <string>
 #include <system_error>
@@ -42,24 +41,6 @@ protected:
         fs::create_directories(m_outDir);
         fs::create_directories(m_other);
         m_guard = ReadGuard({ m_project });
-    }
-
-    // Symlinks need a privilege on Windows that tests may not have.
-    void linkOrSkip(const fs::path& target, const fs::path& link)
-    {
-        std::error_code ec;
-        if (fs::is_directory(target))
-            fs::create_directory_symlink(target, link, ec);
-        else
-            fs::create_symlink(target, link, ec);
-        if (ec)
-            GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
-    }
-
-    static std::string slurp(const fs::path& path)
-    {
-        std::ifstream in(path, std::ios::binary);
-        return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
     }
 
     fs::path m_project;

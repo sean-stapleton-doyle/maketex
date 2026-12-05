@@ -24,6 +24,9 @@ namespace maketex {
 // When guard is confined, the directory the file is made in must lie
 // inside it, as checked on the directory that was opened (see
 // RegularFile): errc::permission_denied otherwise.
+//
+// The file is made with mode, less the umask; Windows ignores it. The
+// default gives no access to others.
 class NewFile {
 public:
     enum class IfExists {
@@ -31,8 +34,13 @@ public:
         Keep,
     };
 
+    static constexpr std::filesystem::perms kDefaultMode = std::filesystem::perms::owner_read
+        | std::filesystem::perms::owner_write | std::filesystem::perms::group_read
+        | std::filesystem::perms::group_write;
+
     static std::expected<NewFile, std::error_code> create(const std::filesystem::path& path,
-        const ReadGuard& guard = { }, IfExists ifExists = IfExists::Replace);
+        const ReadGuard& guard = { }, IfExists ifExists = IfExists::Replace,
+        std::filesystem::perms mode = kDefaultMode);
 
     NewFile(NewFile&&) noexcept;
     NewFile& operator=(NewFile&&) noexcept;

@@ -115,6 +115,7 @@ namespace {
     // it: a viewer refreshing mid-publish sees old or new, never a torn
     // file. src is read as RegularFile and the temp file made as NewFile,
     // both through guard, so a link at either name is never followed.
+    // dest gets src's mode, as copy_file gave it.
     bool publishOne(const fs::path& src, const fs::path& dest, const ReadGuard& guard)
     {
         auto in = RegularFile::open(src, guard, RegularFile::Mode::Binary);
@@ -128,7 +129,9 @@ namespace {
 #else
         tmp += ".maketex-tmp-" + std::to_string(::getpid());
 #endif
-        auto out = NewFile::create(tmp, guard);
+        std::error_code ec;
+        auto mode = fs::status(src, ec).permissions();
+        auto out = NewFile::create(tmp, guard, NewFile::IfExists::Replace, ec ? NewFile::kDefaultMode : mode);
         if (!out)
             return false;
         out->stream() << in->stream().rdbuf();

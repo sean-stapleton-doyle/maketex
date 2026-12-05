@@ -144,7 +144,7 @@ struct NewFile::Impl {
 };
 
 std::expected<NewFile, std::error_code> NewFile::create(
-    const fs::path& path, const ReadGuard& guard, IfExists ifExists)
+    const fs::path& path, const ReadGuard& guard, IfExists ifExists, [[maybe_unused]] fs::perms mode)
 {
     auto name = path.filename();
     if (name.empty() || name == "." || name == "..")
@@ -211,7 +211,8 @@ std::expected<NewFile, std::error_code> NewFile::create(
     if (ifExists == IfExists::Replace && ::unlinkat(dirFd, name.c_str(), 0) != 0 && errno != ENOENT)
         return fail(lastError());
     // O_EXCL: never through a link at the name, nor onto anything there.
-    int fd = ::openat(dirFd, name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+    int fd = ::openat(dirFd, name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+        static_cast<mode_t>(mode & fs::perms::all));
     if (fd < 0)
         return fail(lastError());
     return NewFile(std::make_unique<Impl>(dirFd, name.string(), fd));

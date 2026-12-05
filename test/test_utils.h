@@ -15,6 +15,7 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -207,6 +208,13 @@ inline int processId() { return static_cast<int>(::getpid()); }
 inline void setEnv(const char* name, const std::string& value) { ::setenv(name, value.c_str(), 1); }
 inline void unsetEnv(const char* name) { ::unsetenv(name); }
 inline bool runningAsRoot() { return ::geteuid() == 0; }
+// The process's umask: setting it is the only way to read it.
+inline std::filesystem::perms currentUmask()
+{
+    mode_t mask = ::umask(0);
+    ::umask(mask);
+    return static_cast<std::filesystem::perms>(mask);
+}
 #endif
 
 // An absolute path written POSIX-style: "/usr/x" as is, and "C:/usr/x" on
@@ -332,6 +340,26 @@ protected:
         p.make_preferred();
         std::ofstream(p, std::ios::binary) << content;
         return p;
+    }
+
+    // Symlinks need a privilege on Windows that tests may not have: skips
+    // the test then, so a caller checks IsSkipped() after it.
+    void linkOrSkip(const fs::path& target, const fs::path& link) const
+    {
+        std::error_code ec;
+        if (fs::is_directory(target))
+            fs::create_directory_symlink(target, link, ec);
+        else
+            fs::create_symlink(target, link, ec);
+        if (ec)
+            GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
+    }
+
+    // The file's bytes, as they are on disk.
+    static std::string slurp(const fs::path& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
     }
 };
 

@@ -6,8 +6,6 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <system_error>
 
@@ -29,24 +27,6 @@ protected:
         fs::create_directories(m_project);
         fs::create_directories(m_other);
         m_guard = ReadGuard({ m_project });
-    }
-
-    // Symlinks need a privilege on Windows that tests may not have.
-    void linkOrSkip(const fs::path& target, const fs::path& link)
-    {
-        std::error_code ec;
-        if (fs::is_directory(target))
-            fs::create_directory_symlink(target, link, ec);
-        else
-            fs::create_symlink(target, link, ec);
-        if (ec)
-            GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
-    }
-
-    static std::string slurp(const fs::path& path)
-    {
-        std::ifstream in(path, std::ios::binary);
-        return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
     }
 
     static std::error_code write(const fs::path& path, const std::string& content,
@@ -173,6 +153,19 @@ TEST_F(NewFileTest, aFailedRenameRemovesTheFile)
 }
 
 #ifndef _WIN32
+TEST_F(NewFileTest, isMadeWithTheModeGivenLessTheUmask)
+{
+    const auto mode = fs::perms::owner_read | fs::perms::owner_write | fs::perms::others_read;
+    ASSERT_TRUE(NewFile::create(m_project / "a.txt", { }, NewFile::IfExists::Replace, mode).has_value());
+    EXPECT_EQ(fs::status(m_project / "a.txt").permissions(), mode & ~maketex::test_utils::currentUmask());
+}
+
+TEST_F(NewFileTest, byDefaultOthersHaveNoAccess)
+{
+    EXPECT_FALSE(write(m_project / "a.txt", "x"));
+    EXPECT_EQ(fs::status(m_project / "a.txt").permissions() & fs::perms::others_all, fs::perms::none);
+}
+
 // The directory is checked as opened, and the file made in that directory:
 // however a swap falls, nothing is made outside the guard.
 TEST_F(NewFileTest, aDirectorySwappedDuringTheCreateNeverReceivesAFileOutsideTheGuard)
