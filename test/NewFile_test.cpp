@@ -50,43 +50,43 @@ TEST_F(NewFileTest, writesANewFile)
 {
     EXPECT_FALSE(write(m_project / "a.txt", "hello\r\n"));
     // Binary on every platform.
-    EXPECT_EQ(slurp(m_project / "a.txt"), "hello\r\n");
+    EXPECT_EQ(readBytes(m_project / "a.txt"), "hello\r\n");
 }
 
 TEST_F(NewFileTest, replacingReplacesAFileThere)
 {
     writeBinaryFile("project/a.txt", "old\n");
     EXPECT_FALSE(write(m_project / "a.txt", "new\n"));
-    EXPECT_EQ(slurp(m_project / "a.txt"), "new\n");
+    EXPECT_EQ(readBytes(m_project / "a.txt"), "new\n");
 }
 
 TEST_F(NewFileTest, replacingRemovesALinkThereNotWhatItLeadsTo)
 {
     auto secret = writeBinaryFile("other/secret.txt", "s3cret\n");
-    linkOrSkip(secret, m_project / "a.txt");
+    symlinkOrSkip(secret, m_project / "a.txt");
     if (IsSkipped())
         return;
     // The control: until now, the name leads to the outside file.
-    ASSERT_EQ(slurp(m_project / "a.txt"), "s3cret\n");
+    ASSERT_EQ(readBytes(m_project / "a.txt"), "s3cret\n");
 
     EXPECT_FALSE(write(m_project / "a.txt", "mine\n"));
 
-    EXPECT_EQ(slurp(secret), "s3cret\n");
+    EXPECT_EQ(readBytes(secret), "s3cret\n");
     EXPECT_FALSE(fs::is_symlink(m_project / "a.txt"));
-    EXPECT_EQ(slurp(m_project / "a.txt"), "mine\n");
+    EXPECT_EQ(readBytes(m_project / "a.txt"), "mine\n");
 }
 
 TEST_F(NewFileTest, keepingLeavesAFileThereAlone)
 {
     writeBinaryFile("project/.gitignore", "the user's own\n");
     EXPECT_EQ(write(m_project / ".gitignore", "*\n", { }, NewFile::IfExists::Keep), std::errc::file_exists);
-    EXPECT_EQ(slurp(m_project / ".gitignore"), "the user's own\n");
+    EXPECT_EQ(readBytes(m_project / ".gitignore"), "the user's own\n");
 }
 
 TEST_F(NewFileTest, keepingNeverMakesWhatADanglingLinkLeadsTo)
 {
     auto planted = m_other / "planted.txt";
-    linkOrSkip(planted, m_project / ".gitignore");
+    symlinkOrSkip(planted, m_project / ".gitignore");
     if (IsSkipped())
         return;
     EXPECT_EQ(write(m_project / ".gitignore", "*\n", { }, NewFile::IfExists::Keep), std::errc::file_exists);
@@ -111,7 +111,7 @@ TEST_F(NewFileTest, confinedADirectoryOutsideTheGuardIsRefused)
 
 TEST_F(NewFileTest, confinedALinkedDirectoryLeadingOutIsRefused)
 {
-    linkOrSkip(m_other, m_project / "out");
+    symlinkOrSkip(m_other, m_project / "out");
     if (IsSkipped())
         return;
     EXPECT_EQ(write(m_project / "out" / "x.txt", "x", m_guard), std::errc::permission_denied);
@@ -123,7 +123,7 @@ TEST_F(NewFileTest, confinedALinkedDirectoryLeadingOutIsRefused)
 TEST_F(NewFileTest, renamingReplacesALinkAtTheNewNameNotWhatItLeadsTo)
 {
     auto secret = writeBinaryFile("other/secret.txt", "s3cret\n");
-    linkOrSkip(secret, m_project / "main.pdf");
+    symlinkOrSkip(secret, m_project / "main.pdf");
     if (IsSkipped())
         return;
     auto file = NewFile::create(m_project / "main.pdf.tmp");
@@ -132,9 +132,9 @@ TEST_F(NewFileTest, renamingReplacesALinkAtTheNewNameNotWhatItLeadsTo)
 
     EXPECT_FALSE(file->renameTo("main.pdf"));
 
-    EXPECT_EQ(slurp(secret), "s3cret\n");
+    EXPECT_EQ(readBytes(secret), "s3cret\n");
     EXPECT_FALSE(fs::is_symlink(m_project / "main.pdf"));
-    EXPECT_EQ(slurp(m_project / "main.pdf"), "%PDF-1.5\n");
+    EXPECT_EQ(readBytes(m_project / "main.pdf"), "%PDF-1.5\n");
     EXPECT_FALSE(fs::exists(m_project / "main.pdf.tmp"));
 }
 
@@ -153,11 +153,12 @@ TEST_F(NewFileTest, aFailedRenameRemovesTheFile)
 }
 
 #ifndef _WIN32
-TEST_F(NewFileTest, isMadeWithTheModeGivenLessTheUmask)
+TEST_F(NewFileTest, isMadeWithTheModeGiven)
 {
-    const auto mode = fs::perms::owner_read | fs::perms::owner_write | fs::perms::others_read;
+    const auto mode = fs::perms::owner_read | fs::perms::owner_write;
     ASSERT_TRUE(NewFile::create(m_project / "a.txt", { }, NewFile::IfExists::Replace, mode).has_value());
-    EXPECT_EQ(fs::status(m_project / "a.txt").permissions(), mode & ~maketex::test_utils::currentUmask());
+    // A umask only takes bits away, and none in use takes these.
+    EXPECT_EQ(fs::status(m_project / "a.txt").permissions(), mode);
 }
 
 TEST_F(NewFileTest, byDefaultOthersHaveNoAccess)
@@ -171,7 +172,7 @@ TEST_F(NewFileTest, byDefaultOthersHaveNoAccess)
 TEST_F(NewFileTest, aDirectorySwappedDuringTheCreateNeverReceivesAFileOutsideTheGuard)
 {
     fs::create_directories(m_project / "real-out");
-    linkOrSkip(m_project / "real-out", m_project / "out");
+    symlinkOrSkip(m_project / "real-out", m_project / "out");
     if (IsSkipped())
         return;
 

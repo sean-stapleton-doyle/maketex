@@ -56,7 +56,7 @@ protected:
 TEST_F(WriteThroughLinksTest, aPdfLinkedOutOfTheProjectIsNotPublished)
 {
     auto secret = writeBinaryFile("other/secret.txt", "s3cret\n");
-    linkOrSkip(secret, m_outDir / "main.pdf");
+    symlinkOrSkip(secret, m_outDir / "main.pdf");
     if (IsSkipped())
         return;
 
@@ -64,7 +64,7 @@ TEST_F(WriteThroughLinksTest, aPdfLinkedOutOfTheProjectIsNotPublished)
     EXPECT_FALSE(fs::exists(m_project / "main.pdf"));
     // The control: unconfined, the linked PDF is what gets published.
     EXPECT_EQ(maketex::publishArtifacts(m_outDir, m_project, "main").size(), 1u);
-    EXPECT_EQ(slurp(m_project / "main.pdf"), "s3cret\n");
+    EXPECT_EQ(readBytes(m_project / "main.pdf"), "s3cret\n");
 }
 
 TEST_F(WriteThroughLinksTest, publishingNeverWritesThroughALinkAtTheTempName)
@@ -72,14 +72,14 @@ TEST_F(WriteThroughLinksTest, publishingNeverWritesThroughALinkAtTheTempName)
     writeBinaryFile("project/.maketex/main.pdf", "%PDF-1.5 new\n");
     auto victim = writeBinaryFile("other/victim.txt", "untouched\n");
     auto tmp = m_project / ("main.pdf.maketex-tmp-" + std::to_string(maketex::test_utils::processId()));
-    linkOrSkip(victim, tmp);
+    symlinkOrSkip(victim, tmp);
     if (IsSkipped())
         return;
 
     EXPECT_EQ(maketex::publishArtifacts(m_outDir, m_project, "main").size(), 1u);
 
-    EXPECT_EQ(slurp(victim), "untouched\n");
-    EXPECT_EQ(slurp(m_project / "main.pdf"), "%PDF-1.5 new\n");
+    EXPECT_EQ(readBytes(victim), "untouched\n");
+    EXPECT_EQ(readBytes(m_project / "main.pdf"), "%PDF-1.5 new\n");
     EXPECT_FALSE(fs::exists(fs::symlink_status(tmp)));
 }
 
@@ -87,15 +87,15 @@ TEST_F(WriteThroughLinksTest, publishingReplacesALinkAtThePublishedName)
 {
     writeBinaryFile("project/.maketex/main.pdf", "%PDF-1.5 new\n");
     auto victim = writeBinaryFile("other/victim.txt", "untouched\n");
-    linkOrSkip(victim, m_project / "main.pdf");
+    symlinkOrSkip(victim, m_project / "main.pdf");
     if (IsSkipped())
         return;
 
     EXPECT_EQ(maketex::publishArtifacts(m_outDir, m_project, "main", m_guard).size(), 1u);
 
-    EXPECT_EQ(slurp(victim), "untouched\n");
+    EXPECT_EQ(readBytes(victim), "untouched\n");
     EXPECT_FALSE(fs::is_symlink(m_project / "main.pdf"));
-    EXPECT_EQ(slurp(m_project / "main.pdf"), "%PDF-1.5 new\n");
+    EXPECT_EQ(readBytes(m_project / "main.pdf"), "%PDF-1.5 new\n");
 }
 
 // ── The output directory ──
@@ -103,7 +103,7 @@ TEST_F(WriteThroughLinksTest, publishingReplacesALinkAtThePublishedName)
 TEST_F(WriteThroughLinksTest, theGitignoreIsNeverMadeThroughADanglingLink)
 {
     auto planted = m_other / "planted";
-    linkOrSkip(planted, m_outDir / ".gitignore");
+    symlinkOrSkip(planted, m_outDir / ".gitignore");
     if (IsSkipped())
         return;
 
@@ -118,7 +118,7 @@ TEST_F(WriteThroughLinksTest, mirroringNeverMakesDirectoriesThroughALink)
     fs::create_directories(m_project / "notes" / "sub");
     writeBinaryFile("project/chapters/sub/one.tex", "x\n");
     writeBinaryFile("project/notes/sub/two.tex", "x\n");
-    linkOrSkip(m_other, m_outDir / "chapters");
+    symlinkOrSkip(m_other, m_outDir / "chapters");
     if (IsSkipped())
         return;
 
@@ -132,7 +132,7 @@ TEST_F(WriteThroughLinksTest, mirroringNeverMakesDirectoriesThroughALink)
 TEST_F(WriteThroughLinksTest, theBuildLockIsNeverMadeThroughALink)
 {
     auto planted = m_other / "planted.lock";
-    linkOrSkip(planted, m_outDir / ".main.lock");
+    symlinkOrSkip(planted, m_outDir / ".main.lock");
     if (IsSkipped())
         return;
 
@@ -149,10 +149,10 @@ TEST_F(WriteThroughLinksTest, theStateDatabaseIsNeverOpenedThroughALink)
 {
     auto victim = writeBinaryFile("other/victim.db", "untouched\n");
     auto planted = m_other / "planted-journal";
-    linkOrSkip(victim, m_outDir / ".maketex.db");
+    symlinkOrSkip(victim, m_outDir / ".maketex.db");
     if (IsSkipped())
         return;
-    linkOrSkip(planted, m_outDir / ".maketex.db-journal");
+    symlinkOrSkip(planted, m_outDir / ".maketex.db-journal");
 
     {
         maketex::StateDatabase db(maketex::openDatabaseFile(
@@ -160,7 +160,7 @@ TEST_F(WriteThroughLinksTest, theStateDatabaseIsNeverOpenedThroughALink)
         db.setJobMeta("main", "probe", "1");
     }
 
-    EXPECT_EQ(slurp(victim), "untouched\n");
+    EXPECT_EQ(readBytes(victim), "untouched\n");
     EXPECT_FALSE(fs::exists(planted));
     EXPECT_FALSE(fs::is_symlink(m_outDir / ".maketex.db"));
     EXPECT_TRUE(fs::is_regular_file(m_outDir / ".maketex.db"));
@@ -169,12 +169,12 @@ TEST_F(WriteThroughLinksTest, theStateDatabaseIsNeverOpenedThroughALink)
 TEST_F(WriteThroughLinksTest, withoutCreateALinkedStateDatabaseIsRefused)
 {
     auto victim = writeBinaryFile("other/victim.db", "untouched\n");
-    linkOrSkip(victim, m_outDir / ".maketex.db");
+    symlinkOrSkip(victim, m_outDir / ".maketex.db");
     if (IsSkipped())
         return;
 
     EXPECT_THROW(maketex::openDatabaseFile(m_outDir / ".maketex.db", SQLite::OPEN_READWRITE), SQLite::Exception);
-    EXPECT_EQ(slurp(victim), "untouched\n");
+    EXPECT_EQ(readBytes(victim), "untouched\n");
     EXPECT_TRUE(fs::is_symlink(m_outDir / ".maketex.db"));
 }
 
@@ -184,7 +184,7 @@ TEST_F(WriteThroughLinksTest, thePreambleIsNeverWrittenThroughALink)
 {
     auto tex = writeBinaryFile("project/main.tex", "\\documentclass{article}\n\\begin{document}Hi\\end{document}\n");
     auto victim = writeBinaryFile("other/victim.txt", "untouched\n");
-    linkOrSkip(victim, m_outDir / ".main-preamble.tex");
+    symlinkOrSkip(victim, m_outDir / ".main-preamble.tex");
     if (IsSkipped())
         return;
 
@@ -196,14 +196,14 @@ TEST_F(WriteThroughLinksTest, thePreambleIsNeverWrittenThroughALink)
     const std::vector<fs::path> noSystemRoots;
     std::string dumped;
     maketex::ProcessRunner fakeIni = [&](const maketex::ProcessLaunchSpec&) {
-        dumped = slurp(m_outDir / ".main-preamble.tex");
+        dumped = readBytes(m_outDir / ".main-preamble.tex");
         return maketex::ProcessResult { .exitCode = 1 };
     };
 
     (void)maketex::build::preparePreambleFormat(options, { }, m_outDir, "main", { }, stateDb, hasher, fakeIni,
         std::span<const fs::path>(noSystemRoots));
 
-    EXPECT_EQ(slurp(victim), "untouched\n");
+    EXPECT_EQ(readBytes(victim), "untouched\n");
     // The format was still dumped, from a file of maketex's own.
     EXPECT_NE(dumped.find("\\dump"), std::string::npos);
 }
@@ -211,14 +211,14 @@ TEST_F(WriteThroughLinksTest, thePreambleIsNeverWrittenThroughALink)
 TEST_F(WriteThroughLinksTest, theEngineMemoryIsNeverWrittenThroughALink)
 {
     auto victim = writeBinaryFile("other/victim.db", "untouched\n");
-    linkOrSkip(victim, m_outDir / ".maketex.db");
+    symlinkOrSkip(victim, m_outDir / ".maketex.db");
     if (IsSkipped())
         return;
     maketex::BuildOptions options { .texFile = m_project / "main.tex" };
 
     maketex::build::saveDetectedEngine(options, maketex::EngineKind::LuaLaTeX);
 
-    EXPECT_EQ(slurp(victim), "untouched\n");
+    EXPECT_EQ(readBytes(victim), "untouched\n");
     EXPECT_EQ(maketex::build::loadDetectedEngine(options), maketex::EngineKind::LuaLaTeX);
 }
 
@@ -232,12 +232,12 @@ TEST_F(WriteThroughLinksTest, aBuildWritesNothingThroughLinksAtItsNames)
     auto tex = writeBinaryFile("project/main.tex", "\\documentclass{article}\n\\begin{document}x\\end{document}\n");
     auto victimDb = writeBinaryFile("other/victim.db", "untouched\n");
     auto victimPdf = writeBinaryFile("other/victim.pdf", "untouched\n");
-    linkOrSkip(victimDb, m_outDir / ".maketex.db");
+    symlinkOrSkip(victimDb, m_outDir / ".maketex.db");
     if (IsSkipped())
         return;
-    linkOrSkip(victimPdf, m_project / "main.pdf");
-    linkOrSkip(m_other / "planted.lock", m_outDir / ".main.lock");
-    linkOrSkip(m_other / "planted.gitignore", m_outDir / ".gitignore");
+    symlinkOrSkip(victimPdf, m_project / "main.pdf");
+    symlinkOrSkip(m_other / "planted.lock", m_outDir / ".main.lock");
+    symlinkOrSkip(m_other / "planted.gitignore", m_outDir / ".gitignore");
 
     maketex::BuildOptions options;
     options.texFile = tex;
@@ -257,9 +257,9 @@ TEST_F(WriteThroughLinksTest, aBuildWritesNothingThroughLinksAtItsNames)
     auto result = maketex::runBuild(options);
 
     ASSERT_TRUE(result.success) << result.lastError;
-    EXPECT_EQ(slurp(victimDb), "untouched\n");
-    EXPECT_EQ(slurp(victimPdf), "untouched\n");
+    EXPECT_EQ(readBytes(victimDb), "untouched\n");
+    EXPECT_EQ(readBytes(victimPdf), "untouched\n");
     EXPECT_FALSE(fs::exists(m_other / "planted.lock"));
     EXPECT_FALSE(fs::exists(m_other / "planted.gitignore"));
-    EXPECT_EQ(slurp(m_project / "main.pdf"), "%PDF-1.5\n");
+    EXPECT_EQ(readBytes(m_project / "main.pdf"), "%PDF-1.5\n");
 }
