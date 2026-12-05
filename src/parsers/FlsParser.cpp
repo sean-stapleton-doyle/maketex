@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <unordered_set>
+#include <utility>
 
 namespace maketex {
 
@@ -39,7 +40,7 @@ std::expected<FlsRecord, std::error_code> FlsParser::parse(const fs::path& path)
     FlsRecord rec;
     std::unordered_set<std::string> seenIn, seenOut;
 
-    auto r = detail::forEachLine(path, [&](std::string_view line) {
+    auto r = detail::forEachLine(path, m_guard, [&](std::string_view line) {
         if (line.starts_with("PWD ")) {
             rec.pwd = safeWeaklyCanonical(fs::path(line.substr(4)));
         } else if (line.starts_with("INPUT ")) {
@@ -92,9 +93,9 @@ bool FlsParser::isIgnored(const fs::path& p) const
 }
 
 FlsParser projectFlsParser(const fs::path& projectDir,
-    const std::vector<fs::path>& ignorePrefixes)
+    const std::vector<fs::path>& ignorePrefixes, ReadGuard guard)
 {
-    FlsParser parser;
+    FlsParser parser { std::move(guard) };
     parser.overridePwd(projectDir);
     for (const auto& prefix : ignorePrefixes)
         parser.addIgnorePrefix(prefix);

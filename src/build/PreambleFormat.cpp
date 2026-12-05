@@ -1,5 +1,6 @@
 #include "maketex/build/PreambleFormat.h"
 
+#include "maketex/RegularFile.h"
 #include "maketex/parsers/FlsParser.h"
 
 #include <fstream>
@@ -28,7 +29,7 @@ namespace {
         std::vector<fs::path> roots = systemRoots
             ? std::vector<fs::path>(systemRoots->begin(), systemRoots->end())
             : texSystemRoots();
-        auto rec = projectFlsParser(projectRoot, roots).parse(fmtFls);
+        auto rec = projectFlsParser(projectRoot, roots, guard).parse(fmtFls);
         if (!rec)
             return digests;
 
@@ -88,10 +89,10 @@ std::optional<std::string> extractDumpablePreambleText(std::string_view texSourc
 
 std::optional<std::string> extractDumpablePreamble(const fs::path& texFile)
 {
-    std::ifstream in(texFile);
-    if (!in)
+    auto file = RegularFile::open(texFile);
+    if (!file)
         return std::nullopt;
-    std::string content((std::istreambuf_iterator<char>(in)), { });
+    std::string content((std::istreambuf_iterator<char>(file->stream())), { });
     return extractDumpablePreambleText(content);
 }
 

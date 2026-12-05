@@ -108,7 +108,8 @@ namespace {
         const EngineArguments& engineArguments,
         const fs::path& outDir,
         const EngineInvocation& inv,
-        std::vector<ITool*> toolPtrs)
+        std::vector<ITool*> toolPtrs,
+        ReadGuard readGuard)
     {
         const bool xdvAvailable = engineKind == EngineKind::XeLaTeX
             && build::findOnPath("xdvipdfmx").has_value();
@@ -136,7 +137,7 @@ namespace {
             .xelatexXdvSplit = modes.xelatexXdvSplit,
         };
         driverConfig.processRunner = options.processRunner;
-        driverConfig.readGuard = readGuardFor(options);
+        driverConfig.readGuard = std::move(readGuard);
         if (!options.contentFilters.empty())
             driverConfig.contentFilters = build::mergeContentFilters(options.contentFilters);
         return driverConfig;
@@ -173,7 +174,10 @@ namespace {
         auto engine = createEngine(engineKind, engineArguments, options.processRunner);
         fs::path outDir = prepareOutputDir(options);
 
-        Blake3Hasher hasher;
+        // What this build may read: the hasher opens files through it, as
+        // the driver's parsers do.
+        auto readGuard = readGuardFor(options);
+        Blake3Hasher hasher { readGuard };
         auto tools = createTools(options);
         auto extraEnv = build::searchPathEnv(options);
         auto inv = makeEngineInvocation(options, outDir, flagJobName, extraEnv);
@@ -206,7 +210,7 @@ namespace {
             options, engineKind, engineArguments, outDir, extraEnv, stateDb, hasher, inv);
 
         auto driverConfig = makeDriverConfig(
-            options, engineKind, engineArguments, outDir, inv, std::move(toolPtrs));
+            options, engineKind, engineArguments, outDir, inv, std::move(toolPtrs), readGuard);
         BuildDriver driver(*engine, stateDb, hasher, inv, std::move(driverConfig));
         BuildResult result;
         static_cast<DriverResult&>(result) = driver.run();

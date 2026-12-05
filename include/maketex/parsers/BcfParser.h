@@ -1,9 +1,12 @@
 #pragma once
 
+#include "maketex/ReadGuard.h"
+
 #include <expected>
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace maketex {
@@ -17,8 +20,18 @@ struct BcfRecord {
 
 class BcfParser {
 public:
+    // Reads through guard (see RegularFile): confined, a bcf file that
+    // resolves outside it is an error rather than read.
+    explicit BcfParser(ReadGuard guard = { })
+        : m_guard(std::move(guard))
+    {
+    }
+
     std::expected<BcfRecord, std::error_code> parse(
         const std::filesystem::path& path) const;
+
+private:
+    ReadGuard m_guard;
 };
 
 } // namespace maketex

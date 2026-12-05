@@ -1,22 +1,13 @@
 #include "maketex/Blake3Hasher.h"
 
+#include "maketex/RegularFile.h"
+
 #include <blake3.h>
 
 #include <array>
-#include <cerrno>
-#include <fstream>
 #include <string>
 
 namespace maketex {
-
-namespace {
-
-    std::error_code openError()
-    {
-        return std::error_code(errno, std::system_category());
-    }
-
-} // namespace
 
 std::expected<Hash, std::error_code> Blake3Hasher::hashFile(
     const std::filesystem::path& path,
@@ -36,9 +27,10 @@ std::expected<Hash, std::error_code> Blake3Hasher::hashFile(
         // Binary, so the bytes hashed are the file's own on every platform
         // (a Windows text stream would turn \r\n into \n). The pattern sees
         // the line without a CRLF's \r, which `.` and `$` would trip on.
-        std::ifstream file(path, std::ios::binary);
-        if (!file)
-            return std::unexpected(openError());
+        auto opened = RegularFile::open(path, m_guard, RegularFile::Mode::Binary);
+        if (!opened)
+            return std::unexpected(opened.error());
+        auto& file = opened->stream();
         std::string line;
         while (std::getline(file, line)) {
             bool trailingNewline = !file.eof();
@@ -53,9 +45,10 @@ std::expected<Hash, std::error_code> Blake3Hasher::hashFile(
         }
     } else {
         // Binary mode: feed raw bytes in chunks.
-        std::ifstream file(path, std::ios::binary);
-        if (!file)
-            return std::unexpected(openError());
+        auto opened = RegularFile::open(path, m_guard, RegularFile::Mode::Binary);
+        if (!opened)
+            return std::unexpected(opened.error());
+        auto& file = opened->stream();
         std::array<char, 65536> buf;
         while (file.read(buf.data(), static_cast<std::streamsize>(buf.size()))
             || file.gcount() > 0)

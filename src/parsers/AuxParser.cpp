@@ -135,10 +135,10 @@ std::expected<AuxRecord, std::error_code> AuxParser::parse(const fs::path& path)
 {
     // Reads a whole .aux so the walk below can descend into a child at
     // the point of its \@input and resume the parent afterwards.
-    auto readLines = [](const fs::path& file)
+    auto readLines = [this](const fs::path& file)
         -> std::expected<std::vector<std::string>, std::error_code> {
         std::vector<std::string> lines;
-        auto r = detail::forEachLine(file, [&](std::string_view line) {
+        auto r = detail::forEachLine(file, m_guard, [&](std::string_view line) {
             lines.emplace_back(line);
         });
         if (!r)

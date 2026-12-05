@@ -81,6 +81,7 @@ namespace {
     }
 
     void appendToolSources(const BuildOptions& options,
+        const ReadGuard& guard,
         const EngineInvocation& inv,
         const FlsRecord& record,
         const fs::path& outDirCanonical,
@@ -93,14 +94,16 @@ namespace {
         auto auxFile = inv.jobFile(".aux");
         ToolContext ctx(
             inv,
-            [logFile] { return LogParser { }.parse(logFile).value_or(LogRecord { }); },
-            [auxFile] {
+            [logFile, guard] { return LogParser { guard }.parse(logFile).value_or(LogRecord { }); },
+            [auxFile, guard] {
                 std::error_code ec;
                 if (!fs::exists(auxFile, ec))
                     return AuxRecord { };
-                return AuxParser { }.parse(auxFile).value_or(AuxRecord { });
+                return AuxParser { guard }.parse(auxFile).value_or(AuxRecord { });
             },
-            [record] { return record; });
+            [record] { return record; },
+            { },
+            guard);
 
         for (ToolKind kind : options.tools) {
             auto tool = createTool(kind);
@@ -139,7 +142,8 @@ std::optional<BuildFileSets> scanBuildFiles(const BuildOptions& options)
     };
     fs::path flsPath = inv.jobFile(".fls");
     auto systemRoots = texSystemRootsFor(options);
-    auto flsParser = projectFlsParser(options.texFile.parent_path(), systemRoots);
+    auto guard = readGuardFor(options, systemRoots);
+    auto flsParser = projectFlsParser(options.texFile.parent_path(), systemRoots, guard);
 
     auto record = flsParser.parse(flsPath);
     if (!record)
@@ -166,7 +170,7 @@ std::optional<BuildFileSets> scanBuildFiles(const BuildOptions& options)
     // Auxiliary tools read files the TeX engine never opens (.bib databases,
     // local .bst styles), so they are absent from the .fls. Include them as
     // sources so `maketex watch` rebuilds when a bibliography is edited.
-    appendToolSources(options, inv, *record, outDirCanonical, systemRootsCanonical,
+    appendToolSources(options, guard, inv, *record, outDirCanonical, systemRootsCanonical,
         outputPaths, seenSources, sets.sources);
 
     sets.generated = std::move(record->outputs);

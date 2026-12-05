@@ -1,6 +1,7 @@
 #include "maketex/build/BuildHeuristics.h"
 
-#include <fstream>
+#include "maketex/RegularFile.h"
+
 #include <map>
 #include <system_error>
 
@@ -51,9 +52,10 @@ bool likelyMultiPassColdBuild(const fs::path& texFile, const fs::path& auxFile)
     std::error_code ec;
     if (fs::exists(auxFile, ec))
         return false; // warm build: often finishes in 1 pass
-    std::ifstream in(texFile);
-    if (!in)
+    auto file = RegularFile::open(texFile);
+    if (!file)
         return false;
+    auto& in = file->stream();
     std::string text;
     std::string line;
     while (std::getline(in, line) && text.size() < kMultiPassScanLimit) {

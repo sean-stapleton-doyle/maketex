@@ -12,6 +12,7 @@
 #include "maketex/StateDatabase.h"
 #include "maketex/ToolContext.h"
 #include "maketex/ToolInvocation.h"
+#include "maketex/diagnostics/SourceResolver.h"
 #include "maketex/graph/BuildGraph.h"
 #include "maketex/parsers/FlsParser.h"
 #include "maketex/parsers/LogParser.h"
@@ -246,6 +247,8 @@ private:
     ProcessRunner m_processRunner;
     std::function<std::int64_t()> m_clock;
     ReadGuard m_readGuard;
+    // The diagnostics' file lookups, through m_readGuard.
+    diagnostics::FilesystemSourceResolver m_sourceResolver;
 
     BuildGraph m_graph;
 };

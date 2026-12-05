@@ -1,11 +1,11 @@
 #include "maketex/DocumentProbe.h"
 
+#include "maketex/RegularFile.h"
 #include "maketex/build/Containment.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <fstream>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -53,10 +53,14 @@ namespace {
         return line;
     }
 
-    // The preamble of file (up to \begin{document}) with comments removed.
-    std::string readPreamble(const fs::path& file)
+    // The preamble of file (up to \begin{document}) with comments removed,
+    // read through guard (see RegularFile); empty if it cannot be.
+    std::string readPreamble(const fs::path& file, const ReadGuard& guard)
     {
-        std::ifstream in(file);
+        auto opened = RegularFile::open(file, guard);
+        if (!opened)
+            return { };
+        auto& in = opened->stream();
         std::string preamble;
         std::string line;
         while (std::getline(in, line) && preamble.size() < kMaxPreambleBytes) {
@@ -143,7 +147,10 @@ namespace {
 
     bool startsDocument(const fs::path& file)
     {
-        std::ifstream in(file);
+        auto opened = RegularFile::open(file);
+        if (!opened)
+            return false;
+        auto& in = opened->stream();
         std::string line;
         // \documentclass comes first in practice; magic comments, a license
         // header, \DocumentMetadata, or \RequirePackage{…} lines may precede it.
@@ -238,7 +245,9 @@ MagicComments readMagicComments(const fs::path& texFile)
 {
     MagicComments magic;
     std::optional<EngineKind> texstudio;
-    std::ifstream in(texFile);
+    auto opened = RegularFile::open(texFile);
+    std::istringstream unreadable;
+    std::istream& in = opened ? opened->stream() : unreadable;
     std::string line;
     for (int i = 0; i < kMagicCommentLines && std::getline(in, line); ++i) {
         auto text = trim(line);
@@ -307,14 +316,16 @@ EngineChoice detectEngine(const fs::path& texFile, const std::optional<fs::path>
     if (auto magic = readMagicComments(texFile); magic.program)
         return { .kind = *magic.program, .reason = magic.programComment };
 
-    auto preamble = readPreamble(texFile);
+    // Only the project's own files, when it has one.
+    ReadGuard guard = within ? ReadGuard({ *within }) : ReadGuard { };
+    auto preamble = readPreamble(texFile, guard);
     // Shared preambles are commonly \input from a file next to the root.
     for (const auto& name : argumentsOf(preamble, "\\input")) {
         fs::path included = texFile.parent_path() / trim(name);
         if (!included.has_extension())
             included += ".tex";
         if (!within || build::isWithin(included, *within))
-            preamble += readPreamble(included);
+            preamble += readPreamble(included, guard);
     }
     preamble = withoutEngineConditionals(preamble);
     std::set<std::string> packages;
@@ -348,10 +359,14 @@ EngineChoice detectEngine(const fs::path& texFile, const std::optional<fs::path>
 
 namespace {
 
-    // The whole file with comments removed (bounded like the preamble).
-    std::string readSource(const fs::path& file)
+    // The whole file with comments removed (bounded like the preamble),
+    // read through guard; empty if it cannot be.
+    std::string readSource(const fs::path& file, const ReadGuard& guard)
     {
-        std::ifstream in(file);
+        auto opened = RegularFile::open(file, guard);
+        if (!opened)
+            return { };
+        auto& in = opened->stream();
         std::string text;
         std::string line;
         while (std::getline(in, line) && text.size() < 4 * kMaxPreambleBytes) {
@@ -393,7 +408,8 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::opt
 
     // The root plus the files it pulls in directly: chapters often hold
     // the \bibliography or \printindex.
-    std::string text = readSource(texFile);
+    ReadGuard guard = within ? ReadGuard({ *within }) : ReadGuard { };
+    std::string text = readSource(texFile, guard);
     for (auto command : { std::string_view { "\\input" }, std::string_view { "\\include" } }) {
         // argumentsOf returns copies, made before the loop appends to text.
         for (const auto& name : argumentsOf(text, command)) {
@@ -401,7 +417,7 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::opt
             if (!child.has_extension())
                 child += ".tex";
             if (!within || build::isWithin(child, *within))
-                text += readSource(child);
+                text += readSource(child, guard);
         }
     }
 

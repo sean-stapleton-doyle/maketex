@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <system_error>
+#include <vector>
 
 namespace fs = std::filesystem;
 using maketex::BuildOptions;
@@ -141,4 +143,53 @@ TEST_F(BuildFileSetsTest, suppliedTexSystemRootsAreUsedInsteadOfKpsewhich)
     ASSERT_TRUE(told.has_value());
     EXPECT_TRUE(contains(told->sources, m_dir / "main.tex"));
     EXPECT_FALSE(contains(told->sources, m_dir / "texmf" / "article.cls"));
+}
+
+// scanBuildFiles reads the .fls, and the .aux for tools' inputs, itself:
+// linked out of the project, neither is read when the build is confined.
+TEST_F(BuildFileSetsTest, aRecorderFileLinkedOutOfTheProjectNamesNoSources)
+{
+    auto project = m_dir / "project";
+    fs::create_directories(project / ".maketex");
+    fs::create_directories(m_dir / "other");
+    auto evil = writeFile("other/evil.fls", "PWD " + project.string() + "\nINPUT main.tex\nINPUT chapter.tex\n");
+    std::error_code ec;
+    fs::create_symlink(evil, project / ".maketex" / "main.fls", ec);
+    if (ec)
+        GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
+    BuildOptions options { .texFile = project / "main.tex" };
+    options.texSystemRoots = std::vector<fs::path> { };
+
+    auto unconfined = scanBuildFiles(options);
+    ASSERT_TRUE(unconfined.has_value());
+    EXPECT_TRUE(contains(unconfined->sources, project / "chapter.tex"));
+
+    options.projectRoot = project;
+    auto confined = scanBuildFiles(options);
+    EXPECT_FALSE(confined.has_value() && contains(confined->sources, project / "chapter.tex"));
+}
+
+TEST_F(BuildFileSetsTest, anAuxLinkedOutOfTheProjectNamesNoSources)
+{
+    auto project = m_dir / "project";
+    fs::create_directories(project / ".maketex");
+    fs::create_directories(m_dir / "other");
+    writeFile("project/refs.bib", "@book{k, title={K}}\n");
+    writeFile("project/.maketex/main.fls", "PWD " + project.string() + "\nINPUT main.tex\n");
+    auto evil = writeFile("other/evil.aux", "\\citation{k}\n\\bibdata{refs}\n");
+    std::error_code ec;
+    fs::create_symlink(evil, project / ".maketex" / "main.aux", ec);
+    if (ec)
+        GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
+    BuildOptions options { .texFile = project / "main.tex" };
+    options.texSystemRoots = std::vector<fs::path> { };
+
+    auto unconfined = scanBuildFiles(options);
+    ASSERT_TRUE(unconfined.has_value());
+    EXPECT_TRUE(contains(unconfined->sources, project / "refs.bib"));
+
+    options.projectRoot = project;
+    auto confined = scanBuildFiles(options);
+    ASSERT_TRUE(confined.has_value());
+    EXPECT_FALSE(contains(confined->sources, project / "refs.bib"));
 }

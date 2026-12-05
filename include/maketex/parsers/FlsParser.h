@@ -1,9 +1,12 @@
 #pragma once
 
+#include "maketex/ReadGuard.h"
+
 #include <expected>
 #include <filesystem>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace maketex {
@@ -21,6 +24,13 @@ struct FlsRecord {
 
 class FlsParser {
 public:
+    // Reads through guard (see RegularFile): confined, an .fls that
+    // resolves outside it is an error rather than read.
+    explicit FlsParser(ReadGuard guard = { })
+        : m_guard(std::move(guard))
+    {
+    }
+
     // Paths rooted under prefix are excluded from both inputs and outputs.
     // Call multiple times to add several prefixes (e.g. TeX distribution roots).
     // prefix is weakly-canonicalized at registration time.
@@ -44,12 +54,13 @@ private:
 
     std::vector<std::filesystem::path> m_ignorePrefixes;
     std::filesystem::path m_pwdOverride;
+    ReadGuard m_guard;
 };
 
 // The parser every consumer of a project's .fls wants: recorded paths
 // re-rooted onto projectDir (the .fls may predate a directory move, as a
 // restored CI cache always does), distribution files left out.
 FlsParser projectFlsParser(const std::filesystem::path& projectDir,
-    const std::vector<std::filesystem::path>& ignorePrefixes);
+    const std::vector<std::filesystem::path>& ignorePrefixes, ReadGuard guard = { });
 
 } // namespace maketex

@@ -48,6 +48,7 @@ BuildDriver::BuildDriver(IEngine& engine,
     , m_processRunner(std::move(config.processRunner))
     , m_clock(std::move(config.clock))
     , m_readGuard(std::move(config.readGuard))
+    , m_sourceResolver(m_readGuard)
 {
 }
 
@@ -95,7 +96,7 @@ std::string BuildDriver::engineRuleName() const
 
 FlsParser BuildDriver::makeFlsParser() const
 {
-    return projectFlsParser(m_inv.texFile.parent_path(), m_ignorePrefixes);
+    return projectFlsParser(m_inv.texFile.parent_path(), m_ignorePrefixes, m_readGuard);
 }
 
 FileStateTracker BuildDriver::makeTracker() const
@@ -129,14 +130,15 @@ ToolContext BuildDriver::makeToolContext() const
     auto flsParser = makeFlsParser();
     return ToolContext(
         m_inv,
-        [logFile] { return LogParser { }.parse(logFile).value_or(LogRecord { }); },
+        [logFile, guard = m_readGuard] { return LogParser { guard }.parse(logFile).value_or(LogRecord { }); },
         [auxFile, guard = m_readGuard] {
             if (!fs::exists(auxFile))
                 return AuxRecord { };
             return AuxParser { guard }.parse(auxFile).value_or(AuxRecord { });
         },
         [flsFile, flsParser] { return flsParser.parse(flsFile).value_or(FlsRecord { }); },
-        m_processRunner);
+        m_processRunner,
+        m_readGuard);
 }
 
 // ── BuildDriver::updateGraphFromFls ───────────────────────────────────────────
@@ -386,7 +388,7 @@ void BuildDriver::finalizeConverged(const RunResult<EngineInvocation>& engineRes
     if (m_xelatexXdvSplit && !finalizeXdv(latexRule, command, state))
         return;
 
-    state.result.diagnostics = diagnostics::extract(engineResult);
+    state.result.diagnostics = diagnostics::extract(engineResult, m_sourceResolver);
     std::ranges::move(state.toolWarnings, std::back_inserter(state.result.diagnostics));
     if (auto policyError = applyDiagnosticPolicy(state.result.diagnostics, m_diagnosticPolicy)) {
         // Failed by diagnostic policy: don't record as succeeded so the next
@@ -433,7 +435,7 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
     if (!engineResult.success()) {
         latexRule.markRan(m_db, false, command);
         state.result.lastError = driver::failureMessage("latex", engineResult);
-        state.result.diagnostics = diagnostics::extract(engineResult);
+        state.result.diagnostics = diagnostics::extract(engineResult, m_sourceResolver);
         return PassStep::Done;
     }
 
