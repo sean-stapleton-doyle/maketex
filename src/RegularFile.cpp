@@ -1,10 +1,10 @@
 #include "maketex/RegularFile.h"
 
+#include "maketex/detail/OpenedPath.h"
+
 #include <array>
 #include <cerrno>
-#include <optional>
 #include <streambuf>
-#include <string>
 #include <utility>
 
 #ifdef _WIN32
@@ -18,9 +18,6 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifdef __APPLE__
-#include <sys/param.h>
-#endif
 #endif
 
 namespace fs = std::filesystem;
@@ -83,49 +80,6 @@ namespace {
         std::array<char, std::size_t { 64 } * 1024> m_buffer { };
     };
 
-#ifdef _WIN32
-    // The path the handle reached, without the \\?\ prefix.
-    std::optional<fs::path> openedPath(HANDLE handle)
-    {
-        std::wstring buffer(MAX_PATH, L'\0');
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            DWORD n = ::GetFinalPathNameByHandleW(
-                handle, buffer.data(), static_cast<DWORD>(buffer.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-            if (n == 0)
-                return std::nullopt;
-            if (n < buffer.size()) {
-                buffer.resize(n);
-                if (buffer.starts_with(L"\\\\?\\UNC\\"))
-                    return fs::path(L"\\\\" + buffer.substr(8));
-                if (buffer.starts_with(L"\\\\?\\"))
-                    return fs::path(buffer.substr(4));
-                return fs::path(buffer);
-            }
-            buffer.resize(n); // n is the size needed, terminator included
-        }
-        return std::nullopt;
-    }
-#else
-    // The path the descriptor reached.
-    std::optional<fs::path> openedPath([[maybe_unused]] int fd)
-    {
-#if defined(__APPLE__)
-        std::array<char, MAXPATHLEN> buffer { };
-        if (::fcntl(fd, F_GETPATH, buffer.data()) == -1)
-            return std::nullopt;
-        return fs::path(buffer.data());
-#elif defined(__linux__)
-        std::error_code ec;
-        auto path = fs::read_symlink("/proc/self/fd/" + std::to_string(fd), ec);
-        if (ec)
-            return std::nullopt;
-        return path;
-#else
-        return std::nullopt;
-#endif
-    }
-#endif
-
 } // namespace
 
 struct RegularFile::Impl {
@@ -164,7 +118,7 @@ std::expected<RegularFile, std::error_code> RegularFile::open(
     if (::GetFileType(handle) != FILE_TYPE_DISK)
         return refuse(std::errc::not_supported);
     if (guard.confined()) {
-        auto real = openedPath(handle);
+        auto real = detail::openedPath(handle);
         if (!real || !guard.allows(*real))
             return refuse(std::errc::permission_denied);
     }
@@ -202,7 +156,7 @@ std::expected<RegularFile, std::error_code> RegularFile::open(
     if (!S_ISREG(st.st_mode))
         return refuse(std::errc::not_supported);
     if (guard.confined()) {
-        auto real = openedPath(fd);
+        auto real = detail::openedPath(fd);
         if (!real || !guard.allows(*real))
             return refuse(std::errc::permission_denied);
     }

@@ -1,9 +1,9 @@
 #include "maketex/build/PreambleFormat.h"
 
+#include "maketex/NewFile.h"
 #include "maketex/RegularFile.h"
 #include "maketex/parsers/FlsParser.h"
 
-#include <fstream>
 #include <iterator>
 #include <system_error>
 
@@ -184,13 +184,14 @@ std::string preparePreambleFormat(const BuildOptions& options,
     const fs::path fmtFls = outDir / (fmtName + ".fls");
     const fs::path preambleTex = outDir / ("." + resolvedJob + "-preamble.tex");
 
+    const ReadGuard guard = readGuardFor(options);
     auto computeKey = [&] {
         auto digests = collectPreambleInputDigests(
             options.texFile.parent_path(), fmtFls, preambleTex, hasher,
             systemRoots                  ? systemRoots
                 : options.texSystemRoots ? std::optional<std::span<const fs::path>>(*options.texSystemRoots)
                                          : std::nullopt,
-            readGuardFor(options));
+            guard);
         auto material = preambleCacheMaterial(engineArguments.program, options.shellEscape,
             engineArguments.extraOptions, extraEnv, *preambleText, digests);
         return hexDigest(hasher.hashBytes(material));
@@ -204,10 +205,15 @@ std::string preparePreambleFormat(const BuildOptions& options,
             return fmtName;
     }
 
-    // Write preamble wrapper + \dump and run `pdflatex -ini`.
+    // Write preamble wrapper + \dump and run `pdflatex -ini`. Made afresh,
+    // never written through a link left at its name.
     {
-        std::ofstream out(preambleTex, std::ios::binary | std::ios::trunc);
-        out << *preambleText << "\n\\dump\n";
+        auto out = NewFile::create(preambleTex, guard);
+        if (!out)
+            return { };
+        out->stream() << *preambleText << "\n\\dump\n";
+        if (out->close())
+            return { };
     }
     ProcessLaunchSpec spec {
         .argv = formatDumpArgs(

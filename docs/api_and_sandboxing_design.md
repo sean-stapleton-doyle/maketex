@@ -178,12 +178,29 @@ So every read is checked on the file that was opened, not on its path
   the project (a forged `(/etc/...` line) no longer makes the diagnostics
   name that file or read it for a line number.
 
+maketex's own writes never go through a link (`NewFile`, maketex#62):
+
+- Each file maketex writes in a project (the published PDF's temp file,
+  `.gitignore`, the preamble `.tex`) is made exclusively, so a link left at
+  its name is never followed. A name that is to be replaced is removed
+  first: the name only, never what a link there leads to. With a
+  `projectRoot`, the directory it is made in must lie inside the project,
+  checked on the directory as opened.
+- The published PDF is read as a `RegularFile` through the build's guard,
+  and renamed over its destination, replacing a link there.
+- The build lock is opened with `O_NOFOLLOW`. The state database is opened
+  by its canonical path with `SQLITE_OPEN_NOFOLLOW`; a link at its name or
+  a journal's is removed first. SQLite opens its journals with
+  `O_NOFOLLOW` itself.
+- Output subdirectories mirroring the sources are made one at a time, and
+  never through a link.
+
 What remains: a hard link inside the project to a host file has a real
 path inside the project, so it passes. Making one needs a file on the same
-filesystem, and maketex-server's filter refuses it. maketex's own writes
-into the workspace (the published PDF, `.gitignore`, the preamble `.tex`,
-the build lock, the state database) still follow links; the next change
-refuses that.
+filesystem, and maketex-server's filter refuses it. The engine's own writes
+into the output directory follow whatever links are there: on the server
+the filter means there are none, but a project someone shares can ship
+them.
 
 ---
 
@@ -298,7 +315,7 @@ request; maketex changes go by their maketex number:
 | maketex#56 | Path guard on hashing; release 1.4.0 | forged `.fls` naming `/dev/zero`, a FIFO, `/etc/shadow` |
 | maketex-server#7 | seccomp filter: no links, FIFOs or device nodes | Lua `lfs.link`, shell `ln`/`mkfifo`/`mknod`, io_uring, x32 |
 | maketex#61 | Reads checked on the opened file (`RegularFile`) | `.aux` linked out of the project, forged log naming a host file, FIFO, device |
-| maketex, next | Writes refuse links | linked published PDF, `.gitignore`, lock and state database |
+| maketex#62 | Writes never go through links (`NewFile`) | links at the published PDF, its temp file, `.gitignore`, preamble, lock, state database and mirrored directories |
 | maketex-server, last | Full suite through `runBuild` with malicious documents | everything above, end to end |
 
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)

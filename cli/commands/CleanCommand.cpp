@@ -32,14 +32,14 @@ namespace {
         std::vector<std::string> readDbJobs(const fs::path& db) override
         {
             StateDatabase state(
-                std::make_unique<SQLite::Database>(db.string(), SQLite::OPEN_READWRITE));
+                openDatabaseFile(db, SQLite::OPEN_READWRITE));
             return state.jobs();
         }
 
         void forgetDbJob(const fs::path& db, const std::string& jobName) override
         {
             StateDatabase state(
-                std::make_unique<SQLite::Database>(db.string(), SQLite::OPEN_READWRITE));
+                openDatabaseFile(db, SQLite::OPEN_READWRITE));
             state.forgetJob(jobName);
         }
 

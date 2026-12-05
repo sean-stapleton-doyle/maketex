@@ -1,13 +1,40 @@
 #include "maketex/build/OutputDir.h"
 
+#include "maketex/NewFile.h"
+
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <system_error>
+#include <tuple>
 
 namespace fs = std::filesystem;
 
 namespace maketex::build {
+
+namespace {
+
+    // outDir / rel, made a directory at a time and never through a link:
+    // a link, or a file, where a directory belongs ends it there.
+    void createBeneath(const fs::path& outDir, const fs::path& rel)
+    {
+        fs::path at = outDir;
+        for (const auto& part : rel) {
+            at /= part;
+            std::error_code ec;
+            auto status = fs::symlink_status(at, ec);
+            if (fs::is_symlink(status))
+                return;
+            if (!fs::exists(status)) {
+                // mkdir: fails on anything put there since, a link included.
+                if (!fs::create_directory(at, ec))
+                    return;
+            } else if (!fs::is_directory(status)) {
+                return;
+            }
+        }
+    }
+
+} // namespace
 
 bool shouldMirrorForFile(const fs::path& p)
 {
@@ -52,16 +79,17 @@ void mirrorSourceDirectories(const fs::path& texDir, const fs::path& outDir)
             continue;
         auto rel = fs::relative(entry.path().parent_path(), texDir, ec);
         if (!ec && !rel.empty() && rel != ".")
-            fs::create_directories(outDir / rel, ec);
+            createBeneath(outDir, rel);
     }
 }
 
-void ignoreInVersionControl(const fs::path& outDir)
+void ignoreInVersionControl(const fs::path& outDir, const ReadGuard& guard)
 {
-    auto gitignore = outDir / ".gitignore";
-    std::error_code ec;
-    if (!fs::exists(gitignore, ec))
-        std::ofstream(gitignore) << "# Created by maketex: build outputs and state.\n*\n";
+    // Keep: never over the user's own, nor through a link left there.
+    if (auto file = NewFile::create(outDir / ".gitignore", guard, NewFile::IfExists::Keep)) {
+        file->stream() << "# Created by maketex: build outputs and state.\n*\n";
+        std::ignore = file->close(); // best effort: the build does not need it
+    }
 }
 
 } // namespace maketex::build

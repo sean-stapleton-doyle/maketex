@@ -3,7 +3,10 @@
 #include <cstring>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
 #include <vector>
+
+namespace fs = std::filesystem;
 
 namespace maketex {
 
@@ -48,6 +51,22 @@ namespace {
     }
 
 } // namespace
+
+std::unique_ptr<SQLite::Database> openDatabaseFile(const fs::path& path, int flags)
+{
+    std::error_code ec;
+    auto dir = fs::weakly_canonical(path.parent_path(), ec);
+    fs::path file = (ec ? path.parent_path() : dir) / path.filename();
+    if ((flags & SQLite::OPEN_CREATE) != 0) {
+        for (const char* suffix : { "", "-journal", "-wal", "-shm" }) {
+            fs::path name = file;
+            name += suffix;
+            if (fs::is_symlink(fs::symlink_status(name, ec)))
+                fs::remove(name, ec);
+        }
+    }
+    return std::make_unique<SQLite::Database>(file.string(), flags | SQLite::OPEN_NOFOLLOW);
+}
 
 StateDatabase::StateDatabase(std::unique_ptr<SQLite::Database> db,
     const StateDbConfig& config)
