@@ -12,6 +12,10 @@ Precedence per field: **CLI flag > config value > built-in default.**
 
 Relative paths in `maketex.toml` resolve against the config file's directory. Unknown keys emit a warning; invalid types or values fail the build.
 
+## Trust
+
+`maketex` trusts a project's `maketex.toml` the way `make` trusts a Makefile. A `[[tool]]` entry runs its command, `shell-escape = true` lets the document run commands, and `output-dir` can name any directory. Build a project you got from someone else only if you would run its Makefile.
+
 ## Full schema
 
 All keys are optional. Values below are examples.

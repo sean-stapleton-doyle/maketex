@@ -1,5 +1,7 @@
 #pragma once
 
+#include "maketex/ReadGuard.h"
+
 #include <filesystem>
 #include <string_view>
 
@@ -14,11 +16,15 @@ bool shouldMirrorForFile(const std::filesystem::path& p);
 bool shouldSkipMirrorDir(std::string_view dirName);
 
 // Mirrors source subdirectories holding TeX/graphics assets into outDir so
-// \include and graphics converters can write into them.
+// \include and graphics converters can write into them. Never through a
+// link: one where a directory belongs in outDir ends that directory's
+// mirroring there.
 void mirrorSourceDirectories(
     const std::filesystem::path& texDir, const std::filesystem::path& outDir);
 
-// Writes a catch-all .gitignore into outDir if one does not already exist.
-void ignoreInVersionControl(const std::filesystem::path& outDir);
+// Writes a catch-all .gitignore into outDir if nothing has that name (see
+// NewFile: never through a link left there; with a confined guard, only
+// into a directory inside it).
+void ignoreInVersionControl(const std::filesystem::path& outDir, const ReadGuard& guard = { });
 
 } // namespace maketex::build

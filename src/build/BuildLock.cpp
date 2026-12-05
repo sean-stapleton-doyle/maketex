@@ -22,7 +22,8 @@ namespace maketex::build {
 BuildLock::BuildLock(const fs::path& path)
     : m_handle(::CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
-          FILE_ATTRIBUTE_NORMAL, nullptr))
+          // A link at the lock's name is opened itself, not followed.
+          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr))
 {
     if (m_handle == INVALID_HANDLE_VALUE)
         return;
@@ -48,7 +49,9 @@ BuildLock::~BuildLock()
 #else
 
 BuildLock::BuildLock(const fs::path& path)
-    : m_fd(::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600))
+    // O_NOFOLLOW: a link at the lock's name is neither followed (creating
+    // or locking whatever it leads to) nor used; the build goes unlocked.
+    : m_fd(::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600))
 {
     if (m_fd >= 0)
         while (::flock(m_fd, LOCK_EX) != 0 && errno == EINTR) { }

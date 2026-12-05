@@ -1,5 +1,6 @@
 #pragma once
 
+#include "maketex/ReadGuard.h"
 #include "maketex/StateDatabase.h"
 
 #include <filesystem>
@@ -23,11 +24,13 @@ bool canReusePublished(bool upToDate,
     std::string_view currentStamp);
 
 // Reuses unchanged published artifacts on up-to-date runs or publishes fresh
-// copies and records the resulting stamp in stateDb.
+// copies (through guard, see publishArtifacts) and records the resulting
+// stamp in stateDb.
 std::vector<std::filesystem::path> publishResultArtifacts(bool upToDate,
     const std::filesystem::path& outDir,
     const std::filesystem::path& destDir,
     const std::string& resolvedJob,
-    StateDatabase& stateDb);
+    StateDatabase& stateDb,
+    const ReadGuard& guard = { });
 
 } // namespace maketex::build

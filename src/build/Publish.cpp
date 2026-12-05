@@ -1,6 +1,8 @@
 #include "maketex/build/Publish.h"
 
 #include "maketex/Build.h"
+#include "maketex/NewFile.h"
+#include "maketex/RegularFile.h"
 #include "maketex/build/TexSystemRoots.h"
 
 #ifdef _WIN32
@@ -11,7 +13,7 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
+#include <string>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -54,7 +56,8 @@ std::vector<fs::path> publishResultArtifacts(bool upToDate,
     const fs::path& outDir,
     const fs::path& destDir,
     const std::string& resolvedJob,
-    StateDatabase& stateDb)
+    StateDatabase& stateDb,
+    const ReadGuard& guard)
 {
     auto recorded = stateDb.getJobMeta(resolvedJob, "published_stamp");
     auto nowStamp = upToDate ? publishedStamp(outDir, destDir, resolvedJob) : std::string { };
@@ -68,7 +71,7 @@ std::vector<fs::path> publishResultArtifacts(bool upToDate,
         }
         return reused;
     }
-    auto published = publishArtifacts(outDir, destDir, resolvedJob);
+    auto published = publishArtifacts(outDir, destDir, resolvedJob, guard);
     if (auto fresh = publishedStamp(outDir, destDir, resolvedJob); !fresh.empty())
         stateDb.setJobMeta(resolvedJob, "published_stamp", fresh);
     return published;
@@ -80,7 +83,9 @@ namespace maketex {
 
 namespace {
 
-    bool sameContent(const fs::path& a, const fs::path& b)
+    // Whether a and b hold the same bytes, both read as RegularFile through
+    // guard: what cannot be read is not the same.
+    bool sameContent(const fs::path& a, const fs::path& b, const ReadGuard& guard)
     {
         std::error_code ecA;
         std::error_code ecB;
@@ -88,24 +93,55 @@ namespace {
         auto sizeB = fs::file_size(b, ecB);
         if (ecA || ecB || sizeA != sizeB)
             return false;
-        std::ifstream fa(a, std::ios::binary);
-        std::ifstream fb(b, std::ios::binary);
+        auto fa = RegularFile::open(a, guard, RegularFile::Mode::Binary);
+        auto fb = RegularFile::open(b, guard, RegularFile::Mode::Binary);
+        if (!fa || !fb)
+            return false;
+        auto& sa = fa->stream();
+        auto& sb = fb->stream();
         std::array<char, 65536> ba;
         std::array<char, 65536> bb;
-        while (fa && fb) {
-            fa.read(ba.data(), ba.size());
-            fb.read(bb.data(), bb.size());
-            if (fa.gcount() != fb.gcount()
-                || !std::equal(ba.begin(), ba.begin() + fa.gcount(), bb.begin()))
+        while (sa && sb) {
+            sa.read(ba.data(), ba.size());
+            sb.read(bb.data(), bb.size());
+            if (sa.gcount() != sb.gcount()
+                || !std::equal(ba.begin(), ba.begin() + sa.gcount(), bb.begin()))
                 return false;
         }
-        return fa.eof() && fb.eof();
+        return sa.eof() && sb.eof();
+    }
+
+    // Copies src over dest through a temp file beside dest, renamed over
+    // it: a viewer refreshing mid-publish sees old or new, never a torn
+    // file. src is read as RegularFile and the temp file made as NewFile,
+    // both through guard, so a link at either name is never followed.
+    // dest gets src's mode, as copy_file gave it.
+    bool publishOne(const fs::path& src, const fs::path& dest, const ReadGuard& guard)
+    {
+        auto in = RegularFile::open(src, guard, RegularFile::Mode::Binary);
+        if (!in)
+            return false;
+        // The temp name carries the pid so two processes publishing at once
+        // never write the same temp file.
+        fs::path tmp = dest;
+#ifdef _WIN32
+        tmp += ".maketex-tmp-" + std::to_string(::_getpid());
+#else
+        tmp += ".maketex-tmp-" + std::to_string(::getpid());
+#endif
+        std::error_code ec;
+        auto mode = fs::status(src, ec).permissions();
+        auto out = NewFile::create(tmp, guard, NewFile::IfExists::Replace, ec ? NewFile::kDefaultMode : mode);
+        if (!out)
+            return false;
+        out->stream() << in->stream().rdbuf();
+        return !out->renameTo(dest.filename());
     }
 
 } // namespace
 
 std::vector<fs::path> publishArtifacts(const fs::path& outDir,
-    const fs::path& destDir, const std::string& jobName)
+    const fs::path& destDir, const std::string& jobName, const ReadGuard& guard)
 {
     std::vector<fs::path> published;
     std::error_code ec;
@@ -118,36 +154,11 @@ std::vector<fs::path> publishArtifacts(const fs::path& outDir,
             continue;
         fs::path dest = destDir / (jobName + ext);
         // Already published from this build: copying again would only bump
-        // the mtime and make PDF viewers reload for nothing.
-        if (sameContent(src, dest)) {
+        // the mtime and make PDF viewers reload for nothing. Publish
+        // failures are non-fatal (the build already succeeded): the missing
+        // artifact is reflected by its absence from what is returned.
+        if (sameContent(src, dest, guard) || publishOne(src, dest, guard))
             published.push_back(std::move(dest));
-            continue;
-        }
-        // Copy to a sibling temp file first: rename within destDir is atomic
-        // on POSIX, so a viewer refreshing mid-publish sees old or new,
-        // never a torn file. The temp name carries the pid so two processes
-        // publishing at once never write the same temp file.
-        fs::path tmp = dest;
-#ifdef _WIN32
-        tmp += ".maketex-tmp-" + std::to_string(::_getpid());
-#else
-        tmp += ".maketex-tmp-" + std::to_string(::getpid());
-#endif
-        // copy_file returns bool; rename (ec overload) returns void, so check
-        // ec explicitly after the call.
-        bool copied = fs::copy_file(src, tmp, fs::copy_options::overwrite_existing, ec);
-        if (!ec)
-            fs::rename(tmp, dest, ec);
-        if (ec || !copied) {
-            // Publish failures are non-fatal — the build already succeeded;
-            // remove a half-written temp so the next attempt is clean. The
-            // missing artifact is reflected by its absence from the returned
-            // vector, which the caller treats as best-effort.
-            std::error_code removeEc;
-            fs::remove(tmp, removeEc);
-            continue;
-        }
-        published.push_back(std::move(dest));
     }
     return published;
 }

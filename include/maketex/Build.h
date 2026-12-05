@@ -204,10 +204,13 @@ BuildResult runBuild(const BuildOptions& options);
 // are the same. Publish failures (e.g. read-only destination) are skipped
 // rather than thrown — the build has already succeeded; a missing artifact
 // is reflected by its absence from the returned vector. Never throws.
+// Nothing is read or written through a link: the PDF is read as a
+// RegularFile and the temp file made as a NewFile, both through guard.
 std::vector<std::filesystem::path> publishArtifacts(
     const std::filesystem::path& outDir,
     const std::filesystem::path& destDir,
-    const std::string& jobName);
+    const std::string& jobName,
+    const ReadGuard& guard = { });
 
 // Classification of the last build's files, read from the engine's -recorder
 // .fls output. Paths are absolute and exclude the TeX distribution roots.

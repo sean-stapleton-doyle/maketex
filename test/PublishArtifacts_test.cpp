@@ -88,3 +88,20 @@ TEST_F(PublishArtifactsTest, noTempFileLeftBehind)
     publishArtifacts(m_outDir, m_dir, "main");
     EXPECT_FALSE(fs::exists(m_dir / "main.pdf.maketex-tmp"));
 }
+
+#ifndef _WIN32
+// As copy_file did: the published PDF can be read by whoever could read
+// the engine's. Owner only here, unlike NewFile's default, which gives the
+// group access too; a umask only takes bits away, and none in use takes
+// these.
+TEST_F(PublishArtifactsTest, thePublishedPdfKeepsTheEnginesMode)
+{
+    std::ofstream(m_outDir / "main.pdf") << "p";
+    const auto mode = fs::perms::owner_read | fs::perms::owner_write;
+    fs::permissions(m_outDir / "main.pdf", mode);
+
+    ASSERT_EQ(publishArtifacts(m_outDir, m_dir, "main").size(), 1u);
+
+    EXPECT_EQ(fs::status(m_dir / "main.pdf").permissions(), mode);
+}
+#endif

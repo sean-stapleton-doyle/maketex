@@ -15,6 +15,7 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,6 +32,7 @@
 #include <stdlib.h> // _putenv_s
 #else
 #include <csignal>
+#include <cstdio>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/stat.h>
@@ -153,6 +155,42 @@ private:
     std::atomic<bool> m_releasing { false };
     std::atomic<bool> m_waiting { false };
     std::thread m_writer;
+};
+// Keeps replacing link, atomically, with a symlink to each of targets in
+// turn, until destroyed.
+class SwappingLink {
+public:
+    SwappingLink(fs::path link, std::vector<fs::path> targets)
+        : m_link(std::move(link))
+        , m_targets(std::move(targets))
+        , m_thread([this] { swap(); })
+    {
+    }
+
+    SwappingLink(const SwappingLink&) = delete;
+    SwappingLink& operator=(const SwappingLink&) = delete;
+
+    ~SwappingLink()
+    {
+        m_stop = true;
+        m_thread.join();
+    }
+
+private:
+    void swap()
+    {
+        auto staged = m_link.string() + ".next";
+        for (std::size_t i = 0; !m_stop; ++i) {
+            ::unlink(staged.c_str());
+            if (::symlink(m_targets[i % m_targets.size()].c_str(), staged.c_str()) == 0)
+                (void)std::rename(staged.c_str(), m_link.c_str()); // a failed swap is tried again
+        }
+    }
+
+    fs::path m_link;
+    std::vector<fs::path> m_targets;
+    std::atomic<bool> m_stop { false };
+    std::thread m_thread;
 };
 #endif
 
@@ -286,6 +324,35 @@ protected:
         p.make_preferred(); // "sub/x" -> sub\x on Windows, as maketex prints it
         std::ofstream(p) << content;
         return p;
+    }
+
+    // As given on every platform: "\n" is not written as "\r\n".
+    fs::path writeBinaryFile(const std::string& name, const std::string& content) const
+    {
+        fs::path p = m_dir / name;
+        p.make_preferred();
+        std::ofstream(p, std::ios::binary) << content;
+        return p;
+    }
+
+    // Symlinks need a privilege on Windows that tests may not have: skips
+    // the test then, so a caller checks IsSkipped() after it.
+    void symlinkOrSkip(const fs::path& target, const fs::path& link) const
+    {
+        std::error_code ec;
+        if (fs::is_directory(target))
+            fs::create_directory_symlink(target, link, ec);
+        else
+            fs::create_symlink(target, link, ec);
+        if (ec)
+            GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
+    }
+
+    // The file's bytes, as they are on disk.
+    static std::string readBytes(const fs::path& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
     }
 };
 

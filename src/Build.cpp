@@ -46,12 +46,12 @@ std::string_view version()
 
 namespace {
 
-    fs::path prepareOutputDir(const BuildOptions& options)
+    fs::path prepareOutputDir(const BuildOptions& options, const ReadGuard& readGuard)
     {
         fs::path outDir = options.resolvedOutputDir();
         fs::create_directories(outDir);
         if (options.usesDefaultOutputDir())
-            build::ignoreInVersionControl(outDir);
+            build::ignoreInVersionControl(outDir, readGuard);
         build::mirrorSourceDirectories(options.texFile.parent_path(), outDir);
         return outDir;
     }
@@ -148,6 +148,7 @@ namespace {
         const fs::path& outDir,
         const EngineInvocation& inv,
         StateDatabase& stateDb,
+        const ReadGuard& readGuard,
         bool suppressResetNotice)
     {
         if (stateDb.wasReset() && !suppressResetNotice)
@@ -161,7 +162,7 @@ namespace {
 
         if (result.success && options.usesDefaultOutputDir()) {
             result.published = build::publishResultArtifacts(result.upToDate,
-                outDir, options.texFile.parent_path(), inv.resolvedJobName(), stateDb);
+                outDir, options.texFile.parent_path(), inv.resolvedJobName(), stateDb, readGuard);
         } else if (result.success) {
             result.published.push_back(inv.jobFile(".pdf"));
         }
@@ -172,11 +173,10 @@ namespace {
     {
         auto [engineArguments, flagJobName] = build::splitJobName(options.engineArguments);
         auto engine = createEngine(engineKind, engineArguments, options.processRunner);
-        fs::path outDir = prepareOutputDir(options);
-
-        // What this build may read: the hasher opens files through it, as
-        // the driver's parsers do.
+        // What this build may read, and where it may write: the hasher opens
+        // files through it, as the driver's parsers do.
         auto readGuard = readGuardFor(options);
+        fs::path outDir = prepareOutputDir(options, readGuard);
         Blake3Hasher hasher { readGuard };
         auto tools = createTools(options);
         auto extraEnv = build::searchPathEnv(options);
@@ -196,9 +196,7 @@ namespace {
             toolPtrs.push_back(t.get());
         }
 
-        auto db = std::make_unique<SQLite::Database>(
-            (outDir / ".maketex.db").string(),
-            SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        auto db = openDatabaseFile(outDir / ".maketex.db", SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
         StateDatabase stateDb(std::move(db),
             StateDbConfig {
                 .projectRoot = options.texFile.parent_path(),
@@ -216,7 +214,7 @@ namespace {
         static_cast<DriverResult&>(result) = driver.run();
         result.engine = engineKind;
 
-        finalizeBuildResult(result, options, outDir, inv, stateDb, suppressResetNotice);
+        finalizeBuildResult(result, options, outDir, inv, stateDb, readGuard, suppressResetNotice);
         return result;
     }
 

@@ -5,20 +5,13 @@
 
 #include <gtest/gtest.h>
 
-#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <system_error>
-#include <thread>
 #include <vector>
-
-#ifndef _WIN32
-#include <cstdio>
-#include <unistd.h>
-#endif
 
 using maketex::ReadGuard;
 using maketex::RegularFile;
@@ -32,43 +25,6 @@ std::string contents(std::istream& in)
 }
 
 #ifndef _WIN32
-// Keeps replacing link, atomically, with a symlink to each of targets in
-// turn, until destroyed.
-class SwappingLink {
-public:
-    SwappingLink(fs::path link, std::vector<fs::path> targets)
-        : m_link(std::move(link))
-        , m_targets(std::move(targets))
-        , m_thread([this] { swap(); })
-    {
-    }
-
-    SwappingLink(const SwappingLink&) = delete;
-    SwappingLink& operator=(const SwappingLink&) = delete;
-
-    ~SwappingLink()
-    {
-        m_stop = true;
-        m_thread.join();
-    }
-
-private:
-    void swap()
-    {
-        auto staged = m_link.string() + ".next";
-        for (std::size_t i = 0; !m_stop; ++i) {
-            ::unlink(staged.c_str());
-            if (::symlink(m_targets[i % m_targets.size()].c_str(), staged.c_str()) == 0)
-                (void)std::rename(staged.c_str(), m_link.c_str()); // a failed swap is tried again
-        }
-    }
-
-    fs::path m_link;
-    std::vector<fs::path> m_targets;
-    std::atomic<bool> m_stop { false };
-    std::thread m_thread;
-};
-
 struct RaceOutcome {
     int read = 0; // opened, and read what the swap's allowed target holds
     int refused = 0;
@@ -233,7 +189,7 @@ TEST_F(RegularFileTest, aLinkSwappedDuringTheOpenNeverReadsOutsideTheGuard)
 
     RaceOutcome outcome;
     {
-        SwappingLink swapping(m_project / "chapter.tex", { inside, outside });
+        maketex::test_utils::SwappingLink swapping(m_project / "chapter.tex", { inside, outside });
         outcome = race(m_project / "chapter.tex", m_guard, "inside\n");
     }
 
@@ -253,7 +209,7 @@ TEST_F(RegularFileTest, aDeviceSwappedInDuringTheOpenIsNeverRead)
 
     RaceOutcome outcome;
     {
-        SwappingLink swapping(m_project / "chapter.tex", { inside, "/dev/null" });
+        maketex::test_utils::SwappingLink swapping(m_project / "chapter.tex", { inside, "/dev/null" });
         outcome = race(m_project / "chapter.tex", { }, "inside\n");
     }
 
