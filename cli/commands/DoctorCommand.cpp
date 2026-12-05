@@ -4,6 +4,7 @@
 #include "PackageInstaller.h"
 #include "PathUtil.h"
 #include "Platform.h"
+#include "TerminalText.h"
 
 #include "maketex/DocumentProbe.h"
 #include "maketex/PathList.h"
@@ -228,7 +229,7 @@ namespace {
         {
             m_out << "  " << mark << " " << what;
             if (!detail.empty())
-                m_out << "  " << detail;
+                m_out << "  " << terminalSafe(detail);
             m_out << "\n";
         }
         void hintLine(std::string_view hint)

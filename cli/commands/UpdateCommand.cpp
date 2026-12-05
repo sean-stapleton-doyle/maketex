@@ -3,6 +3,7 @@
 #include "CliArgs.h"
 #include "PathUtil.h"
 #include "Platform.h"
+#include "TerminalText.h"
 
 #include "maketex/Build.h"
 #include "maketex/Process.h"
@@ -451,7 +452,7 @@ namespace {
 int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
 {
     auto fail = [&env](const std::string& message) {
-        env.err() << "maketex: update: " << message << "\n";
+        env.err() << "maketex: update: " << terminalSafe(message) << "\n";
         return kExitEnvironment;
     };
 

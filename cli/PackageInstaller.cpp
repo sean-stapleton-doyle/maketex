@@ -2,6 +2,7 @@
 
 #include "PathUtil.h"
 #include "Platform.h"
+#include "TerminalText.h"
 
 #include "maketex/DocumentProbe.h"
 #include "maketex/Process.h"
@@ -250,7 +251,7 @@ namespace {
         try {
             auto r = Process(args).wait({ .timeout = std::chrono::minutes(10) });
             if (r.exitCode != 0)
-                log << r.stdoutOutput << r.stderrOutput;
+                log << terminalSafe(r.stdoutOutput) << terminalSafe(r.stderrOutput);
             return r.exitCode == 0;
         } catch (const std::system_error& e) {
             log << "maketex: cannot run tlmgr: " << e.what() << "\n";

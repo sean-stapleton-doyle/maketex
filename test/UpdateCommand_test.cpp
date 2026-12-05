@@ -402,6 +402,17 @@ TEST_F(UpdateCommandTest, nonVersionTagIsRejected)
     EXPECT_NE(env.errStream.str().find("`nightly` is not a version"), std::string::npos);
 }
 
+TEST_F(UpdateCommandTest, aReleaseTagFromTheNetworkCannotSendTheTerminalEscapes)
+{
+    FakeUpdateEnv env(exe);
+    env.latestTag = "v1\x1b]0;pwned\x07";
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_EQ(env.errStream.str().find('\x1b'), std::string::npos) << env.errStream.str();
+    EXPECT_NE(env.errStream.str().find("`v1\\x1b]0;pwned\\x07` is not a version"), std::string::npos)
+        << env.errStream.str();
+}
+
 TEST_F(UpdateCommandTest, archiveMissingFromChecksumsFails)
 {
     FakeUpdateEnv env(exe);
