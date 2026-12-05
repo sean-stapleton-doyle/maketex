@@ -1,5 +1,7 @@
 #include "maketex/parsers/AuxParser.h"
 
+#include "maketex/ReadGuard.h"
+
 #include "test_utils.h"
 
 #include <gtest/gtest.h>
@@ -194,3 +196,47 @@ TEST_F(AuxParserTest, mintedCacheListIsChecked)
     ASSERT_TRUE(rec.has_value());
     EXPECT_FALSE(rec->hasUncheckedContent);
 }
+
+// A document can make the .aux \@input any path. maketex reads children
+// only where the guard allows, and never a FIFO or device.
+
+TEST_F(AuxParserTest, aChildOutsideTheGuardIsNotRead)
+{
+    fs::create_directories(m_dir / "project");
+    fs::create_directories(m_dir / "elsewhere");
+    auto evil = writeAux("elsewhere/evil.aux", "\\bibdata{stolen}\n");
+    auto aux = writeAux("project/main.aux", "\\relax\n\\@input{" + evil.generic_string() + "}\n");
+
+    // The control: unguarded, the child is followed.
+    auto unguarded = AuxParser { }.parse(aux);
+    ASSERT_TRUE(unguarded.has_value());
+    ASSERT_EQ(unguarded->bibDataFiles.size(), 1U);
+
+    auto guarded = AuxParser { maketex::ReadGuard({ m_dir / "project" }) }.parse(aux);
+    ASSERT_TRUE(guarded.has_value());
+    EXPECT_TRUE(guarded->bibDataFiles.empty());
+}
+
+#ifndef _WIN32
+TEST_F(AuxParserTest, aChildThatIsAFifoIsNotOpened)
+{
+    maketex::test_utils::WaitingFifo fifo(m_dir / "chapter.aux", "\\bibdata{leaked}\n");
+    auto aux = writeAux("main.aux", "\\relax\n\\@input{chapter.aux}\n");
+
+    auto parsed = AuxParser { }.parse(aux);
+
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_TRUE(parsed->bibDataFiles.empty());
+    EXPECT_FALSE(fifo.opened());
+}
+
+TEST_F(AuxParserTest, aRootThatIsAFifoIsAnErrorNotAHang)
+{
+    maketex::test_utils::WaitingFifo fifo(m_dir / "main.aux", "\\bibdata{leaked}\n");
+
+    auto parsed = AuxParser { }.parse(fifo.path());
+
+    EXPECT_FALSE(parsed.has_value());
+    EXPECT_FALSE(fifo.opened());
+}
+#endif

@@ -2,6 +2,7 @@
 
 #include "maketex/Blake3Hasher.h"
 #include "maketex/IFileHasher.h"
+#include "maketex/ReadGuard.h"
 
 #include "test_utils.h"
 
@@ -197,3 +198,65 @@ TEST_F(FileStateTrackerTest, settledFileKeepsItsMtime)
     ASSERT_TRUE(state.has_value());
     EXPECT_NE(state->mtime, 0);
 }
+
+// The paths a tracker snapshots come from files the engine wrote, which a
+// document can forge. None of these may be opened.
+
+TEST_F(FileStateTrackerTest, aPathTheGuardRefusesIsAbsentAndNeverHashed)
+{
+    fs::create_directories(m_dir / "project");
+    auto inside = write("project/main.tex", "inside");
+    auto outside = write("secret.txt", "s3cret");
+    FileStateTracker tracker(m_db, m_hasher);
+    tracker.setReadGuard(maketex::ReadGuard({ m_dir / "project" }));
+
+    auto refused = tracker.snapshot(outside);
+    auto allowed = tracker.snapshot(inside);
+
+    ASSERT_TRUE(refused.has_value());
+    EXPECT_FALSE(refused->exists);
+    ASSERT_TRUE(allowed.has_value());
+    EXPECT_TRUE(allowed->exists);
+    EXPECT_EQ(m_hasher.hashedPaths(), std::vector<fs::path> { inside });
+}
+
+TEST_F(FileStateTrackerTest, aDirectoryIsAbsentAndNeverHashed)
+{
+    fs::create_directories(m_dir / "chapters");
+    FileStateTracker tracker(m_db, m_hasher);
+
+    auto snap = tracker.snapshot(m_dir / "chapters");
+
+    ASSERT_TRUE(snap.has_value());
+    EXPECT_FALSE(snap->exists);
+    EXPECT_EQ(m_hasher.callCount(), 0);
+}
+
+#ifndef _WIN32
+TEST_F(FileStateTrackerTest, aDeviceIsAbsentAndNeverHashed)
+{
+    // /dev/null rather than /dev/zero: if this regresses, the test fails
+    // instead of hashing forever.
+    FileStateTracker tracker(m_db, m_hasher);
+
+    auto snap = tracker.snapshot("/dev/null");
+
+    ASSERT_TRUE(snap.has_value());
+    EXPECT_FALSE(snap->exists);
+    EXPECT_EQ(m_hasher.callCount(), 0);
+}
+
+TEST_F(FileStateTrackerTest, aFifoIsAbsentAndNeverOpened)
+{
+    maketex::test_utils::WaitingFifo fifo(m_dir / "main.aux", "\\relax\n");
+    // The real hasher: it is the one that would open the FIFO.
+    Blake3Hasher hasher;
+    FileStateTracker tracker(m_db, hasher);
+
+    auto snap = tracker.snapshot(fifo.path());
+
+    ASSERT_TRUE(snap.has_value());
+    EXPECT_FALSE(snap->exists);
+    EXPECT_FALSE(fifo.opened());
+}
+#endif

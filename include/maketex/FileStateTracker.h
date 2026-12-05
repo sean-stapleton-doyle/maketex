@@ -1,6 +1,7 @@
 #pragma once
 
 #include "maketex/IFileHasher.h"
+#include "maketex/ReadGuard.h"
 #include "maketex/StateDatabase.h"
 
 #include <expected>
@@ -10,6 +11,7 @@
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <utility>
 
 namespace maketex {
 
@@ -28,12 +30,17 @@ public:
     // Extension without leading dot, e.g. "eps" not ".eps".
     void setIgnorePattern(std::string extension, std::regex pattern);
 
+    // Paths the guard refuses are reported absent without being opened.
+    void setReadGuard(ReadGuard guard) { m_guard = std::move(guard); }
+
     // Returns the current FileState for path.
     // Fast path: if the mtime+size from statFile() match the stored state, reuses stored hash.
     // Cold path: reads the file and calls hasher.hashFile() with any registered
     // ignore pattern for the file's extension.
     // Success cases include "file does not exist" — that returns
-    // FileState::absent(path). The error channel carries system errors from
+    // FileState::absent(path). So do a path the read guard refuses and
+    // anything that is not a regular file (a FIFO would block the read, a
+    // device such as /dev/zero never end it): neither is opened. The error channel carries system errors from
     // statFile/open (permission denied, I/O error, etc.).
     std::expected<FileState, std::error_code> snapshot(
         const std::filesystem::path& path) const;
@@ -45,6 +52,8 @@ public:
     struct FileStat {
         int64_t mtimeNanos = 0;
         int64_t size = 0;
+        // False for directories, FIFOs, devices and sockets.
+        bool regular = true;
     };
 
     // The file's FileStat, nullopt when it does not exist, or the system
@@ -56,6 +65,7 @@ private:
     const StateDatabase& m_db;
     const IFileHasher& m_hasher;
     std::unordered_map<std::string, std::regex> m_ignorePatterns;
+    ReadGuard m_guard;
 };
 
 } // namespace maketex

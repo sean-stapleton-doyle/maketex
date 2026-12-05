@@ -1,5 +1,7 @@
 #pragma once
 
+#include "maketex/ReadGuard.h"
+
 #include <expected>
 #include <filesystem>
 #include <string>
@@ -50,6 +52,13 @@ struct AuxRecord {
 
 class AuxParser {
 public:
+    // Children the guard refuses are skipped. The root .aux is maketex's
+    // own, but a document can make it \@input any path.
+    explicit AuxParser(ReadGuard guard = { })
+        : m_guard(std::move(guard))
+    {
+    }
+
     // Parses path and, recursively, the child .aux files it \@input's
     // (resolved relative to path's directory). A missing child is skipped:
     // it appears once the engine has processed that \include.
@@ -57,6 +66,8 @@ public:
         const std::filesystem::path& path) const;
 
 private:
+    ReadGuard m_guard;
+
     static std::string_view extractBraces(std::string_view line, std::string_view prefix);
 
     // Templated on the callback (cf. detail::forEachLine) so the call site is

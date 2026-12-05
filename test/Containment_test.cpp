@@ -1,13 +1,20 @@
 #include "maketex/Build.h"
 #include "maketex/DocumentProbe.h"
+#include "maketex/StateDatabase.h"
 #include "maketex/build/Containment.h"
 
 #include "test_utils.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <system_error>
+#include <vector>
 
 using maketex::build::checkContainment;
 using maketex::build::isWithin;
@@ -40,6 +47,50 @@ protected:
 };
 
 constexpr const char* kDocument = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
+
+// Stands in for pdflatex as a compromised sandbox would: whatever the
+// document did, these are the .fls and .aux maketex reads back. Every
+// other program "succeeds" without doing anything; launches records them.
+struct ForgedEngine {
+    std::string fls;
+    std::string aux;
+    std::mutex mutex;
+    std::vector<std::string> launches;
+
+    maketex::ProcessRunner runner()
+    {
+        return [this](const maketex::ProcessLaunchSpec& spec) {
+            auto program = spec.argv.empty() ? std::string() : fs::path(spec.argv.front()).filename().string();
+            {
+                std::scoped_lock lock(mutex);
+                launches.push_back(program);
+            }
+            if (program != "pdflatex")
+                return maketex::ProcessResult { .exitCode = 0 };
+            fs::path outDir = spec.workingDir;
+            for (const auto& arg : spec.argv)
+                if (arg.starts_with("-output-directory="))
+                    outDir = arg.substr(std::string_view("-output-directory=").size());
+            std::ofstream(outDir / "main.fls") << fls;
+            std::ofstream(outDir / "main.aux") << aux;
+            std::ofstream(outDir / "main.log") << "This is pdfTeX\n";
+            std::ofstream(outDir / "main.pdf") << "%PDF-1.5\n";
+            return maketex::ProcessResult { .exitCode = 0 };
+        };
+    }
+
+    int launchesOf(const std::string& program)
+    {
+        std::scoped_lock lock(mutex);
+        return static_cast<int>(std::ranges::count(launches, program));
+    }
+};
+
+// Real paths, as the engine records them (macOS's temp directory is a link).
+std::string real(const fs::path& path)
+{
+    return fs::weakly_canonical(path).string();
+}
 
 } // namespace
 
@@ -162,4 +213,74 @@ TEST_F(ContainmentTest, runBuildRefusesBeforeStartingAnything)
     EXPECT_EQ(result.lastError, "evil.tex links outside the project");
     EXPECT_EQ(launches, 0);
     EXPECT_FALSE(fs::exists(m_project / ".maketex"));
+}
+
+// The engine writes the .fls and .aux, so a document can forge them. A
+// contained build must not hash, or read, what they name outside the
+// project.
+
+TEST_F(ContainmentTest, aForgedRecorderFileCannotMakeTheBuildHashOutsideTheProject)
+{
+    auto tex = writeFile("project/main.tex", kDocument);
+    auto secret = writeFile("other/secret.tex", "s3cret\n");
+    ForgedEngine engine;
+    engine.fls = "PWD " + real(m_project) + "\nINPUT " + real(tex) + "\nINPUT " + real(secret) + "\n";
+    engine.aux = "\\relax\n";
+    maketex::BuildOptions options;
+    options.texFile = tex;
+    options.engine = maketex::EngineKind::PdfLaTeX;
+    options.projectRoot = m_project;
+    options.texSystemRoots = std::vector<fs::path> { };
+    options.processRunner = engine.runner();
+
+    auto result = maketex::runBuild(options);
+
+    ASSERT_TRUE(result.success) << result.lastError;
+    maketex::StateDatabase db(std::make_unique<SQLite::Database>(
+                                  (options.resolvedOutputDir() / ".maketex.db").string(), SQLite::OPEN_READWRITE),
+        { .projectRoot = m_project });
+    // The control: the build recorded the input it was allowed to hash.
+    auto inside = db.getFileState(real(tex));
+    ASSERT_TRUE(inside && inside->exists);
+    auto outside = db.getFileState(real(secret));
+    EXPECT_TRUE(!outside || !outside->exists);
+}
+
+TEST_F(ContainmentTest, aChildAuxInsideTheProjectIsRead)
+{
+    auto tex = writeFile("project/main.tex", kDocument);
+    auto child = writeFile("project/chapters/chapter.aux", "\\bibdata{refs}\n");
+    ForgedEngine engine;
+    engine.fls = "PWD " + real(m_project) + "\nINPUT " + real(tex) + "\n";
+    engine.aux = "\\relax\n\\@input{" + fs::weakly_canonical(child).generic_string() + "}\n";
+    maketex::BuildOptions options;
+    options.texFile = tex;
+    options.engine = maketex::EngineKind::PdfLaTeX;
+    options.projectRoot = m_project;
+    options.texSystemRoots = std::vector<fs::path> { };
+    options.processRunner = engine.runner();
+
+    maketex::runBuild(options);
+
+    // The control for the test below: a \bibdata in a child starts bibtex.
+    EXPECT_GT(engine.launchesOf("bibtex"), 0);
+}
+
+TEST_F(ContainmentTest, aForgedAuxCannotMakeTheBuildReadAChildOutsideTheProject)
+{
+    auto tex = writeFile("project/main.tex", kDocument);
+    auto evil = writeFile("other/evil.aux", "\\bibdata{refs}\n");
+    ForgedEngine engine;
+    engine.fls = "PWD " + real(m_project) + "\nINPUT " + real(tex) + "\n";
+    engine.aux = "\\relax\n\\@input{" + fs::weakly_canonical(evil).generic_string() + "}\n";
+    maketex::BuildOptions options;
+    options.texFile = tex;
+    options.engine = maketex::EngineKind::PdfLaTeX;
+    options.projectRoot = m_project;
+    options.texSystemRoots = std::vector<fs::path> { };
+    options.processRunner = engine.runner();
+
+    maketex::runBuild(options);
+
+    EXPECT_EQ(engine.launchesOf("bibtex"), 0);
 }

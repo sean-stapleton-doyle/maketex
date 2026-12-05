@@ -28,6 +28,10 @@ std::expected<void, std::error_code> forEachLine(
         return std::unexpected(ec);
     if (status.type() == std::filesystem::file_type::directory)
         return std::unexpected(std::make_error_code(std::errc::is_a_directory));
+    // A FIFO would block the read and a device such as /dev/zero never
+    // end it; the paths read here can come from files a document wrote.
+    if (status.type() != std::filesystem::file_type::regular)
+        return std::unexpected(std::make_error_code(std::errc::not_supported));
 
     std::ifstream f(path);
     if (!f)

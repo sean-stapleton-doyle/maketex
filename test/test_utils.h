@@ -8,6 +8,8 @@
 
 #include <SQLiteCpp/SQLiteCpp.h>
 
+#include <atomic>
+#include <cerrno>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
@@ -19,12 +21,16 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
 #include <process.h> // _getpid
 #include <stdlib.h> // _putenv_s
 #else
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -38,14 +44,16 @@ inline std::unique_ptr<SQLite::Database> makeMemoryDb()
         ":memory:", SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
 }
 
-// IFileHasher fake: returns a preset hash and counts invocations.
+// IFileHasher fake: returns a preset hash and records what it was asked
+// to hash.
 class MockHasher : public IFileHasher {
 public:
     std::expected<Hash, std::error_code> hashFile(
-        const fs::path&, const std::optional<std::regex>&) const override
+        const fs::path& path, const std::optional<std::regex>&) const override
     {
         std::lock_guard lock(m_mutex);
         ++m_callCount;
+        m_hashedPaths.push_back(path);
         return returnHash;
     }
 
@@ -57,12 +65,66 @@ public:
         return m_callCount;
     }
 
+    std::vector<fs::path> hashedPaths() const
+    {
+        std::lock_guard lock(m_mutex);
+        return m_hashedPaths;
+    }
+
     Hash returnHash { };
 
 private:
     mutable std::mutex m_mutex;
     mutable int m_callCount = 0;
+    mutable std::vector<fs::path> m_hashedPaths;
 };
+
+#ifndef _WIN32
+// A FIFO with a writer waiting on its other end, for checking that code
+// never opens one. Opening it for reading lets the writer through: it
+// writes content and closes, so a reader that should have refused sees
+// content (and opened() is true) instead of blocking the test forever.
+// The destructor releases a writer nobody read from.
+class WaitingFifo {
+public:
+    WaitingFifo(fs::path path, std::string content)
+        : m_path(std::move(path))
+    {
+        if (::mkfifo(m_path.c_str(), 0600) != 0)
+            throw std::system_error(errno, std::generic_category(), "mkfifo");
+        m_writer = std::thread([this, content = std::move(content)] {
+            int fd = ::open(m_path.c_str(), O_WRONLY | O_CLOEXEC); // until a reader opens
+            if (fd < 0)
+                return;
+            if (!m_releasing)
+                m_opened = true;
+            (void)::write(fd, content.data(), content.size());
+            ::close(fd);
+        });
+    }
+
+    WaitingFifo(const WaitingFifo&) = delete;
+    WaitingFifo& operator=(const WaitingFifo&) = delete;
+
+    ~WaitingFifo()
+    {
+        m_releasing = true;
+        int fd = ::open(m_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        m_writer.join(); // before closing: the writer may still be writing
+        if (fd >= 0)
+            ::close(fd);
+    }
+
+    const fs::path& path() const { return m_path; }
+    bool opened() const { return m_opened; }
+
+private:
+    fs::path m_path;
+    std::atomic<bool> m_opened { false };
+    std::atomic<bool> m_releasing { false };
+    std::thread m_writer;
+};
+#endif
 
 // Process-environment and identity helpers that read the same on POSIX and
 // Windows.

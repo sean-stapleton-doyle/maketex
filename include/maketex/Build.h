@@ -5,6 +5,7 @@
 #include "maketex/DocumentProbe.h"
 #include "maketex/EngineArguments.h"
 #include "maketex/ProcessRunner.h"
+#include "maketex/ReadGuard.h"
 #include "maketex/ToolFactory.h"
 #include "maketex/engines/EngineFactory.h"
 #include "maketex/tools/HashTriggeredTool.h"
@@ -35,6 +36,11 @@ struct BuildOptions;
 // The roots a build of options treats as the TeX distribution:
 // options.texSystemRoots when set, else texSystemRoots().
 std::vector<std::filesystem::path> texSystemRootsFor(const BuildOptions& options);
+
+// The files a build of options may hash or read because the engine's
+// records name them: with a projectRoot, only those inside it or the TeX
+// distribution (texSystemRootsFor); without one, any.
+ReadGuard readGuardFor(const BuildOptions& options);
 
 // Extra kpathsea search directories prepended to TEXINPUTS/BIBINPUTS/etc.
 // Stored as strings so kpathsea's recursive "//" suffix is preserved verbatim.
