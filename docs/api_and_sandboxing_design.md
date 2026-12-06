@@ -380,9 +380,50 @@ with the alternatives considered, is in that repository's
   | Per-program timeout | 60 s |
   | Output kept per program | 1 MiB |
 
-Still to come in Phase 3: the worker pool and cancellation, the HTTP and
-WebSocket API, archive uploads, and the workspace lifecycle (leases held
-across builds, and the warm, hot and cold states).
+### Phase 3 decisions: the compile service
+
+Settled and built in maketex-server#13 (December 2026). The full design is
+in that repository's
+`openspec/changes/archive/2026-12-06-add-compile-service/`.
+
+- **A fixed number of workers.** `CompileService` runs at most
+  `compileWorkers` builds at once (one per CPU by default) on `std::jthread`
+  workers under one mutex, and never two builds of one project.
+- **A short queue, then 429.** While every worker is busy, up to
+  `maxQueuedCompiles` compiles (32 by default) wait, starting in the order
+  they arrived. Past that, `submit` throws `ServerBusyError`, which the API
+  will answer with `429 Too Many Requests`. A compile that replaces a
+  waiting one is never refused.
+- **The newest compile wins, without overlapping builds.** A newer compile
+  of a project takes its waiting compile's place in the queue, and stops
+  its running build through that compile's `std::stop_source`. Unlike the
+  sketch in "Threading & Concurrency Model", the new build starts only once
+  the old one has ended and reported: two builds of one project would
+  contend for `BuildLock` and write the same outputs. Stopping a build
+  takes at most 3 seconds (`SIGTERM`, then `SIGKILL` after 2 seconds).
+- **Every compile ends with exactly one outcome:** succeeded, failed,
+  refused, superseded, cancelled or error. A build that throws gives
+  `error`, and its worker carries on.
+- **Listeners hear progress on the worker.** Each compile's listener hears
+  `Started`, maketex's `BuildEvent`s, then `Finished`, never while the
+  service holds its lock. A listener may call `submit` and `cancel`, so
+  posting to Drogon's event loop stays the listener's job. `cancel` called
+  on a worker returns without waiting, so a build never waits on itself.
+- **A deadline for the whole build.** `buildDeadline` (180 seconds by
+  default) stops a build however many passes it runs, with a
+  `build-deadline` diagnostic. Waiting for a worker doesn't count. The
+  configuration refuses a deadline shorter than one program's limit.
+- **Requests are checked before they wait.** The main file's path, its
+  `.tex` extension and the engine are checked when the compile is
+  submitted. Whether the file exists is checked when the build starts.
+- **Shutting down** refuses new compiles, cancels waiting ones, stops
+  running builds, and returns once every worker has stopped.
+- **ThreadSanitizer runs the scheduling tests in CI.** They use stand-in
+  builds, so they need no sandbox.
+
+Still to come in Phase 3: the HTTP and WebSocket API, archive uploads, and
+the workspace lifecycle (leases held across builds, and the warm, hot and
+cold states).
 
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)
 If exposing the service to anonymous public users on the internet, run each
@@ -403,11 +444,11 @@ to `BuildDriver`.
   pool sized to `min(cores, maxConcurrentCompiles)` with a bounded queue and
   HTTP `429 Too Many Requests` backpressure).
 - **Per-project latest-wins cancellation**:
-  - Maintain a `std::unordered_map<ProjectId, ActiveCompile>` holding a
-    `std::stop_source` and monotonic `generation` counter.
+  - Keep each running build's `std::stop_source`, by project.
   - When a user triggers a new compile (e.g. rapid Cmd+S in the editor), call
-    `active.stopSource.request_stop()` on the in-flight build and schedule the
-    new generation immediately instead of piling up builds behind `BuildLock`.
+    `request_stop()` on the in-flight build, and start the new one once it
+    has ended, instead of piling up builds behind `BuildLock`. Built this
+    way: see "Phase 3 decisions: the compile service".
 - **Event bridging**: `BuildOptions::observer` runs on the worker thread; post
   progress payloads onto Drogon's WebSocket connections via
   `wsConn->getLoop()->queueInLoop(...)` (or `wsConn->send(...)`, which Drogon
@@ -583,8 +624,9 @@ suite verifying that malicious `.tex` fixtures are blocked cleanly:
    `output-dir`, which would let the project choose what runs and where it
    writes. Uploads refuse symlinks and special files.
    Built so far: workspaces with a disk quota the kernel enforces, uploads,
-   and the build options and limits, in maketex-server#10. See "Phase 3
-   decisions".
+   and the build options and limits, in maketex-server#10; the worker pool,
+   with per-project latest-wins cancellation and a deadline for each build,
+   in maketex-server#13. See "Phase 3 decisions".
 4. **Phase 4 — Scale & hardening**: LRU workspace cache eviction, Prometheus
    metrics (compile duration, pass count, queue depth, cache hit rate), and
    optional gVisor/Firecracker backend for public multi-tenant deployments.
