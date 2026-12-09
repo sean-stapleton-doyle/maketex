@@ -421,9 +421,74 @@ in that repository's
 - **ThreadSanitizer runs the scheduling tests in CI.** They use stand-in
   builds, so they need no sandbox.
 
-Still to come in Phase 3: the HTTP and WebSocket API, archive uploads, and
-the workspace lifecycle (leases held across builds, and the warm, hot and
-cold states).
+### Phase 3 decisions: the HTTP API
+
+Settled and built in maketex-server#15 (December 2026). The full design is
+in that repository's `openspec/changes/archive/2026-12-09-add-http-api/`.
+
+- **Three layers.** A core without Drogon (`ProjectApi`, `ProjectRegistry`,
+  `ZipImport`, `PdfFile` and the outcome serializer) has one method per
+  endpoint, and answers with a status, headers and a body. A thin adapter
+  registers the routes with Drogon and moves requests and answers in and
+  out. The program, `maketex-server`, reads a TOML configuration and
+  handles signals. The core's tests need no sockets, and ThreadSanitizer
+  checks the registry's locking.
+- **Drogon v1.9.13 through CPM,** with its ORM, Brotli, YAML and examples
+  off. jsoncpp, libuuid, zlib and libarchive come from the system. Request
+  bodies are parsed strictly: duplicate keys, trailing data, comments and
+  NaN are refused.
+- **Three kinds of thread.** Drogon's IO loops (2) parse requests, check
+  `Host` and `Origin`, answer from memory and stream PDFs. A bounded pool
+  of file workers (4, with up to 64 tasks waiting, then `503`) does
+  everything that touches the disk or waits. The compile service's workers
+  run builds. Waiting for a compile with `?wait=` holds no thread: a timer
+  on the IO loop and the compile's end race to answer it.
+- **No authentication yet, so local clients only.** The server listens only
+  on `127.0.0.0/8` or `::1`, and refuses to start on any other address, a
+  host name included. A `Host` that isn't the server's own address or
+  `localhost` gets `421`, which defeats DNS rebinding. A browser request
+  from an origin not in `allowed-origins` (empty by default) gets `403`,
+  WebSocket handshakes and preflights included. A compile request must be
+  `application/json`, so a page can't start a compile with a plain form
+  post. A later wrapper will add multi-user sign-up.
+- **The stream keeps its order.** One WebSocket per project sends `started`,
+  each `progress` event and `finished`. A new stream is first sent the
+  latest compile's state, under the same lock as its subscription, so no
+  event falls between the two. A per-project submit mutex keeps a replaced
+  compile's `finished` before its successor's `started`, without changing
+  the compile service.
+- **Outcomes are rendered once,** when the compile finishes, and every
+  answer and stream sends that text. No server path leaves the server:
+  diagnostics' files are made relative to the project, and the workspace's
+  path and the workspaces root are rewritten in every string. Diagnostics
+  are sorted errors first and cut to 500, with a count of those left out.
+- **A zip is checked whole before anything is written.** Only seekable zip
+  is read, from its central directory. Links, devices, encrypted entries,
+  bad or repeated paths, and more entries or stated bytes than the quota
+  holds each refuse the whole archive. Each archive makes a new project,
+  so a failure is undone by removing it. Writing counts each entry's bytes
+  against its stated size and stops as soon as one overruns, so a zip bomb
+  never gets past the quota.
+- **The PDF is served from one descriptor.** It is opened with `openat2`
+  and `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`, hashed with BLAKE3 for a
+  strong `ETag`, and streamed from the same descriptor. Hashes are cached
+  by inode, size and times: maketex publishes by rename, so an unchanged
+  PDF is hashed once. `If-None-Match` gives `304`, and a single byte range
+  gives `206`, for PDF.js.
+- **Errors are JSON,** `{"error": "…"}`, mapped from exceptions in one place:
+  a refused path, request or archive gives `400`, a missing project or file
+  `404`, a full workspace `507` with its usage, a full compile queue `429`
+  with `Retry-After`, and anything once the server is stopping `503`.
+- **Starting and stopping.** `maketex-server --config <file>` names every
+  unknown key and unusable value at once, and exits with status 2. A volume
+  without enforced quotas, or a cgroup tree it can't prepare, exits with
+  status 1. On `SIGTERM` or `SIGINT` the server answers new requests with
+  `503`, stops every build, finishes queued file work, closes the streams,
+  and exits 0.
+
+Still to come in Phase 3: the SyncTeX endpoints, and the workspace
+lifecycle (leases held across builds, the warm, hot and cold states, and
+forgetting the compiles of cold projects).
 
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)
 If exposing the service to anonymous public users on the internet, run each
@@ -452,43 +517,79 @@ to `BuildDriver`.
 - **Event bridging**: `BuildOptions::observer` runs on the worker thread; post
   progress payloads onto Drogon's WebSocket connections via
   `wsConn->getLoop()->queueInLoop(...)` (or `wsConn->send(...)`, which Drogon
-  makes thread-safe).
+  makes thread-safe). Built this way: the registry calls the connection's
+  `send`. See "Phase 3 decisions: the HTTP API".
 
 ### Endpoints
 
+As built in maketex-server#15, except the two SyncTeX endpoints, which are
+still to come. Every error answer is JSON with an `error` message.
+
 | Method & Path | Purpose |
 |---|---|
-| `POST /api/v1/projects/{id}/compile` | Trigger a build (`main`, optional `engine`, `draft`, `synctex`). Returns `202 Accepted` with `{ "compileId": "..." }` (or `200` for synchronous short-poll mode). |
-| `WS /api/v1/projects/{id}/compile/stream` | Streams live `BuildEvent`s (`pass_started`, `tool_started`, `rerun_scheduled`, `skipped_up_to_date`, `completed`) and final structured diagnostics. |
-| `GET /api/v1/projects/{id}/pdf` | Serves the published PDF with `ETag` (BLAKE3 hash) and HTTP Range support for PDF.js. |
-| `GET /api/v1/projects/{id}/synctex/forward?file=...&line=...&col=...` | Forward search (source line → PDF page & bounding box) via `synctex view`. |
-| `GET /api/v1/projects/{id}/synctex/inverse?page=...&x=...&y=...` | Inverse search (PDF click → source file & line) via `synctex edit`. |
-| `DELETE /api/v1/projects/{id}/cache` | Cleans `.maketex/` (including `.aux`, `.maketex.db`, and `.fmt` cache) for a clean rebuild. |
+| `GET /api/v1/health` | Gives the number of builds running and compiles waiting. |
+| `POST /api/v1/projects` | Creates a project: empty, or holding the files of an `application/zip` body. Returns `201 Created` with its 32-hex ID and `Location`. |
+| `GET /api/v1/projects/{id}` | Gives the project's usage: its bytes and files, and the limit for each. |
+| `DELETE /api/v1/projects/{id}` | Stops the project's compiles and removes it with all its files. |
+| `PUT /api/v1/projects/{id}/files/{path}` | Writes the body as the file at `path`, making the directories on the way. |
+| `DELETE /api/v1/projects/{id}/files/{path}` | Removes the file, or the directory and everything in it. |
+| `POST /api/v1/projects/{id}/compile` | Triggers a build (`main`, optional `engine` and `synctex`). Returns `202 Accepted` with the `compileId`, its queue position and `Location`, or `429` when too many compiles are waiting. |
+| `DELETE /api/v1/projects/{id}/compile` | Cancels the waiting compile and stops the running build. |
+| `GET /api/v1/projects/{id}/compiles/{compileId}` | Gives the compile's state: `waiting` with its position, `running`, or `finished` with its outcome. With `?wait=<seconds>`, up to 60, it answers as soon as the compile finishes. |
+| `WS /api/v1/projects/{id}/compile/stream` | Sends the latest compile's state on connect, then `started`, `progress` (`passStarted`, `passFinished`, `toolStarted`, `toolFinished`, `skippedUpToDate`, `rerunScheduled`) and `finished` with the outcome, for each compile. |
+| `GET /api/v1/projects/{id}/pdf` | Serves the published PDF of `?main=` (default `main.tex`) with `ETag` (BLAKE3 hash) and HTTP Range support for PDF.js. |
+| `GET /api/v1/projects/{id}/synctex/forward?file=...&line=...&col=...` | Forward search (source line → PDF page & bounding box) via `synctex view`. Still to come. |
+| `GET /api/v1/projects/{id}/synctex/inverse?page=...&x=...&y=...` | Inverse search (PDF click → source file & line) via `synctex edit`. Still to come. |
+| `DELETE /api/v1/projects/{id}/cache` | Cleans `.maketex/` (including `.aux`, `.maketex.db`, and `.fmt` cache) for a clean rebuild, and keeps the sources. |
 
 ### JSON Result Contract (Sanitized)
+
+A finished compile, as `GET …/compiles/{compileId}` gives it. The stream's
+`finished` message carries the same `outcome`.
+
 ```json
 {
-  "compileId": "cmp_01J...",
-  "success": true,
-  "upToDate": false,
-  "engine": "pdflatex",
-  "engineReason": "",
-  "passes": 2,
-  "durationMs": 412,
-  "pdfEtag": "blake3:9f4c...",
-  "synctexAvailable": true,
-  "diagnostics": [
-    {
-      "severity": "warning",
-      "category": "undefined-citation",
-      "file": "chapters/intro.tex",
-      "line": 42,
-      "message": "Citation 'knuth84' on page 2 undefined",
-      "hint": ""
-    }
-  ]
+  "compileId": "5d0c8f3e2b7a4c1e9f6a0b3d2c1e4f5a",
+  "state": "finished",
+  "outcome": {
+    "compileId": "5d0c8f3e2b7a4c1e9f6a0b3d2c1e4f5a",
+    "status": "succeeded",
+    "waitedMs": 2,
+    "durationMs": 412,
+    "success": true,
+    "upToDate": false,
+    "engine": "pdflatex",
+    "engineReason": "",
+    "passes": 2,
+    "rerunReasons": ["pass 2: main.aux changed"],
+    "diagnostics": [
+      {
+        "severity": "warning",
+        "category": "undefined-citation",
+        "file": "chapters/intro.tex",
+        "line": 42,
+        "message": "Citation 'knuth84' on page 2 undefined"
+      }
+    ],
+    "diagnosticsOmitted": 0,
+    "pdf": "main.pdf",
+    "synctex": "main.synctex.gz"
+  }
 }
 ```
+
+What changed from the first sketch:
+
+- **`status`** is one of `succeeded`, `failed`, `refused`, `superseded`,
+  `cancelled` or `error`. A compile that never built, such as one refused
+  or replaced while waiting, has no build fields. A `refused` or `error`
+  compile has a `message` saying why.
+- **`pdf` and `synctex`** are the published files' paths, relative to the
+  project, in place of `pdfEtag` and `synctexAvailable`. The `ETag` comes
+  with the PDF itself.
+- **A diagnostic** leaves out `file`, `line`, `category` and `hint` when it
+  has none, and may give a `missingFile`.
+- **`diagnosticsOmitted`** counts the diagnostics past the first 500.
 
 ---
 
@@ -626,7 +727,10 @@ suite verifying that malicious `.tex` fixtures are blocked cleanly:
    Built so far: workspaces with a disk quota the kernel enforces, uploads,
    and the build options and limits, in maketex-server#10; the worker pool,
    with per-project latest-wins cancellation and a deadline for each build,
-   in maketex-server#13. See "Phase 3 decisions".
+   in maketex-server#13; the HTTP and WebSocket API, with zip uploads and
+   the PDF served with `ETag` and ranges, on loopback only, in
+   maketex-server#15. Still to come: the SyncTeX endpoints and the
+   workspace lifecycle. See "Phase 3 decisions".
 4. **Phase 4 — Scale & hardening**: LRU workspace cache eviction, Prometheus
    metrics (compile duration, pass count, queue depth, cache hit rate), and
    optional gVisor/Firecracker backend for public multi-tenant deployments.
