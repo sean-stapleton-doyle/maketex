@@ -160,8 +160,11 @@ std::vector<std::string> formatDumpArgs(std::string_view bin,
     if (shellEscape)
         args.emplace_back("-shell-escape");
     args.emplace_back("&pdflatex");
-    // '/' even on Windows: TeX reads a backslash in C:\dir as a command.
-    args.emplace_back("\\input{\"" + preambleTex.generic_string() + "\"}");
+    // By file name alone, which TeX looks for in the output directory
+    // first. TeX Live 2023's openin_any = p or r refuses a name with any
+    // part starting with a dot, and the output directory is usually
+    // `.maketex`.
+    args.emplace_back("\\input{\"" + preambleTex.filename().generic_string() + "\"}");
     return args;
 }
 
@@ -182,7 +185,10 @@ std::string preparePreambleFormat(const BuildOptions& options,
     std::string fmtName = resolvedJob + "-preamble";
     const fs::path fmtPath = outDir / (fmtName + ".fmt");
     const fs::path fmtFls = outDir / (fmtName + ".fls");
-    const fs::path preambleTex = outDir / ("." + resolvedJob + "-preamble.tex");
+    // Without a leading dot, so TeX may read it (formatDumpArgs), and named
+    // for maketex: TeX looks in the output directory before the project, so
+    // a document's \input{<job>-preamble} mustn't find it.
+    const fs::path preambleTex = outDir / ("maketex-" + resolvedJob + "-preamble.tex");
 
     const ReadGuard guard = readGuardFor(options);
     auto computeKey = [&] {

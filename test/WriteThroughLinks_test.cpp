@@ -184,7 +184,7 @@ TEST_F(WriteThroughLinksTest, thePreambleIsNeverWrittenThroughALink)
 {
     auto tex = writeBinaryFile("project/main.tex", "\\documentclass{article}\n\\begin{document}Hi\\end{document}\n");
     auto victim = writeBinaryFile("other/victim.txt", "untouched\n");
-    symlinkOrSkip(victim, m_outDir / ".main-preamble.tex");
+    symlinkOrSkip(victim, m_outDir / "maketex-main-preamble.tex");
     if (IsSkipped())
         return;
 
@@ -196,7 +196,7 @@ TEST_F(WriteThroughLinksTest, thePreambleIsNeverWrittenThroughALink)
     const std::vector<fs::path> noSystemRoots;
     std::string dumped;
     maketex::ProcessRunner fakeIni = [&](const maketex::ProcessLaunchSpec&) {
-        dumped = readBytes(m_outDir / ".main-preamble.tex");
+        dumped = readBytes(m_outDir / "maketex-main-preamble.tex");
         return maketex::ProcessResult { .exitCode = 1 };
     };
 

@@ -35,6 +35,7 @@ std::string preambleCacheMaterial(std::string_view program,
     std::span<const std::pair<std::string, std::string>> inputDigests);
 
 // Constructs the `pdflatex -ini` command line used to dump a preamble format.
+// preambleTex must be in outDir: TeX is given only its file name.
 std::vector<std::string> formatDumpArgs(std::string_view bin,
     const std::filesystem::path& outDir,
     std::string_view fmtName,
