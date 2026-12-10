@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <ostream>
 #include <string>
@@ -290,6 +291,37 @@ TEST_F(IncrementalTest, jobnameInExtraOptionsIsHonoured)
 
     auto warm = fixture.build(options);
     EXPECT_TRUE(warm.upToDate);
+}
+
+// ── Preamble cache ──────────────────────────────────────────────────────────
+
+// In TeX Live 2023, paranoid and restricted modes (openin_any = p or r),
+// which a build server sets, refuse to read a name with a part that starts
+// with a dot; later releases only refuse to write one. The format must
+// still be dumped and loaded there.
+TEST_F(IncrementalTest, thePreambleCacheWorksWhereTeXRefusesDotFiles)
+{
+    requirePrograms({ "pdflatex" });
+    FixtureCopy fixture("pdflatex-simple");
+    auto options = fixture.options();
+    options.preambleCache = true;
+    options.extraEnv = { { "openin_any", "p" }, { "TEXMFOUTPUT", fixture.dir().string() } };
+    auto loadedTheFormat = [&fixture] {
+        std::ifstream log(fixture.path(".maketex/main.log"));
+        std::string first;
+        std::getline(log, first);
+        return first.contains("(preloaded format=main-preamble ");
+    };
+
+    auto cold = fixture.build(options);
+    ASSERT_TRUE(cold.result.success) << cold.result.lastError;
+    EXPECT_TRUE(loadedTheFormat());
+
+    fixture.replace("main.tex", "\\maketitle\n", "\\maketitle\nEdited.\n");
+    auto edited = fixture.build(options);
+    ASSERT_TRUE(edited.result.success) << edited.result.lastError;
+    EXPECT_FALSE(edited.upToDate);
+    EXPECT_TRUE(loadedTheFormat());
 }
 
 // ── Zero-touch ──────────────────────────────────────────────────────────────

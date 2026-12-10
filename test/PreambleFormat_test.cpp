@@ -111,18 +111,18 @@ TEST(PreambleFormatPureTest, cacheMaterialReflectsEveryInput)
 }
 
 #ifdef _WIN32
-TEST(PreambleFormatPureTest, formatDumpArgsGivesTeXForwardSlashesOnWindows)
+TEST(PreambleFormatPureTest, formatDumpArgsNamesTheSourceWithoutItsDirectoryOnWindows)
 {
     auto args = formatDumpArgs("", "C:\\project\\.maketex", "main-preamble", false,
-        "C:\\project\\.maketex\\.main-preamble.tex");
-    EXPECT_EQ(args.back(), "\\input{\"C:/project/.maketex/.main-preamble.tex\"}");
+        "C:\\project\\.maketex\\maketex-main-preamble.tex");
+    EXPECT_EQ(args.back(), "\\input{\"maketex-main-preamble.tex\"}");
 }
 #endif
 
 TEST(PreambleFormatPureTest, formatDumpArgsBuildsIniCommandLine)
 {
     auto args = formatDumpArgs(
-        "", "/project/.maketex", "main-preamble", false, "/project/.maketex/.main-preamble.tex");
+        "", "/project/.maketex", "main-preamble", false, "/project/.maketex/maketex-main-preamble.tex");
     EXPECT_EQ(args,
         (std::vector<std::string> {
             "pdflatex",
@@ -133,11 +133,13 @@ TEST(PreambleFormatPureTest, formatDumpArgsBuildsIniCommandLine)
             "-output-directory=/project/.maketex",
             "-jobname=main-preamble",
             "&pdflatex",
-            "\\input{\"/project/.maketex/.main-preamble.tex\"}",
+            // TeX finds it in -output-directory, and `.maketex/` in the
+            // name would be refused under openin_any = p or r.
+            "\\input{\"maketex-main-preamble.tex\"}",
         }));
 
     auto withEscape = formatDumpArgs(
-        "/opt/pdflatex", "/project/out", "doc-preamble", true, "/project/out/.doc-preamble.tex");
+        "/opt/pdflatex", "/project/out", "doc-preamble", true, "/project/out/maketex-doc-preamble.tex");
     EXPECT_EQ(withEscape.front(), "/opt/pdflatex");
     EXPECT_NE(std::ranges::find(withEscape, "-shell-escape"), withEscape.end());
 }
@@ -164,7 +166,7 @@ TEST_F(PreambleFormatTest, preparePreambleFormatCachesAndInvalidatesViaFakeRunne
         EXPECT_EQ(spec.workingDir, m_dir);
         fs::path fmtPath = outDir / "main-preamble.fmt";
         fs::path flsPath = outDir / "main-preamble.fls";
-        fs::path preambleTex = outDir / ".main-preamble.tex";
+        fs::path preambleTex = outDir / "maketex-main-preamble.tex";
         EXPECT_NE(slurp(preambleTex).find("\\dump"), std::string::npos);
         std::ofstream(fmtPath) << "fake-fmt";
         std::ofstream(flsPath)
