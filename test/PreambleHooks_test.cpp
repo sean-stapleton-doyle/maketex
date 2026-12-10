@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -66,6 +67,22 @@ TEST(PreambleHooksPureTest, mintedAndTikzHookFormatting)
         "pdflatex", "out")
             .empty());
     EXPECT_TRUE(tikzExternalHook("\\usepackage{tikz}\n", "pdflatex", "out").empty());
+}
+
+// The document keeps TikZ's call only where it sets one: words in a comment
+// or in its text don't count.
+TEST(PreambleHooksPureTest, onlySettingTheSystemCallKeepsTikzExternalHookOut)
+{
+    auto hooked = [](std::string_view source) {
+        return !tikzExternalHook(source, "pdflatex", ".maketex").empty();
+    };
+    EXPECT_TRUE(hooked("% maketex sets the system call for us\n\\tikzexternalize\n"));
+    EXPECT_TRUE(hooked("\\tikzexternalize\nA system call asks the kernel for something.\n"));
+    EXPECT_TRUE(hooked("\\tikzexternalize\n%\\tikzset{external/system call={mine}}\n"));
+    EXPECT_FALSE(hooked("\\tikzexternalize[system call = {mine}]\n"));
+    EXPECT_FALSE(hooked("\\tikzexternalize\n\\pgfkeys{/tikz/external/system call\n  ={mine}}\n"));
+    EXPECT_FALSE(hooked("\\tikzexternalize\n50\\% \\tikzset{external/system call={mine}}\n"));
+    EXPECT_FALSE(hooked("%\\tikzexternalize\n\\usepackage{tikz}\n"));
 }
 
 TEST_F(PreambleHooksTest, buildPreambleHooksWithFakeRunner)

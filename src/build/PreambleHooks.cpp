@@ -16,6 +16,38 @@ namespace maketex::build {
 
 namespace {
 
+    // source without its comments: from an unescaped % to the end of its line.
+    std::string withoutComments(std::string_view source)
+    {
+        std::string code;
+        code.reserve(source.size());
+        std::size_t i = 0;
+        while (i < source.size()) {
+            if (source[i] == '%') {
+                i = std::min(source.find('\n', i), source.size());
+                continue;
+            }
+            // \% is a percent sign, not a comment.
+            const std::size_t length = source[i] == '\\' && i + 1 < source.size() ? 2 : 1;
+            code.append(source.substr(i, length));
+            i += length;
+        }
+        return code;
+    }
+
+    // Whether code sets TikZ's `system call` key itself (`system call = ...`).
+    bool setsSystemCall(std::string_view code)
+    {
+        constexpr std::string_view key = "system call";
+        for (auto at = code.find(key); at != std::string_view::npos; at = code.find(key, at + 1)) {
+            auto rest = code.substr(at + key.size());
+            auto next = rest.find_first_not_of(" \t\r\n");
+            if (next != std::string_view::npos && rest[next] == '=')
+                return true;
+        }
+        return false;
+    }
+
     std::string detectMintedV2Hook(std::string_view relOutDir,
         const ProcessRunner& runner)
     {
@@ -80,8 +112,9 @@ std::string mintedOutputDirHook(std::string_view relOutDir)
 std::string tikzExternalHook(std::string_view source,
     std::string_view engineBin, std::string_view relOutDir)
 {
-    if ((source.contains("\\tikzexternalize") || source.contains("\\usetikzlibrary{external}"))
-        && !source.contains("system call")) {
+    const auto code = withoutComments(source);
+    if ((code.contains("\\tikzexternalize") || code.contains("\\usetikzlibrary{external}"))
+        && !setsSystemCall(code)) {
         return "\\AtBeginDocument{\\ifdefined\\tikzset\\tikzset{external/system call={"
             + std::string(engineBin)
             + " \\tikzexternalcheckshellescape -halt-on-error -interaction=batchmode"

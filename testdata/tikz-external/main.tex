@@ -1,0 +1,44 @@
+% Fixture: tikz-external
+%
+% Purpose: verify TikZ externalization into the output directory.
+%
+% Expected maketex behaviour:
+%   - Engine: pdflatex -shell-escape
+%   - Passes: 1
+%   - Aux tools: none (TikZ runs pdflatex for each figure itself)
+%   - Output: main.pdf, and main-figure0.pdf and main-figure1.pdf in .maketex/
+%
+% \tikzexternalize compiles each tikzpicture in a pdflatex run of its own,
+% through shell escape, and includes the PDF it makes. maketex has TikZ pass
+% -output-directory to those runs, so each figure lands in the output
+% directory, where the main run finds it. A later build reuses a figure
+% whose picture hasn't changed.
+
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{external}
+\tikzexternalize
+
+\title{TikZ Externalization Test}
+\author{Test Fixture}
+\date{2026-12-10}
+
+\begin{document}
+
+\maketitle
+
+\section{Two figures}
+
+A circle:
+
+\begin{tikzpicture}
+\draw[blue, thick] (0,0) circle (1cm);
+\end{tikzpicture}
+
+and a square:
+
+\begin{tikzpicture}
+\draw[red, thick] (0,0) rectangle (2,2);
+\end{tikzpicture}
+
+\end{document}

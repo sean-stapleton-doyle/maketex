@@ -18,7 +18,8 @@ std::optional<int> parseMintedMajorVersion(std::string_view styHead);
 std::string mintedOutputDirHook(std::string_view relOutDir);
 
 // Returns the TikZ externalization system-call hook when source enables
-// externalization without overriding `system call`, else empty.
+// externalization without setting `system call` itself, else empty.
+// Comments don't count.
 std::string tikzExternalHook(std::string_view source,
     std::string_view engineBin, std::string_view relOutDir);
 
