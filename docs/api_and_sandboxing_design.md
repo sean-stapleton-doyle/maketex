@@ -486,9 +486,61 @@ in that repository's `openspec/changes/archive/2026-12-09-add-http-api/`.
   `503`, stops every build, finishes queued file work, closes the streams,
   and exits 0.
 
-Still to come in Phase 3: the SyncTeX endpoints, and the workspace
-lifecycle (leases held across builds, the warm, hot and cold states, and
-forgetting the compiles of cold projects).
+### Phase 3 decisions: SyncTeX search
+
+Settled and built in maketex-server#17 (December 2026). The full design is
+in that repository's `openspec/changes/archive/2026-12-10-add-synctex-api/`.
+
+- **TeX Live's `synctex`, run in the sandbox, not a parser in the server.**
+  The document wrote the SyncTeX file, so the server never reads it: a
+  memory bug in linked `synctex_parser.c` would hand one tenant the server
+  and every other tenant's files, and a rewrite would drift from the
+  results editors expect. Each search runs `synctex view` or `synctex edit`
+  once, in about 30 ms, and the server reads what it prints.
+- **The build's sandbox, read-only, with a cgroup of its own.** A search
+  gets a build's mounts, rlimits, link filter and private `/tmp`, through a
+  `BuildLease` of its own whose cgroup holds the build limits and is
+  removed, with anything left in it, when the search ends. The workspace is
+  mounted with `--ro-bind`, because `synctex` deletes the SyncTeX files it
+  doesn't choose. Every `SYNCTEX_*` variable is dropped, so
+  `SYNCTEX_EDITOR` can't make it run a program.
+- **Paths: absolute in, relative out.** Forward search checks `file` with
+  the upload path rules and passes its absolute path. Inverse search keeps
+  a source only if its lexically normal path is inside the workspace,
+  compared component by component rather than as a string prefix, and
+  passes the upload path rules, which drop `.maketex/`. TeX Live's files
+  and anything outside the project never appear, and nothing absolute is
+  put in an answer.
+- **The output is read strictly,** between `synctex`'s result lines: each
+  result starts at its `Output:` line and gives each field once, numbers
+  are finite, and pages and lines count from 1. An error line on either
+  stream, a non-zero exit, a timeout or truncated output fails the search.
+  A file name with a newline can't forge a result, because the forgery
+  repeats a field. Answers list each box or source once, at most 100.
+- **Positions are PDF points from the page's top-left corner,** `y` down,
+  as `synctex` gives them. A box's `top` is its baseline less its height:
+  `synctex` gives no depth below the baseline. Points are passed to
+  `synctex` with `std::format("{:.4f}")`, which ignores the locale.
+- **Statuses.** Parameters are checked on the IO thread, and a bad one
+  gets `400` naming it. A missing SyncTeX file or PDF, both opened with
+  `RESOLVE_NO_SYMLINKS`, gets `404` saying a build with SyncTeX on makes
+  it. A search that fails or runs past `[synctex] timeout-seconds` (10 by
+  default) gets `422`, which isn't logged; a missing `synctex` program is
+  the server's fault, a logged `500`. Finding nothing is `200` with an
+  empty list.
+- **Searches share the file workers, behind a slot counter.** At most
+  `[synctex] max-running` searches (2 by default, at most the file
+  workers) run at once, across every project. The slot is taken on the IO
+  thread before the search is queued, so one more gets `429` with
+  `Retry-After`, a burst can't fill the file queue, and searches never
+  count against the compile queue. The slot is an RAII token, given back
+  on every path out, the file queue refusing the task included. On
+  `SIGTERM`, running searches are killed through their stop token and
+  answer `503`.
+
+Still to come in Phase 3: the workspace lifecycle (leases held across
+builds, the warm, hot and cold states, and forgetting the compiles of cold
+projects).
 
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)
 If exposing the service to anonymous public users on the internet, run each
@@ -522,8 +574,8 @@ to `BuildDriver`.
 
 ### Endpoints
 
-As built in maketex-server#15, except the two SyncTeX endpoints, which are
-still to come. Every error answer is JSON with an `error` message.
+As built in maketex-server#15, and the two SyncTeX endpoints in
+maketex-server#17. Every error answer is JSON with an `error` message.
 
 | Method & Path | Purpose |
 |---|---|
@@ -538,8 +590,8 @@ still to come. Every error answer is JSON with an `error` message.
 | `GET /api/v1/projects/{id}/compiles/{compileId}` | Gives the compile's state: `waiting` with its position, `running`, or `finished` with its outcome. With `?wait=<seconds>`, up to 60, it answers as soon as the compile finishes. |
 | `WS /api/v1/projects/{id}/compile/stream` | Sends the latest compile's state on connect, then `started`, `progress` (`passStarted`, `passFinished`, `toolStarted`, `toolFinished`, `skippedUpToDate`, `rerunScheduled`) and `finished` with the outcome, for each compile. |
 | `GET /api/v1/projects/{id}/pdf` | Serves the published PDF of `?main=` (default `main.tex`) with `ETag` (BLAKE3 hash) and HTTP Range support for PDF.js. |
-| `GET /api/v1/projects/{id}/synctex/forward?file=...&line=...&col=...` | Forward search (source line → PDF page & bounding box) via `synctex view`. Still to come. |
-| `GET /api/v1/projects/{id}/synctex/inverse?page=...&x=...&y=...` | Inverse search (PDF click → source file & line) via `synctex edit`. Still to come. |
+| `GET /api/v1/projects/{id}/synctex/forward?file=...&line=...&column=...` | Forward search (source line → PDF boxes) via `synctex view`, in the build of `?main=`; `column` is optional. Gives `pdf` and `boxes`, each with its `page`, the point `x`, `y` to scroll to, and `left`, `top`, `width`, `height` to highlight, in PDF points from the page's top-left corner. `429` when too many searches are running, `422` when the search can't finish. |
+| `GET /api/v1/projects/{id}/synctex/inverse?page=...&x=...&y=...` | Inverse search (PDF point → source) via `synctex edit`, in the build of `?main=`. Gives `sources`, each a project `file` and its `line`. |
 | `DELETE /api/v1/projects/{id}/cache` | Cleans `.maketex/` (including `.aux`, `.maketex.db`, and `.fmt` cache) for a clean rebuild, and keeps the sources. |
 
 ### JSON Result Contract (Sanitized)
@@ -729,8 +781,9 @@ suite verifying that malicious `.tex` fixtures are blocked cleanly:
    with per-project latest-wins cancellation and a deadline for each build,
    in maketex-server#13; the HTTP and WebSocket API, with zip uploads and
    the PDF served with `ETag` and ranges, on loopback only, in
-   maketex-server#15. Still to come: the SyncTeX endpoints and the
-   workspace lifecycle. See "Phase 3 decisions".
+   maketex-server#15; SyncTeX forward and inverse search, run by `synctex`
+   in the sandbox, in maketex-server#17. Still to come: the workspace
+   lifecycle. See "Phase 3 decisions".
 4. **Phase 4 — Scale & hardening**: LRU workspace cache eviction, Prometheus
    metrics (compile duration, pass count, queue depth, cache hit rate), and
    optional gVisor/Firecracker backend for public multi-tenant deployments.
