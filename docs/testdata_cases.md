@@ -18,6 +18,7 @@ column tracks whether the fixture has been created on disk.
 | `graphics-raster` | pdflatex | 1 | — | `\includegraphics` with PNG/JPEG; image files tracked as deps | Added |
 | `graphics-eps` | pdflatex | 1 | — | EPS figures with `%%CreationDate`; per-extension ignore pattern | Added |
 | `pgfplots` | pdflatex | 1 | — | Inline TikZ/PGFPlots; no false reruns | Added |
+| `tikz-external` | pdflatex | 1 | — | `\tikzexternalize` with `-shell-escape`: each figure made in the output directory, and again only when its picture changes | Added |
 | `minted` | pdflatex | 1 | pygmentize | `-shell-escape` required; syntax highlighting via minted | Added |
 | `pythontex` | pdflatex | 2 | pythontex | Inline Python; generates aux files that trigger a rerun | Added |
 | `xelatex-fontspec` | xelatex | 1 | — | XeLaTeX engine + fontspec; engine selection | Added |

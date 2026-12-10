@@ -57,6 +57,9 @@ const std::vector<FixtureCase> kCases = {
     { .name = "graphics-raster", .texFiles = { "graphicx.sty" } },
     { .name = "graphics-eps", .texFiles = { "epstopdf.sty" } },
     { .name = "pgfplots", .texFiles = { "pgfplots.sty" } },
+    { .name = "tikz-external",
+        .texFiles = { "tikzlibraryexternal.code.tex" },
+        .shellEscape = true },
     { .name = "bibtex",
         .programs = { "bibtex" },
         .tools = { "bibtex" },
@@ -322,6 +325,65 @@ TEST_F(IncrementalTest, thePreambleCacheWorksWhereTeXRefusesDotFiles)
     ASSERT_TRUE(edited.result.success) << edited.result.lastError;
     EXPECT_FALSE(edited.upToDate);
     EXPECT_TRUE(loadedTheFormat());
+}
+
+// ── TikZ externalization ────────────────────────────────────────────────────
+// TikZ makes each picture in a pdflatex run of its own, which maketex points
+// at the output directory (build::tikzExternalHook).
+
+TEST_F(IncrementalTest, tikzRemakesOnlyTheFigureWhosePictureChanged)
+{
+    requirePrograms({ "pdflatex" });
+    if (!hasTexFile("tikzlibraryexternal.code.tex"))
+        GTEST_SKIP() << "not installed: TikZ's external library";
+    FixtureCopy fixture("tikz-external");
+    auto options = fixture.options();
+    options.shellEscape = true;
+    auto cold = fixture.build(options);
+    ASSERT_TRUE(cold.result.success) << cold.result.lastError;
+    const auto circle = fixture.path(".maketex/main-figure0.pdf");
+    const auto square = fixture.path(".maketex/main-figure1.pdf");
+    ASSERT_TRUE(fs::exists(circle));
+    ASSERT_TRUE(fs::exists(square));
+    EXPECT_FALSE(fs::exists(fixture.path("main-figure0.pdf"))) << "a figure was made beside main.tex";
+    const auto circleMade = fs::last_write_time(circle);
+    const auto squareMade = fs::last_write_time(square);
+
+    fixture.replace("main.tex", "A circle:", "A circle, in blue:");
+    auto prose = fixture.build(options);
+    ASSERT_TRUE(prose.result.success) << prose.result.lastError;
+    EXPECT_EQ(prose.result.passes, 1);
+    EXPECT_EQ(fs::last_write_time(circle), circleMade) << "a prose edit made the circle again";
+    EXPECT_EQ(fs::last_write_time(square), squareMade) << "a prose edit made the square again";
+
+    fixture.replace("main.tex", "red, thick", "green, thick");
+    auto picture = fixture.build(options);
+    ASSERT_TRUE(picture.result.success) << picture.result.lastError;
+    EXPECT_EQ(fs::last_write_time(circle), circleMade) << "the circle didn't change but was made again";
+    EXPECT_NE(fs::last_write_time(square), squareMade) << "the square changed but wasn't made again";
+}
+
+// In TeX Live 2023, paranoid and restricted modes (openin_any = p or r)
+// refuse to read a name with a part that starts with a dot. The figures are
+// made in .maketex and read back from there, which must still work.
+TEST_F(IncrementalTest, tikzExternalizationWorksWhereTeXRefusesDotFiles)
+{
+    requirePrograms({ "pdflatex" });
+    if (!hasTexFile("tikzlibraryexternal.code.tex"))
+        GTEST_SKIP() << "not installed: TikZ's external library";
+    FixtureCopy fixture("tikz-external");
+    auto options = fixture.options();
+    options.shellEscape = true;
+    options.extraEnv = { { "openin_any", "p" }, { "TEXMFOUTPUT", fixture.dir().string() } };
+
+    auto cold = fixture.build(options);
+    ASSERT_TRUE(cold.result.success) << cold.result.lastError;
+    EXPECT_TRUE(fs::exists(fixture.path(".maketex/main-figure0.pdf")));
+    EXPECT_TRUE(fs::exists(fixture.path(".maketex/main-figure1.pdf")));
+
+    fixture.replace("main.tex", "red, thick", "green, thick");
+    auto edited = fixture.build(options);
+    ASSERT_TRUE(edited.result.success) << edited.result.lastError;
 }
 
 // ── Zero-touch ──────────────────────────────────────────────────────────────
