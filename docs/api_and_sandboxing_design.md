@@ -538,9 +538,67 @@ in that repository's `openspec/changes/archive/2026-12-10-add-synctex-api/`.
   `SIGTERM`, running searches are killed through their stop token and
   answer `503`.
 
-Still to come in Phase 3: the workspace lifecycle (leases held across
-builds, the warm, hot and cold states, and forgetting the compiles of cold
-projects).
+### Phase 3 decisions: the workspace lifecycle
+
+Settled and built in maketex-server#20 (December 2026). The full design is
+in that repository's
+`openspec/changes/archive/2026-12-12-add-workspace-lifecycle/`.
+
+- **Cold means forgotten, not evicted, for now.** A cold project's compiles
+  leave the server's memory, so a request for one gets `404`. Its workspace
+  and `.maketex/` stay on local disk, so its next build is still
+  incremental. Moving cold workspaces to object storage, and LRU eviction
+  under a disk budget, are Phase 4's, behind the same `acquire`.
+- **One lifecycle class, beside the per-project coordinator.**
+  `ProjectLifecycle` keeps an entry for each project that isn't cold: its
+  counts of `Editor` and `Work` leases, and when its last lease was given
+  back. A project with an `Editor` lease is hot, one with an entry and no
+  `Editor` lease is warm, and one with no entry is cold, so every project
+  starts cold. It knows no HTTP and takes its clock from the caller, so
+  tests move time by hand. The sandbox runner and `BuildLease` are
+  unchanged.
+- **Whatever uses a project holds a lease, as an RAII token.** An open
+  progress stream holds an `Editor` lease in its connection's context, so
+  the lease goes however the connection ends. A request takes a `Work` lease
+  once its workspace has opened, so made-up IDs leave nothing behind. A
+  compile holds one from submission until its `finished` has been handled.
+  Reading a compile's state, or waiting for it, takes none: neither is work
+  on the project.
+- **No grace period before warm.** A project is warm as soon as its last
+  stream closes. The 30–60 minutes before warm in "Three states per project"
+  are for microVMs, where hot means a live VM. A project goes cold
+  `[lifecycle] cold-after-seconds` after its last lease was given back: a
+  day by default, from 1 second to 30 days.
+- **One sweep, under a lock order.** A timer sweeps every minute, or every
+  cold timeout if that is shorter. The sweep holds the lifecycle's mutex
+  while it asks the registry to forget each idle project, so no lease can be
+  taken between finding a project idle and forgetting it. The order is the
+  lifecycle's mutex, then the registry's, and leases are given back outside
+  the registry's lock. The registry still keeps a project that has a stream,
+  an unfinished compile or exclusive work, so a bug would show as a project
+  that stays warm, not as a lost compile. Removing a project makes it cold
+  at once.
+- **Warm-up on connect: the stream names the build.** Warming up needs a
+  main file, so the stream's URL gives it: `?main=…`, with optional `engine`
+  and `synctex`, checked as a compile request is. The handshake refuses a
+  bad parameter with `400`, and no stream opens. Without parameters nothing
+  is built. Once the stream is subscribed, so it hears the build start, the
+  server queues an ordinary compile.
+- **A warm-up never displaces anyone.** `CompileService::submitIfIdle`
+  decides under the service's lock: it stays out when the project has a
+  compile waiting or building, when the queue is full, and when the server
+  is stopping. A client's compile replaces a warm-up as it replaces any
+  compile. A skipped warm-up sends nothing and logs nothing. Builds are
+  incremental, so warming up a project that hasn't changed costs an
+  up-to-date check.
+- **`/health` counts the hot and warm projects,** under `projects`.
+- **Tested without waiting.** The lifecycle, registry, compile service and
+  API tests use a fake clock and hand-fired timers, and run under
+  ThreadSanitizer. A mutation script makes seven mistakes, such as releasing
+  a compile's lease when it starts or asking the registry to forget a
+  project after dropping the lifecycle's mutex, and a test catches each one.
+  The real program, with a one-second timeout, shows a project going cold,
+  its compile answering `404`, and its next build up to date.
 
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)
 If exposing the service to anonymous public users on the internet, run each
@@ -733,10 +791,14 @@ sends work to whichever VM its lease names.
 - **Phase 2:** shared caches built into the sandbox image; the runner
   takes its workspace and mounts from a lease rather than finding them.
 - **Phase 3:** the lifecycle layer itself (leases, the three states,
-  warm-up on connect), beside the per-project coordinator.
-- **Phase 4:** cold storage and LRU eviction under a disk budget, and the
-  metrics (cold vs warm build time, time to first PDF after connect, cache
-  hit rate) that tune the timers.
+  warm-up on connect), beside the per-project coordinator. Built in
+  maketex-server#20, where a cold project's compiles are forgotten and its
+  workspace stays on local disk. See "Phase 3 decisions: the workspace
+  lifecycle".
+- **Phase 4:** cold storage and LRU eviction under a disk budget, with
+  `acquire` restoring a cold workspace, and the metrics (cold vs warm build
+  time, time to first PDF after connect, cache hit rate) that tune the
+  timers.
 
 ---
 
@@ -776,14 +838,16 @@ suite verifying that malicious `.tex` fixtures are blocked cleanly:
    never honours an uploaded `maketex.toml`'s `[[tool]]`, `shell-escape` or
    `output-dir`, which would let the project choose what runs and where it
    writes. Uploads refuse symlinks and special files.
-   Built so far: workspaces with a disk quota the kernel enforces, uploads,
+   Done. Built: workspaces with a disk quota the kernel enforces, uploads,
    and the build options and limits, in maketex-server#10; the worker pool,
    with per-project latest-wins cancellation and a deadline for each build,
    in maketex-server#13; the HTTP and WebSocket API, with zip uploads and
    the PDF served with `ETag` and ranges, on loopback only, in
    maketex-server#15; SyncTeX forward and inverse search, run by `synctex`
-   in the sandbox, in maketex-server#17. Still to come: the workspace
-   lifecycle. See "Phase 3 decisions".
-4. **Phase 4 — Scale & hardening**: LRU workspace cache eviction, Prometheus
-   metrics (compile duration, pass count, queue depth, cache hit rate), and
-   optional gVisor/Firecracker backend for public multi-tenant deployments.
+   in the sandbox, in maketex-server#17; and the workspace lifecycle, with
+   hot, warm and cold projects and a warm-up when an editor connects, in
+   maketex-server#20. See "Phase 3 decisions".
+4. **Phase 4 — Scale & hardening** (next): LRU workspace cache eviction,
+   Prometheus metrics (compile duration, pass count, queue depth, cache hit
+   rate), and optional gVisor/Firecracker backend for public multi-tenant
+   deployments.
