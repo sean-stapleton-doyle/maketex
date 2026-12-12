@@ -600,6 +600,130 @@ in that repository's
   The real program, with a one-second timeout, shows a project going cold,
   its compile answering `404`, and its next build up to date.
 
+### Phase 4 decisions: metrics
+
+Built in maketex-server#22 (December 2026). The full design is that
+repository's `add-metrics` OpenSpec change.
+
+- **`GET /api/v1/metrics`, in Prometheus's text format,** under the API's
+  one prefix and behind the same `Host` and `Origin` checks as every other
+  route. Prometheus runs on the same machine, or scrapes through a proxy
+  there, since the server listens only on loopback.
+- **prometheus-cpp's core library, behind one class.** `ServerMetrics` is
+  the only file that includes it: no civetweb, push client or zlib, since
+  Drogon serves the endpoint. Writing the text format by hand was
+  considered, but histograms' cumulative buckets and label escaping are easy
+  to get subtly wrong.
+- **No metric names a project, a compile or a file.** Every label value
+  comes from a closed set the server defines, such as a compile's status or
+  maketex's `EngineKind`, and every series is there from the start, at zero.
+  So no request can add a series, and a rate never reads as missing data.
+- **What it measures:**
+  - compiles by how they ended, the wait for a worker, and `429`s from a
+    full queue;
+  - each build's time by status, engine and start: `cold` for a project's
+    first build since it was cold, `warm` after it. The flag lives on the
+    lifecycle's entry for the project, which exists exactly while the
+    project isn't cold;
+  - passes, and builds already up to date: the cache's hit rate;
+  - what each build used, read from its cgroup (`cpu.stat`, `memory.peak`)
+    before the cgroup goes, and the limits it hit;
+  - hot and warm projects, projects gone cold, and warm-ups by result;
+  - for each progress stream, the time from its opening to its project's
+    next PDF;
+  - SyncTeX searches by direction and outcome, and how long `synctex` ran.
+- **Recording never fails what it measures.** Each method is `noexcept`,
+  and a metric that can't be recorded is lost. A compile is counted before
+  its lease is given back, so a scrape never sees a project gone cold before
+  its compile was counted.
+
+### Phase 4 decisions: cold storage
+
+Built in maketex-server#26, with its metrics in maketex-server#28. The full
+design is that repository's `add-cold-storage` OpenSpec change.
+
+- **The least recently used projects leave the volume under a disk
+  budget.** `[cold-storage] directory` and `disk-budget-bytes` turn it on.
+  At each sweep, a pass on a file worker sums the workspaces' usage and,
+  over the budget, evicts the projects used longest ago until the volume is
+  back to 90% of it. The low-water mark keeps one new project from evicting
+  one old one each minute. A project with a lease is never evicted.
+- **A `ColdStore` interface, whose first backend is a local directory.**
+  It keeps one archive per project ID, put and got whole as streams, so a
+  workspace is never held in memory, and S3's multipart upload and
+  `GetObject` fit the same shape later. The directory must be on another
+  volume than the workspaces, or its archives would count against the
+  budget they relieve.
+- **The archive is a pax tar, `.maketex/` included,** compressed by
+  libzstd as one frame with its checksum. libarchive's own zstd filter
+  writes no checksum, and a test that changed one byte showed the damage
+  got through. `StateDatabase` keeps paths relative to the project, so a
+  restored workspace keeps its cache hits, and its next build is up to date.
+- **Using an evicted project restores it, under its own ID.** Every request
+  that needs the project's files restores it first, `GET` of the project
+  included, whose body holds the workspace's quota use. The restore unpacks
+  into a staging directory with a new quota, renames it into place, then
+  removes the archive. A crash between the two leaves both, and the next
+  start removes the archive. `DELETE` removes an archive without restoring
+  it, so a damaged one can still go.
+- **A request that meets a move waits rather than being refused.** Work
+  that meets a removal or a cache clear, which a client asked for, gets
+  `409`, but an eviction is the server's own doing. The lifecycle's new
+  `reserve` marks a project as moving and fails
+  if a lease is held, and `acquire` waits for a move up to 30 seconds, on a
+  file worker, then gives `503` with `Retry-After`. A stream's handshake
+  doesn't wait: it answers `503`, and the editor connects again.
+- **Last use is a file's time on the volume,** `<root>/used/<id>`, touched
+  as the last lease on a project is given back, so it survives a restart.
+- **`--restore-all`** brings every project back onto the volume, for
+  rolling back or turning cold storage off: a server with no cold store
+  can't see the projects in one.
+- **Health and metrics:** `/health` counts the projects `evicted`, and the
+  metrics count evictions and restores, time each restore, and show the
+  budget, the workspaces' bytes and the cold store's. The bytes are those
+  the last eviction pass measured, so a scrape reads no disk.
+
+### Phase 4 decisions: the seccomp profile
+
+Built in maketex-server#27. The full design is that repository's
+`add-seccomp-profile` OpenSpec change. It is the general profile Phase 2
+deferred.
+
+- **One filter, built by libseccomp, installed by bwrap.**
+  `maketex-sandbox-exec` writes the program to a pipe for bwrap's
+  `--seccomp`, which installs it after its own setup, so bwrap can still
+  make its namespaces and mounts. libseccomp knows each call's number on
+  each architecture, compares 64-bit arguments, and kills a process that
+  makes a call through another architecture or ABI, such as x32, as the
+  hand-written link filter did.
+- **A list of refusals, not an allow-list.** A build runs the host's
+  programs on the host's C library, and Biber, xindy and Ghostscript are
+  large runtimes whose calls depend on their input. An allow-list would
+  fail builds when a new glibc or TeX Live used a call it lacked, as
+  `clone3`, `rseq` and `close_range` each were once. The list follows
+  Docker's and Flatpak's default profiles.
+- **What it refuses,** besides the link filter's links, special files,
+  io_uring and quota ioctls: new namespaces (`unshare`, `setns`, `clone`
+  with a `CLONE_NEW*` flag) and mounts; module loading, `kexec`, reboot,
+  swap, the clock, the kernel log and host names; BPF, perf events,
+  userfaultfd, keyrings, `ptrace` and other processes' memory; file
+  handles; sockets other than Unix, IPv4 and IPv6; and terminal input
+  injection.
+- **Refused calls fail with an error, not a kill:** `EPERM`, or
+  `EAFNOSUPPORT` for a socket family. Tools probe for features, and a
+  killed tool would fail a build that would otherwise succeed. `clone3`
+  fails with `ENOSYS`, since its flags are in memory the filter can't read,
+  and glibc then falls back to `clone`, whose flags it checks.
+- **A nested user namespace matters most.** Under unprivileged bwrap it
+  would give a program root over its own namespaces, and with it kernel
+  code only root reaches. The filter refuses it wherever bwrap runs,
+  including as root, where bwrap's `--disable-userns` wouldn't apply.
+- **No switch turns it off,** until a host needs one, and bwrap isn't also
+  given `--disable-userns`.
+- **It costs under 2%:** a short pdfLaTeX document took 148 ms without the
+  filter and 150 ms with it, and one engine pass over each of six example
+  projects differed by 0% to 1.8%. libseccomp's binary tree stays off.
+
 ### Layer 3: Public Multi-Tenant SaaS (Strong Kernel Isolation)
 If exposing the service to anonymous public users on the internet, run each
 compile worker (or per-compile container) inside **gVisor (`runsc`)** or
@@ -795,10 +919,12 @@ sends work to whichever VM its lease names.
   maketex-server#20, where a cold project's compiles are forgotten and its
   workspace stays on local disk. See "Phase 3 decisions: the workspace
   lifecycle".
-- **Phase 4:** cold storage and LRU eviction under a disk budget, with
-  `acquire` restoring a cold workspace, and the metrics (cold vs warm build
-  time, time to first PDF after connect, cache hit rate) that tune the
-  timers.
+- **Phase 4:** cold storage and LRU eviction under a disk budget, with a
+  request restoring an evicted workspace, and the metrics (cold vs warm
+  build time, time to first PDF after connect, cache hit rate) that tune
+  the timers. Built in maketex-server#26 and #28, with a local directory as
+  the cold store and object storage left for later, and in
+  maketex-server#22. See "Phase 4 decisions".
 
 ---
 
@@ -847,7 +973,15 @@ suite verifying that malicious `.tex` fixtures are blocked cleanly:
    in the sandbox, in maketex-server#17; and the workspace lifecycle, with
    hot, warm and cold projects and a warm-up when an editor connects, in
    maketex-server#20. See "Phase 3 decisions".
-4. **Phase 4 — Scale & hardening** (next): LRU workspace cache eviction,
+4. **Phase 4 — Scale & hardening**: LRU workspace cache eviction,
    Prometheus metrics (compile duration, pass count, queue depth, cache hit
-   rate), and optional gVisor/Firecracker backend for public multi-tenant
-   deployments.
+   rate), and the general seccomp profile Phase 2 deferred. Built: the
+   metrics in maketex-server#22; cold storage, evicting the least recently
+   used workspaces to a local directory under a disk budget, in
+   maketex-server#26, with its metrics in #28; and the seccomp profile, built
+   by libseccomp, in maketex-server#27. See "Phase 4 decisions". Alongside
+   them: example projects, each built through the API, in
+   maketex-server#23; a client that checks a running server against them, in
+   #24; and an OpenAPI 3.1 description the tests hold the server to, in
+   #25. The gVisor/Firecracker backend for public multi-tenant deployments
+   is left out of Phase 4.
