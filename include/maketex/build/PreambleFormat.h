@@ -17,7 +17,8 @@ namespace maketex::build {
 
 // Extracts everything strictly before `\begin{document}` from texSource, or
 // nullopt when unsuitable for precompiled format dumping (no \begin{document},
-// empty preamble, a \begin{...} inside the preamble, or {minted}).
+// empty preamble, a \begin{...} inside the preamble, {minted}, or code that
+// opens a file to write, such as \makeindex or \openout).
 std::optional<std::string> extractDumpablePreambleText(std::string_view texSource);
 
 // File wrapper around extractDumpablePreambleText.
