@@ -79,7 +79,8 @@ public:
         const InstallPolicy& policy, std::ostream& log) = 0;
     virtual std::optional<BuildFileSets> scanBuildFiles(
         const BuildOptions& options) = 0;
-    virtual void addInstallHints(std::vector<Diagnostic>& diagnostics) = 0;
+    virtual void addInstallHints(std::vector<Diagnostic>& diagnostics,
+        const InstallDestination& destination) = 0;
     virtual std::vector<std::filesystem::path> publishedArtifactPaths(
         const BuildOptions& options) = 0;
     virtual bool isStyled(bool plainFlag) const = 0;

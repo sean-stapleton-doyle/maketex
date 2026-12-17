@@ -186,7 +186,7 @@ std::expected<Config, std::string> parseConfig(std::string_view toml,
     warnUnknownKeys(table, "",
         { "main", "jobname", "engine", "output-dir", "tools", "tool", "shell-escape",
             "synctex", "halt-on-error", "preamble-cache", "max-passes", "timeout",
-            "install-missing", "texinputs", "bibinputs", "bstinputs", "indexstyle",
+            "install-missing", "install-to", "texinputs", "bibinputs", "bstinputs", "indexstyle",
             "engine-args", "env", "content-filters", "diagnostics", "watch", "clean" },
         sourceFile, config.warnings);
 
@@ -229,6 +229,12 @@ std::expected<Config, std::string> parseConfig(std::string_view toml,
     config.haltOnError = getScalar<bool>(table, "halt-on-error", "boolean", errors);
     config.preambleCache = getScalar<bool>(table, "preamble-cache", "boolean", errors);
     config.installMissing = getScalar<bool>(table, "install-missing", "boolean", errors);
+    if (auto name = getScalar<std::string>(table, "install-to", "string", errors)) {
+        config.installTo = parseInstallTarget(*name);
+        if (!config.installTo)
+            errors.add(*table.get("install-to"),
+                std::format("unknown install-to `{}` (expected project, user, or system)", *name));
+    }
 
     // Positive and small enough for an int: a huge TOML integer must not
     // wrap into a tiny one.

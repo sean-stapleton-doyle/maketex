@@ -2,6 +2,7 @@
 
 #include "CliArgs.h"
 #include "Config.h"
+#include "PackageTree.h"
 
 #include "maketex/Build.h"
 
@@ -32,9 +33,10 @@ struct CliExtras {
     // Run tlmgr for missing packages and rebuild. On by default.
     bool installMissing = true;
     // Set by --install-missing or the config key, as opposed to the
-    // default — decides whether sudo installs are confirmed first, and
-    // whether doctor installs at all.
+    // default — decides whether installs outside a writable TeX tree are
+    // confirmed first, and whether doctor installs at all.
     bool installMissingRequested = false;
+    InstallDestination installDestination;
 };
 
 struct EffectiveOptions {

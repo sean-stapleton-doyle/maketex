@@ -31,7 +31,7 @@ std::vector<std::string> normalizeArgv(std::vector<std::string> args)
     // directory, not the build command).
     static constexpr std::string_view kTakesValue[] = { "-o", "--output-dir", "--jobname",
         "--engine", "--engine-program", "--engine-opt", "--tools", "--max-passes", "--timeout",
-        "--format", "--config", "--interval-ms" };
+        "--format", "--config", "--interval-ms", "--install-to" };
     auto firstNonFlag = args.end();
     for (auto it = args.begin(); it != args.end(); ++it) {
         if (!it->starts_with('-')) {
@@ -58,10 +58,13 @@ namespace {
         sub.add_flag_callback(
             "--install-missing", [&out] { out.installMissing = true; },
             "Install missing packages and tools with tlmgr, then rebuild (default; "
-            "asks before using sudo unless given explicitly)");
+            "asks first when the TeX installation is not writable, unless given explicitly)");
         sub.add_flag_callback(
             "--no-install-missing", [&out] { out.installMissing = false; },
             "Only suggest the install command");
+        sub.add_option("--install-to", out.installTo,
+            "Where to install them: project (.maketex/texmf), user (TEXMFHOME), or "
+            "system (default: system if writable, else user)");
     }
 
     // Options accepted by build and watch alike, bound straight into out.

@@ -1,4 +1,5 @@
-// The question maketex asks before installing with sudo, answered on a real
+// The question maketex asks before installing outside a writable TeX tree,
+// answered on a real
 // pseudo-terminal. sudo and tlmgr are fakes; the TeX tree is a read-only
 // stand-in, so maketex chooses the sudo route.
 
@@ -34,8 +35,10 @@ protected:
         m_tools->add("sudo", "exec \"$@\"");
         m_tools->add("tlmgr",
             "case \"$1\" in\n"
-            "  search) echo 'maketexfakepkg:' ;;\n"
-            "  install) printf '\\\\ProvidesPackage{maketexfakepkg}\\n' > '"
+                + fakeUserModeTlmgr()
+                + "  search) echo 'maketexfakepkg:' ;;\n"
+                  ""
+                  "  install) printf '\\\\ProvidesPackage{maketexfakepkg}\\n' > '"
                 + m_installed.string() + "/maketexfakepkg.sty' ;;\n"
                                          "esac");
         m_cli->prependPath(m_tools->dir());
@@ -72,11 +75,37 @@ protected:
 
 TEST_F(ConfirmTest, yesInstallsWithSudoAndBuilds)
 {
-    auto r = m_cli->runInTerminal({ "--plain" }, m_doc, "y\n");
+    auto r = m_cli->runInTerminal({ "--plain", "--install-to", "system" }, m_doc, "y\n");
     EXPECT_TRUE(contains(r.out, "Install with `sudo tlmgr install maketexfakepkg`? [Y/n]")) << r.out;
     EXPECT_TRUE(ranSudo());
     EXPECT_EQ(r.exitCode, 0) << r.out;
     EXPECT_TRUE(fs::exists(m_doc / "main.pdf"));
+}
+
+TEST_F(ConfirmTest, anUnwritableTreeInstallsIntoTheUsersOwnByDefault)
+{
+    auto r = m_cli->runInTerminal({ "--plain" }, m_doc, "y\n");
+    EXPECT_TRUE(contains(r.out, "(no sudo needed)? [Y/n]")) << r.out;
+    EXPECT_FALSE(ranSudo());
+    EXPECT_EQ(r.exitCode, 0) << r.out;
+    EXPECT_TRUE(fs::exists(m_doc / "main.pdf"));
+    EXPECT_FALSE(fs::exists(m_doc / ".maketex" / "texmf"));
+}
+
+TEST_F(ConfirmTest, aPackageTheUsersTreeCannotHoldIsOfferedWithSudo)
+{
+    m_tools->add("tlmgr",
+        "case \"$1\" in\n"
+            + fakeUserModeTlmgr()
+            + "  search) echo 'maketexsystempkg:' ;;\n"
+              "  install) printf '\\\\ProvidesPackage{maketexfakepkg}\\n' > '"
+            + m_installed.string() + "/maketexfakepkg.sty' ;;\n"
+                                     "esac");
+    auto r = m_cli->runInTerminal({ "--plain" }, m_doc, "y\ny\n");
+    EXPECT_TRUE(contains(r.out, "only into the TeX installation. Install with `sudo tlmgr install maketexsystempkg`?"))
+        << r.out;
+    EXPECT_TRUE(ranSudo());
+    EXPECT_EQ(r.exitCode, 0) << r.out;
 }
 
 TEST_F(ConfirmTest, noLeavesTheSystemAlone)
@@ -90,7 +119,7 @@ TEST_F(ConfirmTest, noLeavesTheSystemAlone)
 
 TEST_F(ConfirmTest, explicitRequestSkipsTheQuestion)
 {
-    auto r = m_cli->runInTerminal({ "--plain", "--install-missing" }, m_doc, "");
+    auto r = m_cli->runInTerminal({ "--plain", "--install-missing", "--install-to", "system" }, m_doc, "");
     EXPECT_FALSE(contains(r.out, "[Y/n]")) << r.out;
     EXPECT_TRUE(ranSudo());
     EXPECT_EQ(r.exitCode, 0) << r.out;
@@ -118,7 +147,7 @@ TEST_F(ConfirmTest, transitiveDependencyDoesNotRepromptAfterYes)
 
     // Only one "y\n" supplied: the transitive dependency must install without
     // prompting [Y/n] a second time.
-    auto r = m_cli->runInTerminal({ "--plain" }, m_doc, "y\n");
+    auto r = m_cli->runInTerminal({ "--plain", "--install-to", "system" }, m_doc, "y\n");
     EXPECT_EQ(r.exitCode, 0) << r.out;
     EXPECT_TRUE(fs::exists(m_doc / "main.pdf"));
     auto firstPrompt = r.out.find("[Y/n]");

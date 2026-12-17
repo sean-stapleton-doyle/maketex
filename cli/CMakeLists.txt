@@ -5,8 +5,10 @@ add_library(maketex_cli_core STATIC
     EffectiveOptions.cpp
     CleanPlan.cpp
     FileWatcher.cpp
+    CtanMirror.cpp
     PackageHints.cpp
     PackageInstaller.cpp
+    PackageTree.cpp
     Platform.cpp
     SignalStop.cpp
     TerminalText.cpp

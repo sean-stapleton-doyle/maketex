@@ -55,9 +55,40 @@ A tool runs only when the last pass wrote its trigger file and its inputs change
 
 When a TeX Live package is missing, `maketex` points at the `\usepackage` line and installs missing packages in a batched `tlmgr install` call:
 
-- **Writable TeX tree**: installs without prompting.
-- **Root-owned tree** (default on MacTeX / BasicTeX): prompts before running `sudo tlmgr install`. Pass `--install-missing` to skip the prompt, or `--no-install-missing` to disable auto-install.
-- **Watch mode, CI, or JSON/GitHub output**: never prompts; prints the install command instead.
+- **Writable TeX installation**: installs into it without asking.
+- **Installation owned by root** (the default for MacTeX and BasicTeX): asks, then installs into your own tree, `TEXMFHOME`. This needs no `sudo`.
+
+Pass `--install-missing` to skip the question, or `--no-install-missing` to turn installs off. Where `maketex` can't ask (watch mode, CI, JSON or GitHub output), it prints the install command instead.
+
+#### Choose where packages go
+
+Set `install-to` in [`maketex.toml`](configuration.md), or pass `--install-to`:
+
+| Value | Packages go to | Who sees them |
+|---|---|---|
+| `project` | `.maketex/texmf`, beside `maketex.toml` or the document | Only `maketex` builds of this project |
+| `user` | `TEXMFHOME`, such as `~/texmf` or `~/Library/texmf` | Every project, and other tools such as editors and `latexmk` |
+| `system` | The TeX installation, with `sudo` if root owns it | Every user of the computer |
+
+For example, to keep a thesis's packages with the thesis:
+
+```toml
+install-to = "project"
+```
+
+With `project`:
+
+- Packages already in the TeX installation are still used. Only missing ones go into the project.
+- Once `.maketex/texmf` exists, every build of the project uses it, even without the setting. `maketex clean --all` keeps it. To remove it, delete the folder.
+- `maketex` doesn't install through links that lead out of `.maketex/texmf`.
+- `.maketex` is ignored by Git, so packages aren't committed. Others who build the project download their own.
+- After you upgrade TeX Live to a new year, delete `.maketex/texmf` so that the packages match it.
+
+`tlmgr` can install some packages only into the TeX installation, mainly those that include programs, such as `minted` and `biber`. `maketex` asks before it installs one of these there, or prints the command to run.
+
+With `user`, a package that contains fonts makes TeX Live write a font map for your account. That map hides the installation's own, so after you install fonts with `sudo tlmgr`, run `updmap-user`. `project` doesn't have this problem, because `maketex` updates the project's map.
+
+To install into a root-owned installation without `sudo`, make it yours once: `sudo chown -R $(whoami) "$(kpsewhich -var-value=TEXMFROOT)"`.
 
 On Debian, Fedora, and MiKTeX, `maketex` prints the matching `apt`, `dnf`, or `miktex` command.
 

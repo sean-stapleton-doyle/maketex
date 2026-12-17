@@ -19,7 +19,8 @@ public:
     virtual BuildResult runBuild(const BuildOptions& options) = 0;
     virtual BuildResult buildInstallingMissing(const BuildOptions& options,
         const InstallPolicy& policy, std::ostream& log) = 0;
-    virtual void addInstallHints(std::vector<Diagnostic>& diagnostics) = 0;
+    virtual void addInstallHints(std::vector<Diagnostic>& diagnostics,
+        const InstallDestination& destination) = 0;
     virtual bool confirm(const std::string& question) = 0;
     virtual bool isStdoutTty() const = 0;
     virtual bool isInteractiveTty() const = 0;

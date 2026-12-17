@@ -50,7 +50,8 @@ preamble-cache = false  # cache pdflatex preamble as .fmt (default: false)
 halt-on-error = true    # default: true
 max-passes = 8          # default: 8
 timeout = 300           # per-process timeout in seconds (default: none)
-install-missing = true  # default: true (explicit true skips sudo prompt)
+install-missing = true  # default: true (explicit true skips the question)
+install-to = "project"  # or "user", "system" (default: system if writable, else user)
 
 [engine-args]
 program = "lualatex-dev"
@@ -102,6 +103,7 @@ extra-extensions = [".tikz-cache"]
 | `max-passes` | `--max-passes` |
 | `timeout` | `--timeout` |
 | `install-missing` | `--install-missing` / `--no-install-missing` |
+| `install-to` | `--install-to` |
 | `diagnostics.warnings-as-errors` | `--warnings-as-errors` / `--no-warnings-as-errors` |
 | `watch.interval-ms` | `--interval-ms` (`watch`) |
 

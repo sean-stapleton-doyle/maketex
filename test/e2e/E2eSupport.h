@@ -98,6 +98,24 @@ inline bool engineRunningIn(const std::filesystem::path& dir)
 #endif
 }
 
+// The `--usermode` branch of a fake tlmgr's `case "$1"`: it keeps a package
+// database as tlmgr does, and like tlmgr refuses a package that cannot live
+// outside the TeX installation (here, maketexsystempkg) yet exits 0.
+inline std::string fakeUserModeTlmgr()
+{
+    return "  --usermode) tree=$3; shift 3; db=$tree/tlpkg/texlive.tlpdb\n"
+           "    case \"$1\" in\n"
+           "      init-usertree) mkdir -p \"$tree/tlpkg\"; echo 'name 00texlive.installation' > \"$db\" ;;\n"
+           "      install) shift; for p in \"$@\"; do\n"
+           "        if [ \"$p\" = maketexsystempkg ]; then\n"
+           "          echo \"tlmgr: package $p is not relocatable, cannot install it in user mode!\"\n"
+           "        else\n"
+           "          mkdir -p \"$tree/tex/latex/$p\"; echo \"name $p\" >> \"$db\"\n"
+           "          printf '\\\\ProvidesPackage{%s}\\n' \"$p\" > \"$tree/tex/latex/$p/$p.sty\"\n"
+           "        fi; done ;;\n"
+           "    esac ;;\n";
+}
+
 // A search-path list holding only dir: kpathsea adds the default path
 // after the trailing separator.
 inline std::string searchPathWith(const std::filesystem::path& dir)

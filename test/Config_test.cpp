@@ -269,3 +269,14 @@ TEST(ParseConfig, rejectsInvalidCustomToolRegexAndJobname)
         kSource)
             .has_value());
 }
+
+TEST(Config, installToNamesAKnownDestination)
+{
+    auto config = parseConfig("install-to = \"project\"\n", kSource);
+    ASSERT_TRUE(config.has_value()) << config.error();
+    EXPECT_EQ(config->installTo, maketex::cli::InstallTarget::Project);
+
+    auto unknown = parseConfig("install-to = \"home\"\n", kSource);
+    ASSERT_FALSE(unknown.has_value());
+    EXPECT_NE(unknown.error().find("expected project, user, or system"), std::string::npos) << unknown.error();
+}

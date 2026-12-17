@@ -32,11 +32,12 @@ protected:
         m_tools->wrap("kpsewhich", { { "-var-value=TEXMFROOT", "echo '" + m_root.string() + "'" } });
         m_tools->add("tlmgr",
             "case \"$1\" in\n"
-            "  search) echo 'tlmgr: package repository https://mirror.example (verified)'\n"
-            "          echo 'maketexfakepkg:'\n"
-            "          echo '\ttexmf-dist/tex/latex/maketexfakepkg/maketexfakepkg.sty' ;;\n"
-            "  install) shift; for p in \"$@\"; do\n"
-            "             printf '\\\\ProvidesPackage{%s}\\n' \"$p\" > '"
+                + fakeUserModeTlmgr()
+                + "  search) echo 'tlmgr: package repository https://mirror.example (verified)'\n"
+                  "          echo 'maketexfakepkg:'\n"
+                  "          echo '\ttexmf-dist/tex/latex/maketexfakepkg/maketexfakepkg.sty' ;;\n"
+                  "  install) shift; for p in \"$@\"; do\n"
+                  "             printf '\\\\ProvidesPackage{%s}\\n' \"$p\" > '"
                 + m_installed.string() + "'/\"$p\".sty; done ;;\n"
                                          "esac");
         m_cli->prependPath(m_tools->dir());
@@ -101,10 +102,15 @@ TEST_F(InstallMissingTest, rootOwnedTreeWithoutTerminalLeavesItToTheUser)
     EXPECT_FALSE(tlmgrInstalled());
     EXPECT_FALSE(contains(quiet.err, "could not install")) << quiet.err;
 
-    // Asked for explicitly: explains why not, and how to fix it.
-    auto explained = m_cli->run({ "--install-missing" }, m_doc);
+    // Asked for explicitly, there: explains why not, and how to fix it.
+    auto explained = m_cli->run({ "--install-missing", "--install-to", "system" }, m_doc);
     EXPECT_FALSE(tlmgrInstalled());
     EXPECT_TRUE(contains(explained.err, "chown")) << explained.err;
+
+    // Asked for without saying where: the user's own tree needs no root.
+    auto installed = m_cli->run({ "--install-missing" }, m_doc);
+    EXPECT_EQ(installed.exitCode, 0) << installed.err;
+    EXPECT_FALSE(tlmgrInstalled());
 
     fs::permissions(m_root / "tlpkg", fs::perms::owner_all);
 }
@@ -179,4 +185,67 @@ TEST_F(InstallMissingTest, batchesMultipleMissingPreamblePackagesInOneCall)
     EXPECT_EQ(installCalls, 1) << "expected one batched tlmgr install call";
     EXPECT_TRUE(contains(installCmd, "maketexfakepkg")) << installCmd;
     EXPECT_TRUE(contains(installCmd, "maketexfakepkg2")) << installCmd;
+}
+
+TEST_F(InstallMissingTest, aProjectKeepsItsPackagesToItself)
+{
+    write(m_doc / "maketex.toml", "install-to = \"project\"\n");
+
+    auto r = m_cli->run({ }, m_doc);
+    EXPECT_EQ(r.exitCode, 0) << r.err;
+    EXPECT_FALSE(tlmgrInstalled()); // the TeX tree is writable, yet left alone
+    EXPECT_TRUE(contains(r.err, "installed maketexfakepkg with tlmgr into this project")) << r.err;
+    EXPECT_TRUE(fs::exists(m_doc / ".maketex/texmf/tex/latex/maketexfakepkg/maketexfakepkg.sty"));
+    EXPECT_TRUE(fs::exists(m_doc / ".maketex/.gitignore"));
+
+    // The tree is used for as long as it exists, with or without the setting.
+    fs::remove(m_doc / "maketex.toml");
+    write(m_doc / "main.tex",
+        "\\documentclass{article}\n\\usepackage{maketexfakepkg}\n"
+        "\\begin{document}\nEdited.\n\\end{document}\n");
+    auto again = m_cli->run({ "--no-install-missing" }, m_doc);
+    EXPECT_EQ(again.exitCode, 0) << again.err;
+
+    // clean --all removes what a build can make again without a download.
+    EXPECT_EQ(m_cli->run({ "clean", "--all" }, m_doc).exitCode, 0);
+    EXPECT_TRUE(fs::exists(m_doc / ".maketex/texmf/tlpkg/texlive.tlpdb"));
+
+    auto other = project("other");
+    fs::copy_file(m_doc / "main.tex", other / "main.tex");
+    EXPECT_EQ(m_cli->run({ "--no-install-missing" }, other).exitCode, 1);
+}
+
+TEST_F(InstallMissingTest, documentsOfOneProjectShareItsPackages)
+{
+    auto root = project("book");
+    write(root / "maketex.toml", "install-to = \"project\"\n");
+    for (const char* part : { "one", "two" }) {
+        fs::create_directories(root / part);
+        fs::copy_file(m_doc / "main.tex", root / part / "main.tex");
+    }
+    EXPECT_EQ(m_cli->run({ "one/main.tex" }, root).exitCode, 0);
+    EXPECT_TRUE(fs::exists(root / ".maketex/texmf/tlpkg/texlive.tlpdb"));
+    EXPECT_TRUE(fs::exists(root / ".maketex/.gitignore"));
+    EXPECT_EQ(m_cli->run({ "two/main.tex", "--no-install-missing" }, root).exitCode, 0);
+}
+
+TEST_F(InstallMissingTest, aPackageAProjectCannotHoldIsLeftToTheUser)
+{
+    m_tools->add("tlmgr",
+        "case \"$1\" in\n" + fakeUserModeTlmgr() + "  search) echo 'maketexsystempkg:' ;;\nesac");
+
+    auto r = m_cli->run({ "--install-missing", "--install-to", "project" }, m_doc);
+    EXPECT_EQ(r.exitCode, 1);
+    EXPECT_FALSE(tlmgrInstalled()); // isolation was asked for: not worked around
+    EXPECT_TRUE(contains(r.err,
+        "tlmgr can install maketexsystempkg only into the TeX installation: run `tlmgr install maketexsystempkg`"))
+        << r.err;
+    EXPECT_TRUE(contains(r.err, "hint: install it: tlmgr install maketexsystempkg")) << r.err;
+}
+
+TEST_F(InstallMissingTest, anUnknownDestinationIsAUsageError)
+{
+    auto r = m_cli->run({ "--install-to", "nowhere" }, m_doc);
+    EXPECT_EQ(r.exitCode, 2);
+    EXPECT_TRUE(contains(r.err, "expected project, user, or system")) << r.err;
 }

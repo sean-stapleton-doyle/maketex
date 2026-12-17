@@ -42,6 +42,7 @@ struct CliArgs {
     std::optional<int> maxPasses;
     std::optional<int> timeoutSeconds;
     std::optional<bool> installMissing;
+    std::optional<std::string> installTo; // project, user, or system
     std::optional<bool> warningsAsErrors;
 
     bool verbose = false;
