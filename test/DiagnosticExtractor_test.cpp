@@ -621,7 +621,7 @@ TEST(DiagnosticExtractor, pdftexEngineErrorIsReported)
 TEST(DiagnosticExtractor, failedBuildAlsoReportsUsefulWarnings)
 {
     auto diags = diagnostics::extract(latexResult(
-        "LaTeX Warning: Reference `fig:x' on page 1 undefined on input line 4.\n"
+        "Package babel Warning: No hyphenation patterns were preloaded on input line 4.\n"
         "Overfull \\hbox (1.0pt too wide) in paragraph at lines 5--6\n"
         "\n"
         "./main.tex:9: Undefined control sequence.\n"
@@ -629,7 +629,7 @@ TEST(DiagnosticExtractor, failedBuildAlsoReportsUsefulWarnings)
         1));
     ASSERT_EQ(diags.size(), 2u);
     EXPECT_EQ(diags[0].severity, Diagnostic::Severity::Error);
-    EXPECT_EQ(diags[1].category, "undefined-reference");
+    EXPECT_EQ(diags[1].category, "package");
 }
 
 TEST_F(DiagnosticAttributionTest, parensInEchoedSourceDoNotCorruptAttribution)

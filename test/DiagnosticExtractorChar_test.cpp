@@ -255,12 +255,32 @@ TEST(DiagnosticExtractorChar, allLatexWarningKindsAndSummarySkipping)
 TEST(DiagnosticExtractorChar, failedEngineWithOnlyWarningDoesNotAddFallback)
 {
     auto diags = diagnostics::extract(engineRes(
-        "LaTeX Warning: Reference `a' on page 1 undefined on input line 2.\n"
+        "Package hyperref Warning: Token not allowed on input line 2.\n"
         "Overfull \\hbox (2.0pt too wide) in paragraph at lines 3--4\n\n",
         1));
     ASSERT_EQ(diags.size(), 1u);
     EXPECT_EQ(diags[0].severity, Diagnostic::Severity::Warning);
-    EXPECT_EQ(diags[0].category, "undefined-reference");
+    EXPECT_EQ(diags[0].category, "package");
+}
+
+TEST(DiagnosticExtractorChar, failedEngineLeavesOutUnsettledReferencesAndCitations)
+{
+    // A first build that fails has read no .aux: every reference and
+    // citation looks undefined, the correct ones included.
+    const std::string log = "LaTeX Warning: Reference `sec:one' on page 1 undefined on input line 4.\n"
+                            "LaTeX Warning: Citation `knuth' on page 1 undefined on input line 4.\n"
+                            "Package natbib Warning: Citation `lamport' on page 1 undefined on input line 5.\n";
+    auto failed = diagnostics::extract(engineRes(log + "./main.tex:6: Undefined control sequence.\nl.6 \\foo\n", 1));
+    ASSERT_EQ(failed.size(), 1u);
+    EXPECT_EQ(failed[0].message, "Undefined control sequence");
+
+    EXPECT_EQ(diagnostics::extract(engineRes(log, 0)).size(), 3u);
+
+    // Nor does such a warning pass for the reason the engine failed.
+    auto silent = diagnostics::extract(engineRes(log, 1));
+    ASSERT_EQ(silent.size(), 1u);
+    EXPECT_EQ(silent[0].severity, Diagnostic::Severity::Error);
+    EXPECT_TRUE(silent[0].message.contains("exited with code 1")) << silent[0].message;
 }
 
 TEST(DiagnosticExtractorChar, unparsedEngineFailureShowsTheLastMeaningfulLine)
