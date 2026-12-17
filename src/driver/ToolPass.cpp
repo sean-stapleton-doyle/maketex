@@ -4,6 +4,7 @@
 #include "maketex/Launch.h"
 #include "maketex/driver/ToolWaves.h"
 #include "maketex/tools/InputLocator.h"
+#include "maketex/tools/ScheduledTools.h"
 
 #include <algorithm>
 #include <ctime>
@@ -161,7 +162,7 @@ std::vector<RunResult<ToolInvocation>> ToolPass::executeWave(
         notify({ .kind = BuildEvent::Kind::ToolStarted,
             .toolName = std::string(pending[idx].tool->name()) });
 
-    std::vector<std::optional<RunResult<ToolInvocation>>> waveResults(wave.size());
+    results.resize(wave.size());
     {
         std::vector<std::jthread> workers;
         workers.reserve(wave.size());
@@ -169,17 +170,15 @@ std::vector<RunResult<ToolInvocation>> ToolPass::executeWave(
             const std::size_t idx = wave[i];
             workers.emplace_back([&, i, idx] {
                 const auto& p = pending[idx];
-                waveResults[i] = launchProcess(m_deps.runner, p.args, p.inv.workingDir,
+                results[i] = launchProcess(m_deps.runner, p.args, p.inv.workingDir,
                     p.tool->invokerKind(), p.inv, toolEnv, m_deps.limits);
             });
         }
     }
-    for (std::size_t i = 0; i < wave.size(); ++i) {
-        results.push_back(std::move(*waveResults[i]));
+    for (std::size_t i = 0; i < wave.size(); ++i)
         notify({ .kind = BuildEvent::Kind::ToolFinished,
             .toolName = std::string(pending[wave[i]].tool->name()),
-            .success = results.back().success() });
-    }
+            .success = results[i].success() });
     return results;
 }
 
@@ -260,7 +259,8 @@ std::expected<void, std::error_code> ToolPass::recordWaveOutcomes(
 ToolPassOutcome ToolPass::run(std::span<ITool* const> tools, const ToolContext& ctx)
 {
     ToolPassOutcome outcome;
-    auto pending = planStale(tools, ctx);
+    const auto scheduled = scheduleTools(tools, ctx); // outlives pending
+    auto pending = planStale(scheduled.tools, ctx);
     if (!pending) {
         outcome.snapshotError = pending.error();
         return outcome;

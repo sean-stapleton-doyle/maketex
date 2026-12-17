@@ -9,8 +9,10 @@
 #include "maketex/build/JobName.h"
 #include "maketex/parsers/AuxParser.h"
 #include "maketex/parsers/LogParser.h"
+#include "maketex/tools/ScheduledTools.h"
 
 #include <algorithm>
+#include <memory>
 #include <ranges>
 #include <string>
 #include <system_error>
@@ -80,7 +82,9 @@ namespace {
         }
     }
 
-    void appendToolSources(const BuildOptions& options,
+    // Adds the files the tools read to sources, and to generated the files of
+    // makeindex runs: the .fls names only the .idx the engine wrote.
+    void appendToolFiles(const BuildOptions& options,
         const ReadGuard& guard,
         const EngineInvocation& inv,
         const FlsRecord& record,
@@ -88,7 +92,8 @@ namespace {
         const std::vector<fs::path>& systemRootsCanonical,
         const std::unordered_set<std::string>& outputPaths,
         std::unordered_set<std::string>& seenSources,
-        std::vector<fs::path>& sources)
+        std::vector<fs::path>& sources,
+        std::vector<fs::path>& generated)
     {
         auto logFile = inv.jobFile(".log");
         auto auxFile = inv.jobFile(".aux");
@@ -105,10 +110,24 @@ namespace {
             { },
             guard);
 
+        std::vector<std::unique_ptr<ITool>> owned;
+        std::vector<ITool*> roster;
         for (ToolKind kind : options.tools) {
-            auto tool = createTool(kind);
+            owned.push_back(createTool(kind));
+            roster.push_back(owned.back().get());
+        }
+        const auto scheduled = scheduleTools(roster, ctx);
+        for (const auto* tool : scheduled.tools) {
             if (!tool->applies(ctx))
                 continue;
+            if (tool->invokerKind() == InvokerKind::Makeindex) {
+                for (const auto& output : tool->outputs(ctx)) {
+                    generated.push_back(output);
+                    // The transcript takes either name (see MakeindexTool).
+                    generated.push_back(fs::path(output).replace_extension(".ilg"));
+                    generated.push_back(fs::path(output) += ".ilg");
+                }
+            }
             for (const auto& input : tool->inputs(ctx)) {
                 if (input.content.has_value())
                     continue;
@@ -170,10 +189,9 @@ std::optional<BuildFileSets> scanBuildFiles(const BuildOptions& options)
     // Auxiliary tools read files the TeX engine never opens (.bib databases,
     // local .bst styles), so they are absent from the .fls. Include them as
     // sources so `maketex watch` rebuilds when a bibliography is edited.
-    appendToolSources(options, guard, inv, *record, outDirCanonical, systemRootsCanonical,
-        outputPaths, seenSources, sets.sources);
-
-    sets.generated = std::move(record->outputs);
+    sets.generated = record->outputs;
+    appendToolFiles(options, guard, inv, *record, outDirCanonical, systemRootsCanonical,
+        outputPaths, seenSources, sets.sources, sets.generated);
     return sets;
 }
 

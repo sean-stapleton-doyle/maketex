@@ -76,6 +76,11 @@ const std::vector<FixtureCase> kCases = {
         // The index adds a page, so pass 2 rewrites \@abspage@last in the
         // .aux and a third pass is needed for "page X of Y" to be right.
         .coldPasses = 3 },
+    { .name = "multiple-indexes",
+        .programs = { "makeindex" },
+        .texFiles = { "imakeidx.sty" },
+        .tools = { "makeindex", "makeindex people" },
+        .coldPasses = 3 },
     { .name = "bibtex-and-makeindex",
         .programs = { "bibtex", "makeindex" },
         .texFiles = { "makeidx.sty" },
@@ -248,6 +253,48 @@ TEST_F(IncrementalTest, aPreambleThatMakesAnIndexStillGetsItsIndexWithThePreambl
     ASSERT_TRUE(run.result.success) << run.result.lastError;
     EXPECT_TRUE(ran(run, "makeindex"));
     EXPECT_TRUE(fs::exists(fixture.path(".maketex/main.ind")));
+}
+
+TEST_F(IncrementalTest, everyIndexIsMadeWithItsOwnStyle)
+{
+    requirePrograms({ "pdflatex", "makeindex" });
+    if (!hasTexFile("imakeidx.sty"))
+        GTEST_SKIP() << "not installed: imakeidx.sty";
+    FixtureCopy fixture("multiple-indexes");
+    ASSERT_TRUE(fixture.build().result.success);
+
+    auto read = [&](const std::string& name) {
+        std::ifstream in(fixture.path(".maketex/" + name));
+        return std::string(std::istreambuf_iterator<char>(in), { });
+    };
+    EXPECT_TRUE(read("main.ind").contains("engine"));
+    EXPECT_TRUE(read("people.ind").contains("Lovelace"));
+    EXPECT_TRUE(read("people.ind").contains("\\bfseries L"));
+    EXPECT_FALSE(read("main.ind").contains("\\bfseries"));
+
+    fixture.replace("people.ist", "bfseries", "itshape");
+    auto run = fixture.build();
+    ASSERT_TRUE(run.result.success) << run.result.lastError;
+    EXPECT_TRUE(ran(run, "makeindex people"));
+    EXPECT_FALSE(ran(run, "makeindex"));
+    EXPECT_TRUE(read("people.ind").contains("\\itshape L"));
+}
+
+TEST_F(IncrementalTest, indexesBuiltBesideTheSourcesConverge)
+{
+    // With the output beside the sources, imakeidx finds the .idx files and
+    // runs makeindex itself during every pass, rewriting the same .ind.
+    requirePrograms({ "pdflatex", "makeindex" });
+    if (!hasTexFile("imakeidx.sty"))
+        GTEST_SKIP() << "not installed: imakeidx.sty";
+    FixtureCopy fixture("multiple-indexes");
+    auto options = fixture.options();
+    options.outputDir = fixture.dir();
+
+    auto run = fixture.build(options);
+
+    ASSERT_TRUE(run.result.success) << run.result.lastError;
+    EXPECT_LE(run.result.passes, 3);
 }
 
 TEST_F(IncrementalTest, proseEditInIndexedDocumentIsOnePassWithoutMakeindex)

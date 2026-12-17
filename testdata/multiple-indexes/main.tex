@@ -1,0 +1,26 @@
+% Fixture: multiple-indexes
+%
+% Purpose: verify that every index of a document is made, not only <job>.idx.
+%
+% Expected maketex behaviour:
+%   - Engine: pdflatex
+%   - Passes: 3  (latex → makeindex twice → latex → latex: the printed
+%                 indexes add pages, which changes \@abspage@last in the .aux)
+%   - Aux tools: makeindex, makeindex people
+%   - Output: main.pdf, whose "People" index is sorted under letter headings
+%
+% Pass 1: latex writes main.idx and people.idx
+% makeindex: main.idx → main.ind; people.idx → people.ind, styled by people.ist
+
+\documentclass{article}
+\usepackage{imakeidx}
+\makeindex
+\makeindex[name=people,title=People,options=-s people.ist]
+
+\begin{document}
+Analytical engines\index{engine} were described by
+Ada Lovelace\index[people]{Lovelace, Ada}.
+
+\printindex
+\printindex[people]
+\end{document}

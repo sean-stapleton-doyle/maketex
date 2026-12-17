@@ -335,7 +335,7 @@ Medians of 5 runs (the cache: one clean build, then repeated edits) on an Apple 
 | `makeindex` | Yes | Yes | [No](https://github.com/tectonic-typesetting/tectonic/issues/115) |
 | `makeglossaries`, `nomencl`, `pythontex` | Built in | With rules in `.latexmkrc` | Not built in |
 | Several bibliographies (`multibib`) | [Not yet](docs/next-up.md) | Yes | Yes |
-| Several indexes (`imakeidx`) | [Not yet](docs/next-up.md) | Yes | No |
+| Several indexes (`imakeidx`) | Yes | Yes | No |
 | Missing packages | Installs them with `tlmgr`, on TeX Live | No | Downloads them |
 | Auxiliary files | Hidden in `.maketex/` | Beside the document by default | Not kept by default |
 | Precompiled preamble | `--preamble-cache` (`pdflatex`) | No | No |

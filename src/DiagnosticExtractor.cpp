@@ -58,9 +58,10 @@ namespace {
     // why a run failed.
     bool isBoilerplate(std::string_view line)
     {
-        constexpr std::array<std::string_view, 9> kPrefixes = { "This is ", "restricted \\write18",
+        constexpr std::array<std::string_view, 11> kPrefixes = { "This is ", "restricted \\write18",
             "\\write18 enabled", "entering extended mode", "Transcript written on",
-            "No pages of output", "Output written on", "Emergency stop", "(see the transcript file" };
+            "No pages of output", "Output written on", "Emergency stop", "(see the transcript file",
+            "LaTeX Warning: ", "Package natbib Warning: " };
         while (!line.empty() && (line.front() == ' ' || line.front() == '*'))
             line.remove_prefix(1);
         return line.empty() || line.front() == '(' || line.front() == ')'
@@ -154,15 +155,19 @@ std::vector<Diagnostic> extract(
             diags = extractLatexWarnings(
                 result.stdoutOutput, result.invocation.texFile, resolver);
         } else {
-            // Errors first; the warnings of a failed pass still explain a lot
-            // (an undefined reference before the fatal error), but box-layout
-            // noise does not.
+            // Errors first, then the warnings that may explain them. Box
+            // layout does not, and whether a reference or citation is defined
+            // is not known yet: LaTeX and the bibliography tool settle that
+            // only after a pass that succeeds, so on a first build every one
+            // would be reported, the correct ones included.
             diags = extractLatexErrors(
                 result.stdoutOutput, result.invocation.texFile, resolver);
             for (auto& w : extractLatexWarnings(
                      result.stdoutOutput, result.invocation.texFile, resolver))
                 if (!w.category.starts_with("overfull-")
-                    && !w.category.starts_with("underfull-"))
+                    && !w.category.starts_with("underfull-")
+                    && w.category != "undefined-reference"
+                    && w.category != "undefined-citation")
                     diags.push_back(std::move(w));
         }
         break;

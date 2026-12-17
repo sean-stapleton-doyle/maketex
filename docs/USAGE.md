@@ -47,6 +47,8 @@ If a custom class requires XeLaTeX or LuaLaTeX, `maketex` detects the failure me
 
 Default roster: `biber`, `makeindex`, `nomencl`, `makeglossaries`, `bib2gls`, `pythontex`, `bibtex`.
 
+`makeindex` runs once for each index the document makes, with the options and file names declared by `imakeidx`'s `\makeindex[...]` or the `index` package's `\newindex`.
+
 A tool runs only when the last pass wrote its trigger file and its inputs changed. Independent tools run in parallel. Use `--tools a,b` to override the roster, or add custom tools with `[[tool]]` in [`maketex.toml`](configuration.md).
 
 ### Missing packages

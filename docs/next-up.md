@@ -13,9 +13,10 @@ on latexmk for now, or open an issue to say it matters to you.
 
 ## Auxiliary tools
 
-- **Multiple indexes**: imakeidx, splitindex, multind, and the index package
-  write `.idx` files other than `<job>.idx`. maketex runs only that one, and
-  **leaves the other indexes out of the PDF without a warning**.
+- **splitindex**: imakeidx's `splitindex` option and the splitidx package
+  write every index to one `.idx` file, which the splitindex program then
+  divides. maketex doesn't run that program. Without the option, maketex
+  makes each index.
 - **Per-unit bibliographies**: multibib, bibunits, and chapterbib write one
   `.aux` file per unit, and each needs its own bibtex run. Citations in the
   extra units come out as `[?]`, with an undefined-citation warning.

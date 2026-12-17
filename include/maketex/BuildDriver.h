@@ -212,7 +212,12 @@ private:
 
     // (mtime, size) of a file, or nullopt when it can't be stat'ed.
     using Stamp = std::pair<std::filesystem::file_time_type, std::uintmax_t>;
-    using Stamps = std::map<std::filesystem::path, std::optional<Stamp>>;
+    struct KnownSource {
+        std::optional<Stamp> stamp;
+        // The contents as last hashed; nullopt when they never were.
+        std::optional<Hash> hash;
+    };
+    using Stamps = std::map<std::filesystem::path, KnownSource>;
 
     // Stamps of the main .tex file and every source the engine read in the
     // previous pass — the inputs known to exist before the next pass starts.
@@ -223,8 +228,11 @@ private:
     // pass compiled. Comparing a file with itself, not with a clock, keeps
     // this right on filesystems whose timestamps lag the system clock
     // (Linux stamps files with a coarse kernel clock).
-    // The first such source, or nullopt.
-    static std::optional<std::filesystem::path> editedDuringPass(const Stamps& before);
+    // A file rewritten with the contents it had is not an edit: imakeidx
+    // runs makeindex in the middle of every pass, which writes the same .ind
+    // again each time. The first such source, or nullopt.
+    static std::optional<std::filesystem::path> editedDuringPass(
+        const Stamps& before, const FileStateTracker& tracker);
 
     // Forwards event to m_observer when one is set.
     void notify(const BuildEvent& event) const;

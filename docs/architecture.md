@@ -115,6 +115,8 @@ the `.bcf`, `.idx` — or, for bibtex, does the `.aux` tree have `\bibdata`),
 `inputs` (trigger files, databases, and derived digests such as the
 `\citation`/`\bibdata`/`\bibstyle` lines of the `.aux`), and `outputs` (the
 `.bbl`, `.ind` the engine reads back).
+A tool that runs several times in a pass also has `runs`: makeindex returns
+one run for each index, and each is scheduled like a tool of its own.
 
 `driver::ToolPass` runs a tool when it applies and either has no successful
 run on record, its input digests differ from those recorded for that run, or
