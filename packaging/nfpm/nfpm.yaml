@@ -7,7 +7,7 @@ section: "tex"
 priority: "optional"
 maintainer: "Sean Stapleton Doyle <seanstapletondoyle@gmail.com>"
 description: |
-  A fast, zero-config C++ replacement for latexmk.
+  A zero-config C++ replacement for latexmk.
   Discovers the root document and engine, runs auxiliary tools until
   convergence, hides build clutter in .maketex/, and prints compiler-style
   diagnostics.

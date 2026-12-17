@@ -100,7 +100,7 @@ Documents that run external programs (`minted`, `svg`) require `--shell-escape`.
 maketex watch thesis.tex
 ```
 
-`maketex watch` builds once, then watches all recorded source files (`.tex`, `.bib`, figures, preamble inputs) with `kqueue` on macOS and `inotify` on Linux. Generated files like `.aux` are ignored so builds never loop.
+`maketex watch` builds once, then watches all recorded source files (`.tex`, `.bib`, figures, preamble inputs) with FSEvents on macOS, inotify on Linux, and directory change notifications on Windows. Generated files like `.aux` are ignored so builds never loop.
 
 TUI keys:
 

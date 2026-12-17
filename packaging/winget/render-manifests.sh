@@ -89,7 +89,7 @@ PackageName: maketex
 PackageUrl: https://github.com/${REPO}
 License: MIT
 LicenseUrl: https://github.com/${REPO}/blob/v${VERSION}/LICENSE
-ShortDescription: A fast, zero-config replacement for latexmk.
+ShortDescription: A zero-config replacement for latexmk.
 Description: |-
   maketex builds LaTeX documents: it finds the root document and engine, runs
   bibtex, biber, makeindex and the other auxiliary tools until the document
