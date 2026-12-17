@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,6 +15,10 @@ std::string configuredRepository(const std::filesystem::path& tree);
 // Whether repository is CTAN's redirector, which sends every request to a
 // mirror nearby without checking that the mirror is up.
 bool isCtanRedirector(std::string_view repository);
+
+// The address of a CTAN mirror that just answered, found by following the
+// redirector; nullopt when none did or curl is not installed.
+std::optional<std::string> findMirror();
 
 // The `--repository <url>` arguments tlmgr should run with. tlmgr retries a
 // mirror that does not answer for ten minutes before it gives up, so when

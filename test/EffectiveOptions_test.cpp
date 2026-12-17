@@ -403,6 +403,39 @@ TEST_F(EffectiveOptionsTest, installToFlagBeatsTheConfigAndAnExistingTree)
     EXPECT_FALSE(assembleOptions(args, config).has_value());
 }
 
+#ifndef _WIN32
+TEST_F(EffectiveOptionsTest, aProjectTreeLinkedElsewhereIsNotUsed)
+{
+    fs::create_directories(m_dir / "doc");
+    fs::create_directories(m_dir / "elsewhere/texmf/tlpkg");
+    writeFile("elsewhere/texmf/tlpkg/texlive.tlpdb", "name 00texlive.installation\n");
+    fs::create_directory_symlink(m_dir / "elsewhere", m_dir / "doc/.maketex");
+    CliArgs args;
+    args.texFile = writeFile("doc/main.tex", "\\documentclass{article}");
+
+    auto found = assembleOptions(args, std::nullopt);
+    ASSERT_TRUE(found.has_value()) << found.error();
+    EXPECT_FALSE(found->extras.installDestination.target);
+    EXPECT_FALSE(found->build.texSystemRoots);
+
+    args.installTo = "project";
+    auto asked = assembleOptions(args, std::nullopt);
+    ASSERT_FALSE(asked.has_value());
+    EXPECT_NE(asked.error().find("links outside"), std::string::npos) << asked.error();
+}
+
+TEST_F(EffectiveOptionsTest, aProjectTexCannotSearchIsAnError)
+{
+    fs::create_directories(m_dir / "draft, final");
+    CliArgs args;
+    args.texFile = writeFile("draft, final/main.tex", "\\documentclass{article}");
+    args.installTo = "project";
+    auto options = assembleOptions(args, std::nullopt);
+    ASSERT_FALSE(options.has_value());
+    EXPECT_NE(options.error().find("TeX cannot search"), std::string::npos) << options.error();
+}
+#endif
+
 TEST_F(EffectiveOptionsTest, powerConfigFieldsMergeWithCliPrecedence)
 {
     Config config;

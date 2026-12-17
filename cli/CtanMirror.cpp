@@ -6,7 +6,6 @@
 
 #include <chrono>
 #include <fstream>
-#include <optional>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -18,32 +17,6 @@ namespace {
     constexpr std::string_view kRepository = "https://mirror.ctan.org/systems/texlive/tlnet";
     // A checksum of about 160 bytes that every mirror of tlnet holds.
     constexpr std::string_view kProbe = "/tlpkg/texlive.tlpdb.sha512";
-
-    // Follows the redirector until it leads to a mirror that answers. Each
-    // request can be sent to a different one.
-    std::optional<std::string> findMirror()
-    {
-        constexpr int kAttempts = 5;
-#ifdef _WIN32
-        const std::string sink = "NUL";
-#else
-        const std::string sink = "/dev/null";
-#endif
-        const std::vector<std::string> args { "curl", "--silent", "--fail", "--location",
-            "--connect-timeout", "2", "--max-time", "5", "--output", sink,
-            "--write-out", "%{url_effective}", std::string(kRepository) + std::string(kProbe) };
-        try {
-            for (int attempt = 0; attempt < kAttempts; ++attempt) {
-                auto r = Process(args).wait({ .timeout = std::chrono::seconds(10) });
-                std::string_view url = r.stdoutOutput;
-                if (r.exitCode == 0 && url.starts_with("http") && url.ends_with(kProbe))
-                    return std::string(url.substr(0, url.size() - kProbe.size()));
-            }
-        } catch (const std::system_error&) { // NOLINT(bugprone-empty-catch)
-            // curl is not installed
-        }
-        return std::nullopt;
-    }
 
 } // namespace
 
@@ -67,6 +40,32 @@ std::string configuredRepository(const fs::path& tree)
 bool isCtanRedirector(std::string_view repository)
 {
     return repository.contains("//mirror.ctan.org/") || repository.contains("//mirrors.ctan.org/");
+}
+
+// Follows the redirector until it leads to a mirror that answers. Each
+// request can be sent to a different one.
+std::optional<std::string> findMirror()
+{
+    constexpr int kAttempts = 5; // each can be sent to a different mirror
+#ifdef _WIN32
+    const std::string sink = "NUL";
+#else
+    const std::string sink = "/dev/null";
+#endif
+    const std::vector<std::string> args { "curl", "--silent", "--fail", "--location",
+        "--connect-timeout", "2", "--max-time", "5", "--output", sink,
+        "--write-out", "%{url_effective}", std::string(kRepository) + std::string(kProbe) };
+    try {
+        for (int attempt = 0; attempt < kAttempts; ++attempt) {
+            auto r = Process(args).wait({ .timeout = std::chrono::seconds(10) });
+            std::string_view url = r.stdoutOutput;
+            if (r.exitCode == 0 && url.starts_with("http") && url.ends_with(kProbe))
+                return std::string(url.substr(0, url.size() - kProbe.size()));
+        }
+    } catch (const std::system_error&) { // NOLINT(bugprone-empty-catch)
+        // curl is not installed
+    }
+    return std::nullopt;
 }
 
 std::vector<std::string> repositoryArguments(bool forUserTree)

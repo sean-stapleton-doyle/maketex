@@ -331,6 +331,22 @@ TEST(DoctorCommandTest, installMissingInstallsWhenAvailableAndSkipsWhenUnavailab
     }
 }
 
+TEST(DoctorCommandTest, reportsTheTreeInstallsGoToAndWhatItCannotHold)
+{
+    FakeDoctorEnv env;
+    env.capability = { .access = InstallCapability::Access::Tree, .reason = "into this project only" };
+    env.requirements = DocumentRequirements { .packages = { "minted" } };
+    env.refused = { "minted" };
+    EffectiveOptions opts;
+    opts.build.texFile = "/project/paper.tex";
+    opts.extras.installMissingRequested = true;
+
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitEnvironment);
+    EXPECT_NE(env.outStream.str().find("into this project only"), std::string::npos) << env.outStream.str();
+    EXPECT_NE(env.errStream.str().find("can install minted only into the TeX installation"), std::string::npos)
+        << env.errStream.str();
+}
+
 TEST(DoctorCommandTest, warnsWhenTlmgrMustUpdateItself)
 {
     FakeDoctorEnv env;

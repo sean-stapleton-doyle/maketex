@@ -4,6 +4,7 @@
 #include "TerminalText.h"
 
 #include "maketex/Process.h"
+#include "maketex/build/Containment.h"
 #include "maketex/build/OutputDir.h"
 
 #include <algorithm>
@@ -161,21 +162,25 @@ TreeInstall installIntoTree(const std::vector<std::string>& packages,
     const std::vector<std::string> tlmgr {
         "tlmgr", "--usermode", "--usertree", tree.generic_string()
     };
-    if (!isPackageTree(tree)) {
-        std::error_code ec;
-        fs::create_directories(tree, ec);
-        if (ec) {
-            log << "maketex: cannot create " << tree.string() << ": " << ec.message() << "\n";
+    const bool ofProject = tree.parent_path().filename() == ".maketex";
+    if (std::error_code ec; ofProject && fs::exists(tree, ec)) {
+        // The tree may have come with the project: tlmgr would write
+        // through any link in it.
+        if (auto problem = build::checkContainment(tree, tree, tree)) {
+            log << "maketex: not installing into this project's packages: "
+                << terminalSafe(*problem) << "\n";
             return { };
         }
-        // A project's tree stays out of its repository, also where no build
-        // output shares the directory.
-        if (tree.parent_path().filename() == ".maketex")
-            build::ignoreInVersionControl(tree.parent_path());
-        auto setUp = tlmgr;
+    }
+    if (!isPackageTree(tree)) {
+        auto setUp = tlmgr; // makes the directories too
         setUp.emplace_back("init-usertree");
         if (!runLogged(setUp, env, log))
             return { };
+        // A project's tree stays out of its repository, also where no build
+        // output shares the directory.
+        if (ofProject)
+            build::ignoreInVersionControl(tree.parent_path());
     }
     auto install = tlmgr;
     const auto repository = repositoryArguments(/*forUserTree=*/true);

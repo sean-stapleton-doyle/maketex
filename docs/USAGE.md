@@ -80,6 +80,7 @@ With `project`:
 
 - Packages already in the TeX installation are still used. Only missing ones go into the project.
 - Once `.maketex/texmf` exists, every build of the project uses it, even without the setting. `maketex clean --all` keeps it. To remove it, delete the folder.
+- `maketex` doesn't install through links that lead out of `.maketex/texmf`.
 - `.maketex` is ignored by Git, so packages aren't committed. Others who build the project download their own.
 - After you upgrade TeX Live to a new year, delete `.maketex/texmf` so that the packages match it.
 

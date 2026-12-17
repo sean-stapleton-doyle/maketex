@@ -1,6 +1,7 @@
 #include "EffectiveOptions.h"
 
 #include "maketex/DocumentProbe.h"
+#include "maketex/build/Containment.h"
 #include "maketex/build/Environment.h"
 #include "maketex/build/TexSystemRoots.h"
 
@@ -123,10 +124,16 @@ namespace {
         else if (!build.texFile.empty())
             projectDir = build.texFile.parent_path();
         const auto tree = fs::absolute(projectPackageTree(projectDir)).lexically_normal();
-        if (!destination.target && isPackageTree(tree))
+        // Not through a link that came with the project: tlmgr would write
+        // there, and its files would count as the TeX distribution's.
+        const bool contained = build::isWithin(tree, tree.parent_path().parent_path());
+        if (!destination.target && contained && isPackageTree(tree))
             destination.target = InstallTarget::Project;
 
         if (destination.target == InstallTarget::Project) {
+            if (!contained)
+                return std::format("cannot install packages into this project: {} links outside it",
+                    tree.string());
             if (!isSearchablePath(tree))
                 return std::format("cannot install packages into this project: TeX cannot search {} "
                                    "because of a character in its name (one of , {{ }} $ : ;)",
