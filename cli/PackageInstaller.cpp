@@ -210,7 +210,7 @@ TreeInstall installPackages(const std::vector<std::string>& packages,
     if (packages.empty() || capability.access == Access::Unavailable)
         return { };
     if (capability.access == Access::Tree) {
-        log << "maketex: installing " << joined(packages) << " into " << capability.place << "\n";
+        log << "maketex: installing " << joined(packages) << " into " << terminalSafe(capability.place) << "\n";
         log.flush();
         return installIntoTree(packages, capability.tree, capability.env, log);
     }

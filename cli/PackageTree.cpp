@@ -52,7 +52,7 @@ namespace {
                 log << terminalSafe(r.stdoutOutput) << terminalSafe(r.stderrOutput);
             return r.exitCode == 0;
         } catch (const std::system_error& e) {
-            log << "maketex: cannot run " << args.front() << ": " << e.what() << "\n";
+            log << "maketex: cannot run " << args.front() << ": " << terminalSafe(e.what()) << "\n";
             return false;
         }
     }

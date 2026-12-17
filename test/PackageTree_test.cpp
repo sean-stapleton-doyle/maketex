@@ -6,8 +6,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <cstdlib>
 #include <fstream>
+#include <optional>
 #include <sstream>
 
 using namespace maketex::cli;
@@ -73,15 +73,14 @@ protected:
     void SetUp() override
     {
         TempDirFixture::SetUp();
-        const char* path = std::getenv("PATH");
-        m_savedPath = path ? path : "";
-        maketex::test_utils::setEnv("PATH", (m_dir / "bin").string() + ":" + m_savedPath);
+        // The shell the stubs run in, and the few programs they use.
+        m_path.emplace("PATH", (m_dir / "bin").string() + ":/usr/bin:/bin");
         m_destination = { .target = InstallTarget::Project, .projectTree = m_dir / "project" };
     }
 
     void TearDown() override
     {
-        maketex::test_utils::setEnv("PATH", m_savedPath);
+        m_path.reset();
         TempDirFixture::TearDown();
     }
 
@@ -104,7 +103,7 @@ protected:
         return "echo \"" + what + "\" >> '" + (m_dir / "calls").string() + "'";
     }
 
-    std::string m_savedPath;
+    std::optional<maketex::test_utils::ScopedEnv> m_path;
     InstallDestination m_destination;
     std::ostringstream m_log;
 };
