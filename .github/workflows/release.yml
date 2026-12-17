@@ -48,6 +48,7 @@ jobs:
             compiler: g++-14
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -70,8 +71,11 @@ jobs:
           fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # Not on Intel: Homebrew has no Intel macOS bottles for these, so it would
+      # compile ccache and its dependencies from source, which ran for over 50
+      # minutes. The runner image has ninja, and the build works without ccache.
       - name: Install toolchain (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -102,12 +106,14 @@ jobs:
             extra_flags+=("-DCMAKE_CXX_COMPILER=${{ matrix.compiler }}")
             extra_flags+=("-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc")
           fi
+          if command -v ccache >/dev/null; then
+            extra_flags+=("-DCMAKE_C_COMPILER_LAUNCHER=ccache")
+            extra_flags+=("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache")
+          fi
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DMAKETEX_BUILD_CLI=ON \
             -DMAKETEX_BUILD_TESTS=ON \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             "${extra_flags[@]}"
 
       - name: Build
@@ -115,9 +121,9 @@ jobs:
           export CCACHE_DIR="$HOME/.cache/ccache"
           export CCACHE_MAXSIZE=500M
           export CCACHE_COMPRESS=true
-          ccache -z
+          if command -v ccache >/dev/null; then ccache -z; fi
           cmake --build build --parallel
-          ccache -s
+          if command -v ccache >/dev/null; then ccache -s; fi
 
       - name: Run unit tests
         run: ctest --test-dir build --label-exclude "integration|e2e" --output-on-failure -j 4
