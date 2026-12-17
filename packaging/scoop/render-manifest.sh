@@ -34,7 +34,7 @@ SHA_ARM64="$(sha_for windows-arm64)"
 cat <<EOF
 {
     "version": "${VERSION}",
-    "description": "A fast, zero-config replacement for latexmk",
+    "description": "A zero-config replacement for latexmk",
     "homepage": "https://github.com/${REPO}",
     "license": "MIT",
     "notes": "maketex needs a TeX distribution: install TeX Live or MiKTeX separately.",

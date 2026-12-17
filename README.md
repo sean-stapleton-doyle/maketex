@@ -14,7 +14,7 @@
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=sean-stapleton-doyle_maketex&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=sean-stapleton-doyle_maketex)
 
 
-A fast, zero-config C++ replacement for `latexmk`. Run `maketex` in any LaTeX folder, no flags or setup needed. If you need a custom workflow, or want to see what `maketex` is capable of, please see [examples/](examples/) for multi-chapter projects, custom tools, and advanced configs.
+A zero-config C++ replacement for `latexmk`. Run `maketex` in any LaTeX folder, no flags or setup needed. If you need a custom workflow, or want to see what `maketex` is capable of, please see [examples/](examples/) for multi-chapter projects, custom tools, and advanced configs.
 
 <br />
 
