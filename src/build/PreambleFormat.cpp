@@ -4,6 +4,8 @@
 #include "maketex/RegularFile.h"
 #include "maketex/parsers/FlsParser.h"
 
+#include <array>
+#include <cctype>
 #include <iterator>
 #include <system_error>
 
@@ -52,6 +54,40 @@ namespace {
         return digests;
     }
 
+    // Whether the preamble's code, outside comments, opens a file for TeX to
+    // write while the document is typeset: \openout itself, or a command
+    // that runs it, such as \makeindex. A format dumped from that preamble
+    // opened the file in the dump's own job, so the build's run would write
+    // its index, glossary or nomenclature entries nowhere, and the tool that
+    // reads them would never run. A package that opens a file as it loads
+    // isn't seen here.
+    bool opensOutputFile(std::string_view preamble)
+    {
+        static constexpr std::array<std::string_view, 6> kCommands = {
+            "\\openout",
+            "\\makeindex",
+            "\\makeglossary",
+            "\\makeglossaries",
+            "\\makenoidxglossaries",
+            "\\makenomenclature",
+        };
+        std::size_t start = 0;
+        while (start < preamble.size()) {
+            auto nl = preamble.find('\n', start);
+            auto line = preamble.substr(start, nl == std::string_view::npos ? std::string_view::npos : nl - start);
+            start = nl == std::string_view::npos ? preamble.size() : nl + 1;
+            auto code = line.substr(0, line.find('%'));
+            for (auto command : kCommands) {
+                for (auto at = code.find(command); at != std::string_view::npos; at = code.find(command, at + 1)) {
+                    auto end = at + command.size();
+                    if (end == code.size() || std::isalpha(static_cast<unsigned char>(code[end])) == 0)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
 } // namespace
 
 std::optional<std::string> extractDumpablePreambleText(std::string_view texSource)
@@ -83,6 +119,8 @@ std::optional<std::string> extractDumpablePreambleText(std::string_view texSourc
         return std::nullopt;
     // minted runs shell-escape hooks during package load; skip .fmt cache.
     if (preamble.contains("{minted}"))
+        return std::nullopt;
+    if (opensOutputFile(preamble))
         return std::nullopt;
     return preamble;
 }

@@ -236,6 +236,20 @@ TEST_F(IncrementalTest, bibEntryEditRebuildsBibliography)
     EXPECT_LE(run.result.passes, 2);
 }
 
+TEST_F(IncrementalTest, aPreambleThatMakesAnIndexStillGetsItsIndexWithThePreambleCache)
+{
+    requirePrograms({ "pdflatex", "makeindex" });
+    FixtureCopy fixture("makeindex");
+    auto options = fixture.options();
+    options.preambleCache = true;
+
+    auto run = fixture.build(options);
+
+    ASSERT_TRUE(run.result.success) << run.result.lastError;
+    EXPECT_TRUE(ran(run, "makeindex"));
+    EXPECT_TRUE(fs::exists(fixture.path(".maketex/main.ind")));
+}
+
 TEST_F(IncrementalTest, proseEditInIndexedDocumentIsOnePassWithoutMakeindex)
 {
     requirePrograms({ "pdflatex", "makeindex" });

@@ -83,6 +83,23 @@ TEST(PreambleFormatPureTest, extractDumpablePreambleTextEdgeCases)
             .has_value());
 }
 
+TEST(PreambleFormatPureTest, aPreambleThatOpensAFileToWriteIsNotDumped)
+{
+    auto preamble = [](const std::string& line) {
+        return extractDumpablePreambleText("\\documentclass{article}\n" + line + "\n\\begin{document}\nHi\n");
+    };
+    // Dumped, each would open its file in the dump's job and not the build's.
+    for (const char* line : { "\\usepackage{makeidx}\\makeindex", "\\makeindex[intoc]", "\\makeglossaries",
+             "\\makeglossary", "\\makenoidxglossaries", "\\makenomenclature",
+             "\\newwrite\\notes\\immediate\\openout\\notes=\\jobname.notes" })
+        EXPECT_FALSE(preamble(line).has_value()) << line;
+
+    // A command that only starts the same way, or a comment, opens nothing.
+    for (const char* line : { "\\makeatletter\\makeatother", "\\newcommand{\\makeindexentry}{}",
+             "% \\makeindex until the index is written", "\\usepackage{makeidx} % \\makeindex later" })
+        EXPECT_TRUE(preamble(line).has_value()) << line;
+}
+
 TEST(PreambleFormatPureTest, hexDigestEncodesLowercaseHex)
 {
     Hash h { };
