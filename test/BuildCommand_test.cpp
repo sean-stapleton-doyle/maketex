@@ -72,7 +72,8 @@ public:
         return nextResult;
     }
 
-    void addInstallHints(std::vector<Diagnostic>& diagnostics) override
+    void addInstallHints(std::vector<Diagnostic>& diagnostics,
+        const maketex::cli::InstallDestination&) override
     {
         ++addHintsCalls;
         if (!hintToInject.empty())

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PackageHints.h"
+#include "PackageTree.h"
 
 #include "maketex/Build.h"
 
@@ -17,17 +18,24 @@ namespace maketex::cli {
 struct InstallCapability {
     enum class Access {
         Direct, // the TeX tree is writable by this user
+        Tree, // into `tree` with tlmgr's user mode, which needs no root
         Sudo, // root-owned tree, but a terminal is attached to ask for a password
         Unavailable,
     };
     Access access = Access::Unavailable;
-    // Why Unavailable, or a note for Sudo; empty for Direct.
+    // Why Unavailable, or a note for Sudo and Tree; empty for Direct.
     std::string reason;
+    // For Tree: the user's or the project's package tree, what to call it in
+    // messages, and the environment tlmgr needs to work on it.
+    std::filesystem::path tree = { };
+    std::string place = { };
+    Environment env = { };
 };
 
 // interactive: maketex may prompt on this terminal (a plain `maketex build`
 // on a tty — never watch, CI, or machine-readable output).
-InstallCapability installCapability(TexDistribution distro, bool interactive);
+InstallCapability installCapability(TexDistribution distro, bool interactive,
+    const InstallDestination& destination = { });
 
 // The TeX Live packages that would fix diagnostics' missing packages and
 // tools; files no package provides (pygmentize, the user's own \input
@@ -38,11 +46,17 @@ struct InstallPlan {
 };
 InstallPlan planInstall(const std::vector<Diagnostic>& diagnostics, const PackageLookup& lookup);
 
-// Runs `tlmgr install <packages>` (under sudo for Access::Sudo, on the
-// terminal so it can prompt). Progress and failures go to `log`. Returns
-// whether tlmgr succeeded.
-bool installPackages(const std::vector<std::string>& packages,
-    InstallCapability::Access access, std::ostream& log);
+// Runs `tlmgr install <packages>` as capability allows (under sudo for
+// Access::Sudo, on the terminal so it can prompt). Progress and failures go
+// to `log`. Only Access::Tree leaves packages out (see TreeInstall).
+TreeInstall installPackages(const std::vector<std::string>& packages,
+    const InstallCapability& capability, std::ostream& log);
+
+// "a b c", for messages.
+std::string joined(const std::vector<std::string>& items);
+
+// What to run by hand for packages that only the TeX installation can hold.
+std::string systemInstallCommand(const std::vector<std::string>& packages);
 
 // When and how buildInstallingMissing may install.
 struct InstallPolicy {
@@ -53,9 +67,11 @@ struct InstallPolicy {
     // sudo, and stay silent when they can't run — the install hint on the
     // error already says what to do.
     bool requested = false;
-    // Asks a yes/no question; called only for an unrequested sudo install
-    // on an interactive terminal. Unset answers no.
+    // Asks a yes/no question; called only on an interactive terminal, for
+    // an install outside a writable TeX tree that nobody asked for. Unset
+    // answers no.
     std::function<bool(const std::string& question)> confirm;
+    InstallDestination destination;
 };
 
 // Whether tlmgr must update itself before it will install anything (its
@@ -75,7 +91,7 @@ struct InstallRecovery {
     Diagnostic note;
 };
 InstallRecovery recoverFailedInstall(const std::vector<std::string>& packages,
-    InstallCapability::Access access, const InstallPolicy& policy, std::ostream& log);
+    const InstallCapability& capability, const InstallPolicy& policy, std::ostream& log);
 
 // Asks `question [Y/n]` on stderr and reads the answer from stdin; an
 // empty answer is yes.

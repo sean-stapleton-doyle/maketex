@@ -1,6 +1,8 @@
 #include "EffectiveOptions.h"
 
 #include "maketex/DocumentProbe.h"
+#include "maketex/build/Environment.h"
+#include "maketex/build/TexSystemRoots.h"
 
 #include <algorithm>
 
@@ -96,6 +98,55 @@ namespace {
             target = *flag;
         else if (fromConfig)
             target = *fromConfig;
+    }
+
+    // Settles where packages are installed and, for a project with its own
+    // package tree, makes builds search it. Returns an error message.
+    std::optional<std::string> chooseInstallDestination(EffectiveOptions& out,
+        const CliArgs& args, const std::optional<Config>& config)
+    {
+        auto& build = out.build;
+        auto& destination = out.extras.installDestination;
+        if (args.installTo) {
+            destination.target = parseInstallTarget(*args.installTo);
+            if (!destination.target)
+                return std::format("unknown install-to: {} (expected project, user, or system)",
+                    *args.installTo);
+        } else if (config) {
+            destination.target = config->installTo;
+        }
+
+        // Beside the configuration file, so that its documents share a tree.
+        fs::path projectDir = fs::current_path();
+        if (config)
+            projectDir = config->sourceFile.parent_path();
+        else if (!build.texFile.empty())
+            projectDir = build.texFile.parent_path();
+        const auto tree = fs::absolute(projectPackageTree(projectDir)).lexically_normal();
+        if (!destination.target && isPackageTree(tree))
+            destination.target = InstallTarget::Project;
+
+        if (destination.target == InstallTarget::Project) {
+            if (!isSearchablePath(tree))
+                return std::format("cannot install packages into this project: TeX cannot search {} "
+                                   "because of a character in its name (one of , {{ }} $ : ;)",
+                    tree.string());
+            destination.projectTree = tree;
+
+            constexpr std::string_view kAuxTrees = "TEXMFAUXTREES";
+            auto& env = build.extraEnv;
+            auto it = std::ranges::find(env, kAuxTrees, &std::pair<std::string, std::string>::first);
+            if (it != env.end())
+                it->second = auxTreesWith(tree, it->second);
+            else
+                env.emplace_back(kAuxTrees, auxTreesWith(tree, kpseValue(std::string(kAuxTrees), env)));
+            // tlmgr's files, like the rest of the distribution: not sources
+            // to hash on every build and watch for edits.
+            build.texSystemRoots = texSystemRootsFor(build);
+            build.texSystemRoots->push_back(tree);
+        }
+        destination.env = build::searchPathEnv(build);
+        return std::nullopt;
     }
 
 } // namespace
@@ -207,6 +258,9 @@ std::expected<EffectiveOptions, std::string> assembleOptions(
         config ? config->installMissing : std::nullopt);
     out.extras.installMissingRequested = out.extras.installMissing
         && (args.installMissing || (config && config->installMissing));
+
+    if (auto error = chooseInstallDestination(out, args, config))
+        return std::unexpected(std::move(*error));
 
     // The engine refuses to write into a missing -output-directory, and the
     // state database needs it to exist too. Clean must not create anything.

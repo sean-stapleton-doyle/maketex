@@ -180,7 +180,7 @@ maketex update             # upgrade to the latest release
 - **Clean project root**: stores `.aux`, `.log`, `.fls`, and `.bbl` files in `.maketex/` and copies the PDF beside your `.tex` file.
 - **Fast rebuilds**: tracks inputs with BLAKE3 hashes in SQLite, skips unchanged runs, runs independent tools in parallel, and supports `-draftmode`, XeLaTeX `-no-pdf`, and `--preamble-cache`.
 - **Built-in tools**: `biber`, `bibtex`, `makeindex`, `nomencl`, `makeglossaries`, `bib2gls`, `pythontex`, plus custom `[[tool]]` rules.
-- **Package installs**: offers to install missing TeX Live packages with `tlmgr`, and asks before using `sudo`.
+- **Package installs**: installs missing TeX Live packages with `tlmgr`, usually without `sudo`. [Choose](docs/USAGE.md#choose-where-packages-go) between the project, your account and the TeX installation.
 - **CI ready**: outputs `--format=json`, `--format=github` PR annotations, and configurable warning policies.
 
 ## Diagnostics

@@ -7,7 +7,6 @@
 #include "TerminalText.h"
 
 #include "maketex/DocumentProbe.h"
-#include "maketex/PathList.h"
 #include "maketex/Process.h"
 #include "maketex/build/TexSystemRoots.h"
 #include "maketex/diagnostics/LogLines.h"
@@ -75,28 +74,17 @@ namespace {
     }
 
     // Which of `files` kpsewhich finds — one process for the whole list.
-    // Runs from `workingDir` (the document's directory) with any configured
-    // texinputs prepended to TEXINPUTS so local/shared .cls/.sty files are
-    // found just as the engine will find them.
+    // Runs from `workingDir` (the document's directory) in the builds'
+    // environment, so local/shared .cls/.sty files and the project's own
+    // packages are found just as the engine will find them.
     std::set<std::string> kpsewhichFindTexFiles(const std::vector<std::string>& files,
-        const fs::path& workingDir, const std::vector<std::string>& texInputs)
+        const fs::path& workingDir, const Environment& env)
     {
         std::set<std::string> found;
         if (files.empty())
             return found;
         std::vector<std::string> args { "kpsewhich" };
         args.insert(args.end(), files.begin(), files.end());
-        std::vector<std::pair<std::string, std::string>> env;
-        if (!texInputs.empty()) {
-            std::string value;
-            for (const auto& d : texInputs) {
-                value += d;
-                value += kPathListSeparator;
-            }
-            if (const char* existing = std::getenv("TEXINPUTS"); existing && *existing)
-                value += existing;
-            env.emplace_back("TEXINPUTS", std::move(value));
-        }
         try {
             auto r = Process(args, workingDir, env).wait({ .timeout = 30s });
             // splitLines drops the \r of Windows' CRLF output.
@@ -127,9 +115,10 @@ namespace {
             return maketex::cli::detectDistribution();
         }
 
-        InstallCapability installCapability(TexDistribution distro, bool interactive) override
+        InstallCapability installCapability(TexDistribution distro, bool interactive,
+            const InstallDestination& destination) override
         {
-            return maketex::cli::installCapability(distro, interactive);
+            return maketex::cli::installCapability(distro, interactive, destination);
         }
 
         PackageLookup packageLookup(TexDistribution distro) override
@@ -154,15 +143,15 @@ namespace {
         }
 
         std::set<std::string> findTexFiles(const std::vector<std::string>& files,
-            const fs::path& workingDir, const std::vector<std::string>& texInputs) override
+            const fs::path& workingDir, const Environment& buildEnv) override
         {
-            return kpsewhichFindTexFiles(files, workingDir, texInputs);
+            return kpsewhichFindTexFiles(files, workingDir, buildEnv);
         }
 
-        bool installPackages(const std::vector<std::string>& packages,
-            InstallCapability::Access access, std::ostream& log) override
+        TreeInstall installPackages(const std::vector<std::string>& packages,
+            const InstallCapability& capability, std::ostream& log) override
         {
-            return maketex::cli::installPackages(packages, access, log);
+            return maketex::cli::installPackages(packages, capability, log);
         }
 
         bool isInteractive() const override
@@ -248,14 +237,14 @@ namespace {
     // hint and install code consume).
     std::vector<Diagnostic> documentGaps(const DocumentRequirements& req,
         const fs::path& docDir, const EngineChoice& engine,
-        const std::vector<std::string>& texInputs, IDoctorEnv& env)
+        const Environment& buildEnv, IDoctorEnv& env)
     {
         std::vector<std::string> files;
         if (!req.documentClass.empty())
             files.push_back(req.documentClass + ".cls");
         for (const auto& p : req.packages)
             files.push_back(p + ".sty");
-        auto found = env.findTexFiles(files, docDir, texInputs);
+        auto found = env.findTexFiles(files, docDir, buildEnv);
 
         std::vector<Diagnostic> gaps;
         std::string engineProg(engineKindName(engine.kind));
@@ -285,7 +274,8 @@ namespace {
             report.ok("tlmgr", "up to date with its package repository");
     }
 
-    TexDistribution checkTexInstallation(Report& report, IDoctorEnv& env, bool interactive)
+    TexDistribution checkTexInstallation(Report& report, IDoctorEnv& env, bool interactive,
+        const InstallDestination& destination)
     {
         report.section("TeX installation");
         auto distro = TexDistribution::Unknown;
@@ -293,10 +283,13 @@ namespace {
             distro = env.detectDistribution();
             auto version = env.programVersion(*kpsewhich, "--version");
             report.ok(distributionName(distro), version ? *version : version.error());
-            auto capability = env.installCapability(distro, interactive);
+            auto capability = env.installCapability(distro, interactive, destination);
             switch (capability.access) {
             case InstallCapability::Access::Direct:
                 report.ok("package installs", "tlmgr can install into the TeX tree; builds install missing packages");
+                break;
+            case InstallCapability::Access::Tree:
+                report.ok("package installs", capability.reason);
                 break;
             case InstallCapability::Access::Sudo:
                 report.info("package installs",
@@ -319,13 +312,17 @@ namespace {
         const fs::path& docDir, const EngineChoice& engine, TexDistribution distro,
         const PackageLookup& lookup, bool interactive, IDoctorEnv& env)
     {
-        auto gaps = documentGaps(req, docDir, engine, options.build.searchPaths.texInputs, env);
+        auto gaps = documentGaps(req, docDir, engine, options.extras.installDestination.env, env);
         if (gaps.empty())
             return;
         auto plan = planInstall(gaps, lookup);
-        auto capability = env.installCapability(distro, interactive);
-        if (!plan.packages.empty() && capability.access != InstallCapability::Access::Unavailable)
-            env.installPackages(plan.packages, capability.access, env.err());
+        auto capability = env.installCapability(distro, interactive, options.extras.installDestination);
+        if (plan.packages.empty() || capability.access == InstallCapability::Access::Unavailable)
+            return;
+        auto outcome = env.installPackages(plan.packages, capability, env.err());
+        if (!outcome.refused.empty())
+            env.err() << std::format("maketex: tlmgr can install {} only into the TeX installation\n",
+                joined(outcome.refused));
     }
 
     // A program on PATH that fails when run: a problem when this document
@@ -402,7 +399,7 @@ namespace {
                     : engine.reason.empty() ? " (default)"
                                             : " (" + engine.reason + ")"));
 
-        auto gaps = documentGaps(req, docDir, engine, options.build.searchPaths.texInputs, env);
+        auto gaps = documentGaps(req, docDir, engine, options.extras.installDestination.env, env);
 
         const std::size_t pkgCount = req.packages.size();
         const bool hasClass = !req.documentClass.empty();
@@ -417,7 +414,7 @@ namespace {
         // document needs; here only its TeX files.
         for (const auto& gap : gaps)
             if (gap.category == "missing-file")
-                report.fail(gap.missingFile, "not installed", installHint(gap.missingFile, distro, lookup));
+                report.fail(gap.missingFile, "not installed", installHint(gap.missingFile, distro, lookup, options.extras.installDestination));
         if (req.needsShellEscape && !options.build.shellEscape)
             report.warn("shell escape", "the document runs external programs (minted, svg, tikz externalize)",
                 "build with --shell-escape, or set `shell-escape = true` in maketex.toml "
@@ -431,7 +428,7 @@ int runDoctorCommand(const EffectiveOptions& options, IDoctorEnv& env)
     Report report(env.out());
     const bool interactive = env.isInteractive();
 
-    const TexDistribution distro = checkTexInstallation(report, env, interactive);
+    const TexDistribution distro = checkTexInstallation(report, env, interactive, options.extras.installDestination);
     const PackageLookup lookup = env.packageLookup(distro);
 
     // Document requirements (computed first: they decide what's required).

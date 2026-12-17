@@ -15,6 +15,7 @@ using maketex::cli::assembleOptions;
 using maketex::cli::CliArgs;
 using maketex::cli::Command;
 using maketex::cli::Config;
+using maketex::cli::InstallTarget;
 
 namespace {
 
@@ -350,6 +351,56 @@ TEST_F(EffectiveOptionsTest, noInstallMissingTurnsItOff)
     ASSERT_TRUE(options.has_value());
     EXPECT_FALSE(options->extras.installMissing);
     EXPECT_FALSE(options->extras.installMissingRequested);
+}
+
+// ── install-to resolution ────────────────────────────────────────────────────
+
+TEST_F(EffectiveOptionsTest, installToIsUnsetByDefaultAndChangesNothing)
+{
+    auto options = assembleOptions(argsWithFile(), std::nullopt);
+    ASSERT_TRUE(options.has_value()) << options.error();
+    EXPECT_FALSE(options->extras.installDestination.target);
+    EXPECT_TRUE(options->build.extraEnv.empty());
+    EXPECT_FALSE(options->build.texSystemRoots);
+}
+
+TEST_F(EffectiveOptionsTest, aProjectTreeIsSearchedByBuildsAndLivesBesideTheConfig)
+{
+    fs::create_directories(m_dir / "book");
+    Config config;
+    config.sourceFile = m_dir / "book" / "maketex.toml";
+    config.installTo = InstallTarget::Project;
+    config.extraEnv = { { "TEXMFAUXTREES", "/shared," } };
+
+    auto options = assembleOptions(argsWithFile(), config);
+
+    ASSERT_TRUE(options.has_value()) << options.error();
+    const auto tree = m_dir / "book" / ".maketex" / "texmf";
+    EXPECT_EQ(options->extras.installDestination.projectTree, tree);
+    ASSERT_EQ(options->build.extraEnv.size(), 1u);
+    EXPECT_EQ(options->build.extraEnv[0].second, tree.generic_string() + ",/shared,");
+    ASSERT_TRUE(options->build.texSystemRoots);
+    EXPECT_EQ(options->build.texSystemRoots->back(), tree);
+}
+
+TEST_F(EffectiveOptionsTest, installToFlagBeatsTheConfigAndAnExistingTree)
+{
+    fs::create_directories(m_dir / ".maketex/texmf/tlpkg");
+    writeFile(".maketex/texmf/tlpkg/texlive.tlpdb", "name 00texlive.installation\n");
+    auto found = assembleOptions(argsWithFile(), std::nullopt);
+    ASSERT_TRUE(found.has_value()) << found.error();
+    EXPECT_EQ(found->extras.installDestination.target, InstallTarget::Project);
+
+    Config config;
+    config.installTo = InstallTarget::User;
+    auto args = argsWithFile();
+    args.installTo = "system";
+    auto options = assembleOptions(args, config);
+    ASSERT_TRUE(options.has_value()) << options.error();
+    EXPECT_EQ(options->extras.installDestination.target, InstallTarget::System);
+
+    args.installTo = "elsewhere";
+    EXPECT_FALSE(assembleOptions(args, config).has_value());
 }
 
 TEST_F(EffectiveOptionsTest, powerConfigFieldsMergeWithCliPrecedence)

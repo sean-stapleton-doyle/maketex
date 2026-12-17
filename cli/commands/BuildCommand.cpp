@@ -29,9 +29,10 @@ namespace {
             return maketex::cli::buildInstallingMissing(options, policy, log);
         }
 
-        void addInstallHints(std::vector<Diagnostic>& diagnostics) override
+        void addInstallHints(std::vector<Diagnostic>& diagnostics,
+            const InstallDestination& destination) override
         {
-            maketex::cli::addInstallHints(diagnostics);
+            maketex::cli::addInstallHints(diagnostics, destination);
         }
 
         bool confirm(const std::string& question) override
@@ -60,13 +61,14 @@ int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
     bool environmentError = false;
     try {
         if (options.extras.installMissing) {
-            // Prompting for a sudo password is only fair on a terminal and
+            // Prompting is only fair on a terminal and
             // with human output (machine formats own stdout).
             InstallPolicy policy {
                 .interactive = options.extras.format == OutputFormat::Human
                     && env.isInteractiveTty(),
                 .requested = options.extras.installMissingRequested,
                 .confirm = [&env](const std::string& q) { return env.confirm(q); },
+                .destination = options.extras.installDestination,
             };
             result = env.buildInstallingMissing(options.build, policy, env.err());
         } else {
@@ -83,7 +85,7 @@ int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
             .category = "environment",
         });
     }
-    env.addInstallHints(result.diagnostics);
+    env.addInstallHints(result.diagnostics, options.extras.installDestination);
     environmentError = environmentError
         || std::ranges::any_of(result.diagnostics,
             [](const Diagnostic& d) { return d.category == "missing-tool"; });
@@ -114,6 +116,8 @@ int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
 int runBuildCommand(const EffectiveOptions& options)
 {
     SystemBuildEnv env;
+    if (options.build.texSystemRoots)
+        refreshFontMaps(options.extras.installDestination, *options.build.texSystemRoots, env.err());
     return runBuildCommand(options, env);
 }
 

@@ -9,6 +9,7 @@
 #include <ftxui/component/screen_interactive.hpp>
 
 #include <chrono>
+#include <iostream>
 #include <mutex>
 #include <stop_token>
 #include <thread>
@@ -106,6 +107,8 @@ namespace {
 
 int runWatchCommand(const EffectiveOptions& options)
 {
+    if (options.build.texSystemRoots)
+        refreshFontMaps(options.extras.installDestination, *options.build.texSystemRoots, std::cerr);
     if (options.extras.noTui || !useStyledOutput(options.extras.plain)) {
         FileWatcher watcher(
             std::chrono::milliseconds(options.extras.watchIntervalMs));

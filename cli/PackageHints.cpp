@@ -1,5 +1,7 @@
 #include "PackageHints.h"
 
+#include "CtanMirror.h"
+
 #include "maketex/Process.h"
 #include "maketex/build/TexSystemRoots.h"
 #include "maketex/diagnostics/LogLines.h"
@@ -182,6 +184,15 @@ std::string installHint(const std::string& missing, TexDistribution distro,
     return std::format("{} is not installed", missing);
 }
 
+std::string installHint(const std::string& missing, TexDistribution distro,
+    const PackageLookup& lookup, const InstallDestination& destination)
+{
+    if (destination.target == InstallTarget::Project && distro == TexDistribution::TexLive
+        && fs::path(missing).has_extension() && packageProviding(missing, lookup))
+        return "install it into this project: maketex --install-missing";
+    return installHint(missing, distro, lookup);
+}
+
 PackageLookup tlmgrLookup(fs::path cacheDir)
 {
     return [cacheDir = std::move(cacheDir)](const std::string& file) -> std::optional<std::string> {
@@ -216,10 +227,14 @@ PackageLookup tlmgrLookup(fs::path cacheDir)
         // name on its own line ending in ':' followed by indented paths.
         // Anchor with '$' because --file takes a Perl regex: without it,
         // `/foo.sty` would match `/foo.sty.bak` or doc files first.
-        // tlmgr picks a random CTAN mirror and downloads its package database
-        // on every search: ~2s usually, but a slow mirror can take 15s+.
+        // tlmgr downloads the repository's package database on every search:
+        // ~2s usually, but a slow mirror can take 15s+.
         // Answers are cached on disk, so the wait is paid once per file.
-        auto out = run({ "tlmgr", "search", "--global", "--file", "/" + file + "$" }, 30s);
+        std::vector<std::string> search { "tlmgr" };
+        const auto repository = repositoryArguments();
+        search.insert(search.end(), repository.begin(), repository.end());
+        search.insert(search.end(), { "search", "--global", "--file", "/" + file + "$" });
+        auto out = run(std::move(search), 30s);
         if (!out) {
             std::lock_guard lock(failedMutex);
             failedThisProcess.emplace(cacheFile, file);
@@ -267,7 +282,7 @@ bool isInstallable(const Diagnostic& d)
     return std::ranges::find(kInstallableExts, ext) != kInstallableExts.end();
 }
 
-void addInstallHints(std::vector<Diagnostic>& diagnostics)
+void addInstallHints(std::vector<Diagnostic>& diagnostics, const InstallDestination& destination)
 {
     // Detected on the first diagnostic that needs it: both cost a subprocess.
     std::optional<std::pair<TexDistribution, PackageLookup>> tex;
@@ -280,7 +295,7 @@ void addInstallHints(std::vector<Diagnostic>& diagnostics)
             tex.emplace(distro,
                 distro == TexDistribution::TexLive ? tlmgrLookup(build::defaultCacheDir()) : PackageLookup { });
         }
-        d.hint = installHint(d.missingFile, tex->first, tex->second);
+        d.hint = installHint(d.missingFile, tex->first, tex->second, destination);
     }
 }
 

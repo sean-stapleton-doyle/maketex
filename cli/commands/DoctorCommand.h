@@ -33,7 +33,7 @@ public:
         = 0;
     virtual TexDistribution detectDistribution() = 0;
     virtual InstallCapability installCapability(TexDistribution distro,
-        bool interactive) = 0;
+        bool interactive, const InstallDestination& destination) = 0;
     virtual PackageLookup packageLookup(TexDistribution distro) = 0;
     // tlmgr must update itself before it installs anything; nullopt when
     // tlmgr could not say (offline).
@@ -44,9 +44,9 @@ public:
     virtual std::set<std::string> findTexFiles(
         const std::vector<std::string>& files,
         const std::filesystem::path& workingDir,
-        const std::vector<std::string>& texInputs) = 0;
-    virtual bool installPackages(const std::vector<std::string>& packages,
-        InstallCapability::Access access, std::ostream& log) = 0;
+        const Environment& buildEnv) = 0;
+    virtual TreeInstall installPackages(const std::vector<std::string>& packages,
+        const InstallCapability& capability, std::ostream& log) = 0;
     virtual bool isInteractive() const = 0;
     virtual std::ostream& out() = 0;
     virtual std::ostream& err() = 0;

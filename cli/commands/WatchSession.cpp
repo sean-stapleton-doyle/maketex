@@ -36,9 +36,10 @@ namespace {
             return maketex::scanBuildFiles(options);
         }
 
-        void addInstallHints(std::vector<Diagnostic>& diagnostics) override
+        void addInstallHints(std::vector<Diagnostic>& diagnostics,
+            const InstallDestination& destination) override
         {
-            maketex::cli::addInstallHints(diagnostics);
+            maketex::cli::addInstallHints(diagnostics, destination);
         }
 
         std::vector<fs::path> publishedArtifactPaths(const BuildOptions& options) override
@@ -233,14 +234,16 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
         BuildResult result;
         try {
             // Never prompts: the TUI owns the terminal. Installs happen only
-            // into a user-writable tree; otherwise a note says why.
+            // into a writable TeX tree, or where the configuration or
+            // --install-missing allows; otherwise a hint says what to run.
             std::ostringstream installLog;
             result = options.extras.installMissing
                 ? env.buildInstallingMissing(build,
-                      InstallPolicy { .requested = options.extras.installMissingRequested },
+                      InstallPolicy { .requested = options.extras.installMissingRequested,
+                          .destination = options.extras.installDestination },
                       installLog)
                 : env.runBuild(build);
-            env.addInstallHints(result.diagnostics);
+            env.addInstallHints(result.diagnostics, options.extras.installDestination);
             // Don't pay for the failing pdflatex attempt on every save.
             if (result.retriedEngine)
                 build.engine = result.engine;

@@ -14,8 +14,10 @@
 using maketex::Diagnostic;
 using maketex::cli::InstallCapability;
 using maketex::cli::installCapability;
+using maketex::cli::InstallDestination;
 using maketex::cli::installPackages;
 using maketex::cli::InstallPolicy;
+using maketex::cli::InstallTarget;
 using maketex::cli::PackageLookup;
 using maketex::cli::parseSelfUpdateListing;
 using maketex::cli::planInstall;
@@ -121,11 +123,29 @@ TEST_F(FakeTexTreeTest, rootOwnedTreeNeedsATerminalForSudo)
     if (maketex::test_utils::runningAsRoot())
         GTEST_SKIP() << "root can write anywhere";
     makeTreeReadOnly();
-    EXPECT_EQ(installCapability(TexDistribution::TexLive, true).access,
+    const InstallDestination system { .target = InstallTarget::System };
+    EXPECT_EQ(installCapability(TexDistribution::TexLive, true, system).access,
         InstallCapability::Access::Sudo);
-    auto noTerminal = installCapability(TexDistribution::TexLive, false);
+    auto noTerminal = installCapability(TexDistribution::TexLive, false, system);
     EXPECT_EQ(noTerminal.access, InstallCapability::Access::Unavailable);
     EXPECT_NE(noTerminal.reason.find("chown"), std::string::npos) << noTerminal.reason;
+
+    // Without a choice, the user's own tree: it needs no root.
+    auto unset = installCapability(TexDistribution::TexLive, false);
+    EXPECT_EQ(unset.access, InstallCapability::Access::Tree);
+    EXPECT_FALSE(unset.tree.empty());
+    EXPECT_NE(unset.reason.find("chown"), std::string::npos) << unset.reason;
+}
+
+TEST_F(FakeTexTreeTest, aChosenTreeIsUsedEvenWhenTheInstallationIsWritable)
+{
+    auto user = installCapability(TexDistribution::TexLive, false, { .target = InstallTarget::User });
+    EXPECT_EQ(user.access, InstallCapability::Access::Tree);
+
+    auto project = installCapability(TexDistribution::TexLive, false,
+        { .target = InstallTarget::Project, .projectTree = m_dir / "p" });
+    EXPECT_EQ(project.access, InstallCapability::Access::Tree);
+    EXPECT_EQ(project.tree, m_dir / "p");
 }
 
 // ── tlmgr that must update itself first ──────────────────────────────────────
@@ -230,7 +250,7 @@ TEST_F(OutdatedTlmgrTest, aFailedInstallsOutputCannotSendTheTerminalEscapes)
     std::ofstream(tlmgr) << "#!/bin/sh\nprintf 'failed\\033]0;pwned\\007\\n'\nexit 1\n";
     fs::permissions(tlmgr, fs::perms::owner_all);
 
-    EXPECT_FALSE(installPackages({ "enumitem" }, InstallCapability::Access::Direct, m_log));
+    EXPECT_FALSE(installPackages({ "enumitem" }, { InstallCapability::Access::Direct, { } }, m_log).succeeded);
     EXPECT_EQ(m_log.str().find('\x1b'), std::string::npos) << m_log.str();
     EXPECT_NE(m_log.str().find("failed\\x1b]0;pwned\\x07"), std::string::npos) << m_log.str();
 }
@@ -238,7 +258,7 @@ TEST_F(OutdatedTlmgrTest, aFailedInstallsOutputCannotSendTheTerminalEscapes)
 
 TEST_F(OutdatedTlmgrTest, offersTheSelfUpdateThenInstalls)
 {
-    auto r = recoverFailedInstall({ "enumitem" }, InstallCapability::Access::Direct, policy(true), m_log);
+    auto r = recoverFailedInstall({ "enumitem" }, { InstallCapability::Access::Direct, { } }, policy(true), m_log);
     EXPECT_TRUE(r.installed);
     EXPECT_EQ(r.note.message, "updated tlmgr (tlmgr update --self), then installed enumitem");
     ASSERT_EQ(m_questions.size(), 1u);
@@ -248,7 +268,7 @@ TEST_F(OutdatedTlmgrTest, offersTheSelfUpdateThenInstalls)
 
 TEST_F(OutdatedTlmgrTest, declinedUpdateSaysWhatToRun)
 {
-    auto r = recoverFailedInstall({ "enumitem" }, InstallCapability::Access::Sudo, policy(false), m_log);
+    auto r = recoverFailedInstall({ "enumitem" }, { InstallCapability::Access::Sudo, { } }, policy(false), m_log);
     EXPECT_FALSE(r.installed);
     EXPECT_EQ(r.note.message,
         "tlmgr must update itself before it can install enumitem: "
@@ -260,7 +280,7 @@ TEST_F(OutdatedTlmgrTest, withoutATerminalNothingIsAsked)
 {
     auto quiet = policy(true);
     quiet.interactive = false;
-    auto r = recoverFailedInstall({ "enumitem", "xcolor" }, InstallCapability::Access::Direct, quiet, m_log);
+    auto r = recoverFailedInstall({ "enumitem", "xcolor" }, { InstallCapability::Access::Direct, { } }, quiet, m_log);
     EXPECT_FALSE(r.installed);
     EXPECT_TRUE(m_questions.empty());
     EXPECT_EQ(r.note.message,
@@ -271,7 +291,7 @@ TEST_F(OutdatedTlmgrTest, withoutATerminalNothingIsAsked)
 TEST_F(OutdatedTlmgrTest, otherInstallFailuresAreReportedAsBefore)
 {
     writeTlmgr(false);
-    auto r = recoverFailedInstall({ "enumitem" }, InstallCapability::Access::Direct, policy(true), m_log);
+    auto r = recoverFailedInstall({ "enumitem" }, { InstallCapability::Access::Direct, { } }, policy(true), m_log);
     EXPECT_FALSE(r.installed);
     EXPECT_TRUE(m_questions.empty());
     EXPECT_EQ(r.note.message, "tlmgr install enumitem failed (see its output above)");

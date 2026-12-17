@@ -54,6 +54,7 @@ public:
     bool interactive = false;
     std::optional<bool> selfUpdatePending = false;
     bool installSucceeds = true;
+    std::vector<std::string> refused;
     // When true, installPackages adds installed `<pkg>.sty` to texFiles.
     bool installPopulatesTexFiles = false;
 
@@ -79,7 +80,8 @@ public:
 
     TexDistribution detectDistribution() override { return distro; }
 
-    InstallCapability installCapability(TexDistribution, bool) override
+    InstallCapability installCapability(TexDistribution, bool,
+        const maketex::cli::InstallDestination&) override
     {
         return capability;
     }
@@ -102,7 +104,7 @@ public:
     EngineChoice chooseEngine(const BuildOptions&) override { return engineChoice; }
 
     std::set<std::string> findTexFiles(const std::vector<std::string>& files,
-        const fs::path&, const std::vector<std::string>&) override
+        const fs::path&, const maketex::cli::Environment&) override
     {
         std::set<std::string> found;
         for (const auto& f : files)
@@ -111,15 +113,15 @@ public:
         return found;
     }
 
-    bool installPackages(const std::vector<std::string>& packages,
-        InstallCapability::Access, std::ostream& log) override
+    maketex::cli::TreeInstall installPackages(const std::vector<std::string>& packages,
+        const InstallCapability&, std::ostream& log) override
     {
         installedBatches.push_back(packages);
         log << "installing packages\n";
         if (installPopulatesTexFiles)
             for (const auto& p : packages)
                 texFiles.insert(p + ".sty");
-        return installSucceeds;
+        return { .succeeded = installSucceeds, .refused = refused };
     }
 
     bool isInteractive() const override { return interactive; }

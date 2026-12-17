@@ -142,7 +142,8 @@ public:
         return scannedFiles;
     }
 
-    void addInstallHints(std::vector<Diagnostic>&) override { ++addHintsCalls; }
+    void addInstallHints(std::vector<Diagnostic>&,
+        const maketex::cli::InstallDestination&) override { ++addHintsCalls; }
 
     std::vector<fs::path> publishedArtifactPaths(const BuildOptions&) override
     {

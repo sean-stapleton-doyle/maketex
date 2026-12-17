@@ -31,3 +31,5 @@ You can wire up some of these with a `[[tool]]` entry in `maketex.toml`.
 
 - maketex installs missing packages only on TeX Live, through `tlmgr`. On
   MiKTeX, Debian, and Fedora it prints the command to run.
+- `install-to = "project"` can't hold packages that include programs, such as
+  `minted` and `biber`, and editors don't see what it installs.

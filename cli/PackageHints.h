@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PackageTree.h"
+
 #include "maketex/Diagnostic.h"
 
 #include <filesystem>
@@ -41,6 +43,11 @@ std::string asAdministrator(std::string_view command);
 std::string installHint(const std::string& missing, TexDistribution distro,
     const PackageLookup& lookup);
 
+// The hint for a project that keeps its own packages: let maketex install
+// into it. Programs, which a project's tree cannot hold, get installHint.
+std::string installHint(const std::string& missing, TexDistribution distro,
+    const PackageLookup& lookup, const InstallDestination& destination);
+
 // `tlmgr search --global --file` with a timeout, cached on disk under
 // cacheDir (results are stable; the network round trip is not cheap).
 PackageLookup tlmgrLookup(std::filesystem::path cacheDir);
@@ -52,6 +59,7 @@ bool isInstallable(const Diagnostic& d);
 // Sets `hint` on every missing-file / missing-tool diagnostic that names
 // what is missing and has no hint yet. Detects the distribution and looks
 // packages up only when such a diagnostic exists.
-void addInstallHints(std::vector<Diagnostic>& diagnostics);
+void addInstallHints(std::vector<Diagnostic>& diagnostics,
+    const InstallDestination& destination = { });
 
 } // namespace maketex::cli

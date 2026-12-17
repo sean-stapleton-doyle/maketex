@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PackageTree.h"
+
 #include "maketex/Build.h"
 #include "maketex/ToolFactory.h"
 #include "maketex/engines/EngineFactory.h"
@@ -33,6 +35,7 @@ struct Config {
     std::optional<int> maxPasses;
     std::optional<int> timeoutSeconds;
     std::optional<bool> installMissing;
+    std::optional<InstallTarget> installTo;
 
     SearchPaths searchPaths;
     std::vector<std::pair<std::string, std::string>> extraEnv;
