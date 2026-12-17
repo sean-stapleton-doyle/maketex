@@ -5,6 +5,7 @@
 #include "maketex/ToolInvocation.h"
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,6 +59,14 @@ public:
     // the pass rather than from files on disk keeps a stale .bcf left over
     // from an earlier version of the document from firing biber forever.
     virtual bool applies(const ToolContext& ctx) const = 0;
+
+    // For a tool that runs several times per pass (makeindex, once for each
+    // index): the runs the latest pass calls for, each scheduled as a tool of
+    // its own in place of this one. Empty when the tool runs as itself.
+    virtual std::vector<std::unique_ptr<ITool>> runs(const ToolContext& /*ctx*/) const
+    {
+        return { };
+    }
 
     // Everything the tool's result depends on: trigger files, databases,
     // styles, derived digests. Inputs that do not exist are omitted.

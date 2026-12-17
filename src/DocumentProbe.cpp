@@ -2,6 +2,7 @@
 
 #include "maketex/RegularFile.h"
 #include "maketex/build/Containment.h"
+#include "maketex/parsers/TexSource.h"
 
 #include <algorithm>
 #include <array>
@@ -39,20 +40,6 @@ namespace {
         return s;
     }
 
-    // Text before an unescaped %.
-    std::string_view stripComment(std::string_view line)
-    {
-        for (std::size_t i = 0; i < line.size(); ++i) {
-            if (line[i] == '\\') {
-                ++i; // skip the escaped character (\%)
-                continue;
-            }
-            if (line[i] == '%')
-                return line.substr(0, i);
-        }
-        return line;
-    }
-
     // The preamble of file (up to \begin{document}) with comments removed,
     // read through guard (see RegularFile); empty if it cannot be.
     std::string readPreamble(const fs::path& file, const ReadGuard& guard)
@@ -64,7 +51,7 @@ namespace {
         std::string preamble;
         std::string line;
         while (std::getline(in, line) && preamble.size() < kMaxPreambleBytes) {
-            auto code = stripComment(line);
+            auto code = stripTexComment(line);
             auto begin = code.find("\\begin{document}");
             preamble += code.substr(0, begin);
             preamble += '\n';
@@ -156,7 +143,7 @@ namespace {
         // header, \DocumentMetadata, or \RequirePackage{…} lines may precede it.
         // Files using the `subfiles` class are child chapters, not root documents.
         for (int i = 0; i < 200 && std::getline(in, line); ++i) {
-            auto code = trim(stripComment(line));
+            auto code = trim(stripTexComment(line));
             if (code.starts_with("\\documentclass")) {
                 auto cls = argumentsOf(code, "\\documentclass");
                 if (!cls.empty() && trim(cls.front()) == "subfiles")
@@ -359,23 +346,6 @@ EngineChoice detectEngine(const fs::path& texFile, const std::optional<fs::path>
 
 namespace {
 
-    // The whole file with comments removed (bounded like the preamble),
-    // read through guard; empty if it cannot be.
-    std::string readSource(const fs::path& file, const ReadGuard& guard)
-    {
-        auto opened = RegularFile::open(file, guard);
-        if (!opened)
-            return { };
-        auto& in = opened->stream();
-        std::string text;
-        std::string line;
-        while (std::getline(in, line) && text.size() < 4 * kMaxPreambleBytes) {
-            text += stripComment(line);
-            text += '\n';
-        }
-        return text;
-    }
-
     // Options in the [...] before {name} on a \usepackage line, if any.
     std::string packageOptions(std::string_view text, std::string_view name)
     {
@@ -409,7 +379,7 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::opt
     // The root plus the files it pulls in directly: chapters often hold
     // the \bibliography or \printindex.
     ReadGuard guard = within ? ReadGuard({ *within }) : ReadGuard { };
-    std::string text = readSource(texFile, guard);
+    std::string text = readTexSource(texFile, guard);
     for (auto command : { std::string_view { "\\input" }, std::string_view { "\\include" } }) {
         // argumentsOf returns copies, made before the loop appends to text.
         for (const auto& name : argumentsOf(text, command)) {
@@ -417,7 +387,7 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::opt
             if (!child.has_extension())
                 child += ".tex";
             if (!within || build::isWithin(child, *within))
-                text += readSource(child, guard);
+                text += readTexSource(child, guard);
         }
     }
 

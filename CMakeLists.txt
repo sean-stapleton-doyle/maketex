@@ -189,6 +189,8 @@ add_library(maketex STATIC
     src/tools/InputLocator.cpp
     src/tools/HashTriggeredTool.cpp
     src/tools/MakeglossariesTool.cpp
+    src/tools/MakeindexTool.cpp
+    src/tools/ScheduledTools.cpp
     src/DiagnosticExtractor.cpp
     src/diagnostics/SourceResolver.cpp
     src/diagnostics/LogLines.cpp
@@ -210,6 +212,8 @@ add_library(maketex STATIC
     src/parsers/LogParser.cpp
     src/parsers/AuxParser.cpp
     src/parsers/BcfParser.cpp
+    src/parsers/IndexDeclarations.cpp
+    src/parsers/TexSource.cpp
     src/graph/FileNode.cpp
     src/graph/RuleNode.cpp
     src/graph/BuildGraph.cpp

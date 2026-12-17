@@ -8,8 +8,8 @@
 namespace maketex {
 
 // An auxiliary tool that turns engine-written trigger files into files the
-// engine reads back: makeindex (.idx → .ind), makeglossaries (.glo/.acn →
-// .gls/.acr), pythontex (.pytxcode → …).
+// engine reads back: nomencl (.nlo → .nls), pythontex (.pytxcode → …), or a
+// [[tool]] rule from the configuration.
 //
 // Applies when the latest engine pass wrote any trigger
 // (<outputDir>/<jobName><ext>). Its inputs are the trigger files, so it

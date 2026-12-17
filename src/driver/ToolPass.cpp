@@ -4,6 +4,7 @@
 #include "maketex/Launch.h"
 #include "maketex/driver/ToolWaves.h"
 #include "maketex/tools/InputLocator.h"
+#include "maketex/tools/ScheduledTools.h"
 
 #include <algorithm>
 #include <ctime>
@@ -260,7 +261,8 @@ std::expected<void, std::error_code> ToolPass::recordWaveOutcomes(
 ToolPassOutcome ToolPass::run(std::span<ITool* const> tools, const ToolContext& ctx)
 {
     ToolPassOutcome outcome;
-    auto pending = planStale(tools, ctx);
+    const auto scheduled = scheduleTools(tools, ctx); // outlives pending
+    auto pending = planStale(scheduled.tools, ctx);
     if (!pending) {
         outcome.snapshotError = pending.error();
         return outcome;

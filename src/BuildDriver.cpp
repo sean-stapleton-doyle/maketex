@@ -252,19 +252,30 @@ std::optional<std::string> BuildDriver::appearedInput(const LogRecord& log) cons
 BuildDriver::Stamps BuildDriver::stampKnownSources() const
 {
     Stamps stamps;
-    stamps[m_inv.texFile] = stampOf(m_inv.texFile);
+    stamps[m_inv.texFile] = { .stamp = stampOf(m_inv.texFile) };
     if (const auto* latexRule = m_graph.findRule(engineRuleName()))
         for (const auto* node : latexRule->inputs())
             if (node->role() == FileRole::Source)
-                stamps[node->path()] = stampOf(node->path());
+                stamps[node->path()] = {
+                    .stamp = stampOf(node->path()),
+                    .hash = node->hasFreshState() && node->state().exists
+                        ? std::optional { node->state().hash }
+                        : std::nullopt,
+                };
     return stamps;
 }
 
-std::optional<fs::path> BuildDriver::editedDuringPass(const Stamps& before)
+std::optional<fs::path> BuildDriver::editedDuringPass(
+    const Stamps& before, const FileStateTracker& tracker)
 {
-    for (const auto& [path, stamp] : before)
-        if (stampOf(path) != stamp)
-            return path;
+    for (const auto& [path, known] : before) {
+        if (stampOf(path) == known.stamp)
+            continue;
+        auto now = tracker.snapshot(path);
+        if (known.hash && now && now->exists && now->hash == *known.hash)
+            continue;
+        return path;
+    }
     return std::nullopt;
 }
 
@@ -426,7 +437,7 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
     auto engineResult = m_engine.run(passInv, m_processLimits);
     // Checked now, before tools rewrite their outputs (.bbl is a source the
     // engine reads): only the user's saves during the pass count.
-    auto edited = editedDuringPass(sourcesBefore);
+    auto edited = editedDuringPass(sourcesBefore, tracker);
     ++state.result.passes;
     notify({ .kind = BuildEvent::Kind::PassFinished,
         .pass = pass + 1,

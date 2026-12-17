@@ -5,6 +5,7 @@
 #include "maketex/tools/BibtexTool.h"
 #include "maketex/tools/HashTriggeredTool.h"
 #include "maketex/tools/MakeglossariesTool.h"
+#include "maketex/tools/MakeindexTool.h"
 
 #include <utility>
 
@@ -41,13 +42,7 @@ std::unique_ptr<ITool> createTool(ToolKind kind)
     case ToolKind::Makeglossaries:
         return std::make_unique<MakeglossariesTool>();
     case ToolKind::Makeindex:
-        return std::make_unique<HashTriggeredTool>(HashTriggeredTool::Recipe {
-            .name = "makeindex",
-            .kind = InvokerKind::Makeindex,
-            .argv = { "makeindex", "$job" },
-            .triggerExtensions = { ".idx" },
-            .outputExtensions = { ".ind" },
-        });
+        return std::make_unique<MakeindexTool>();
     case ToolKind::Nomencl:
         return std::make_unique<HashTriggeredTool>(HashTriggeredTool::Recipe {
             .name = "nomencl",

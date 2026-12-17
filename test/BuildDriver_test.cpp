@@ -785,6 +785,29 @@ TEST_F(BuildDriverTest, sourceEditedDuringPassForcesAnotherPass)
     EXPECT_EQ(res.passes, 2);
 }
 
+TEST_F(BuildDriverTest, sourceRewrittenUnchangedDuringPassIsNotAnEdit)
+{
+    // imakeidx runs makeindex inside the pass, writing the same .ind again.
+    auto ind = m_dir / "main.ind";
+    auto fls = flsWithTex() + "INPUT " + ind.string() + "\n";
+    FakeEngine engine({
+        FakeCall { .writes = {
+                       { m_dir / "main.fls", fls },
+                       { m_dir / "main.log", "LaTeX Warning: Rerun to get cross-references right.\n" },
+                       { ind, "\\item engine, 1\n" },
+                   } },
+        FakeCall { .writes = {
+                       { m_dir / "main.fls", fls },
+                       { m_dir / "main.log", "This is pdfTeX\n" },
+                       { ind, "\\item engine, 1\n" },
+                   } },
+    });
+    auto res = BuildDriver(engine, m_db, m_hasher, makeInv()).run();
+
+    EXPECT_TRUE(res.success) << res.lastError;
+    EXPECT_EQ(res.passes, 2);
+}
+
 TEST_F(BuildDriverTest, scratchOutputDeletedByEngineDoesNotBlockSkip)
 {
     // Packages like minted write and delete scratch files in the same run;
