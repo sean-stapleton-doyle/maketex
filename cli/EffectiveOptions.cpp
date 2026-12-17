@@ -180,9 +180,9 @@ std::expected<EffectiveOptions, std::string> assembleOptions(
             return std::unexpected(std::format(
                 "unknown engine: {} (expected pdflatex, xelatex, or lualatex)",
                 *args.engine));
-        build.engine = *kind;
+        build.engine = kind;
     } else if (config && config->engine) {
-        build.engine = *config->engine;
+        build.engine = config->engine;
     }
 
     merge(build.engineArguments.program, args.engineProgram,
