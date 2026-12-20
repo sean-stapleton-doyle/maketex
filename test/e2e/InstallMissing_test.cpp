@@ -80,10 +80,15 @@ TEST_F(InstallMissingTest, noInstallMissingOnlySuggests)
     auto r = m_cli->run({ "--no-install-missing" }, m_doc);
     EXPECT_EQ(r.exitCode, 1);
     EXPECT_FALSE(tlmgrInstalled());
+    // The install maketex would make itself: no root needed.
+    EXPECT_TRUE(contains(r.err, "hint: install it: maketex --install-missing")) << r.err;
+
+    // Where the TeX installation was chosen, the command that installs there.
+    auto system = m_cli->run({ "--no-install-missing", "--install-to", "system" }, m_doc);
 #ifdef _WIN32
-    EXPECT_TRUE(contains(r.err, "hint: install it: tlmgr install maketexfakepkg")) << r.err;
+    EXPECT_TRUE(contains(system.err, "hint: install it: tlmgr install maketexfakepkg")) << system.err;
 #else
-    EXPECT_TRUE(contains(r.err, "sudo tlmgr install maketexfakepkg")) << r.err;
+    EXPECT_TRUE(contains(system.err, "hint: install it: sudo tlmgr install maketexfakepkg")) << system.err;
 #endif
 }
 

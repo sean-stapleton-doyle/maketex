@@ -45,6 +45,25 @@ TEST(PackageHints, texLiveSuggestsTlmgr)
         "install it: " + tlmgr + " install biber");
 }
 
+TEST(PackageHints, aTexPackageGoesWhereAnInstallWouldPutIt)
+{
+    using maketex::cli::InstallDestination;
+    using maketex::cli::InstallTarget;
+    EXPECT_EQ(installHint("minted.sty", TexDistribution::TexLive, kNoLookup, InstallDestination { }),
+        "install it: maketex --install-missing");
+    EXPECT_EQ(installHint("minted.sty", TexDistribution::TexLive, kNoLookup, { .target = InstallTarget::User }),
+        "install it: maketex --install-missing");
+    EXPECT_EQ(installHint("minted.sty", TexDistribution::TexLive, kNoLookup, { .target = InstallTarget::Project }),
+        "install it into this project: maketex --install-missing");
+    EXPECT_EQ(installHint("minted.sty", TexDistribution::TexLive, kNoLookup, { .target = InstallTarget::System }),
+        installHint("minted.sty", TexDistribution::TexLive, kNoLookup));
+    // Programs need the TeX installation, and other distributions their own tools.
+    EXPECT_EQ(installHint("biber", TexDistribution::TexLive, kNoLookup, InstallDestination { }),
+        installHint("biber", TexDistribution::TexLive, kNoLookup));
+    EXPECT_EQ(installHint("minted.sty", TexDistribution::MiKTeX, kNoLookup, InstallDestination { }),
+        "install it: miktex packages install minted");
+}
+
 TEST(PackageHints, texLiveFallsBackToTlmgrSearch)
 {
     PackageLookup none = [](const std::string&) { return std::optional<std::string> { }; };
