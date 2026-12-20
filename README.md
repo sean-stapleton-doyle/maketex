@@ -204,7 +204,7 @@ A package that isn't installed:
 ```text
 error: thesis.tex:9: File `siunitx.sty' not found
      9 | \usepackage{siunitx}
-  hint: install it: sudo tlmgr install siunitx
+  hint: install it: maketex --install-missing
 ```
 
 <details>

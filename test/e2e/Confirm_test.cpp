@@ -114,7 +114,7 @@ TEST_F(ConfirmTest, noLeavesTheSystemAlone)
     EXPECT_TRUE(contains(r.out, "[Y/n]")) << r.out;
     EXPECT_FALSE(ranSudo());
     EXPECT_EQ(r.exitCode, 1);
-    EXPECT_TRUE(contains(r.out, "hint: install it: sudo tlmgr install maketexfakepkg")) << r.out;
+    EXPECT_TRUE(contains(r.out, "hint: install it: maketex --install-missing")) << r.out;
 }
 
 TEST_F(ConfirmTest, explicitRequestSkipsTheQuestion)

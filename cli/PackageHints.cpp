@@ -187,9 +187,13 @@ std::string installHint(const std::string& missing, TexDistribution distro,
 std::string installHint(const std::string& missing, TexDistribution distro,
     const PackageLookup& lookup, const InstallDestination& destination)
 {
-    if (destination.target == InstallTarget::Project && distro == TexDistribution::TexLive
+    // A TeX file's package can go where an install would put it, without
+    // root; programs (biber, the engines) only into the TeX installation.
+    if (destination.target != InstallTarget::System && distro == TexDistribution::TexLive
         && fs::path(missing).has_extension() && packageProviding(missing, lookup))
-        return "install it into this project: maketex --install-missing";
+        return destination.target == InstallTarget::Project
+            ? "install it into this project: maketex --install-missing"
+            : "install it: maketex --install-missing";
     return installHint(missing, distro, lookup);
 }
 
