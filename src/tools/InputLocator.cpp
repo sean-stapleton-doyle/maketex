@@ -29,12 +29,13 @@ namespace {
             for (auto i = open; i < current.size(); ++i) {
                 if (current[i] == '{')
                     ++depth;
-                else if (current[i] == ',' && depth == 1)
+                else if (current[i] == '}')
+                    --depth;
+                const bool closed = depth == 0;
+                if (closed || (current[i] == ',' && depth == 1))
                     cuts.push_back(i);
-                else if (current[i] == '}' && --depth == 0) {
-                    cuts.push_back(i);
+                if (closed)
                     break;
-                }
             }
             if (open == std::string::npos || depth != 0) {
                 done.push_back(current);
