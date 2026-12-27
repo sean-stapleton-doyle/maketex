@@ -23,8 +23,11 @@
 
 #include <SQLiteCpp/SQLiteCpp.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <iterator>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -143,6 +146,43 @@ namespace {
         return driverConfig;
     }
 
+    // A document that lost its pages leaves the PDF published before beside
+    // it: say so, rather than let it pass for this build's.
+    void noteStalePdf(std::vector<Diagnostic>& diagnostics, const fs::path& pdf)
+    {
+        std::error_code ec;
+        auto noOutput = std::ranges::find(diagnostics, "no-output", &Diagnostic::category);
+        if (noOutput != diagnostics.end() && fs::exists(pdf, ec))
+            noOutput->hint = pdf.filename().string() + " is from an earlier build";
+    }
+
+    void reportPublishFailures(BuildResult& result,
+        const std::vector<PublishFailure>& failures,
+        const fs::path& outDir,
+        const fs::path& texDir,
+        const DiagnosticPolicy& policy)
+    {
+        std::vector<Diagnostic> warnings;
+        for (const auto& failure : failures) {
+            const auto name = failure.path.filename();
+            warnings.push_back(Diagnostic {
+                .severity = Diagnostic::Severity::Warning,
+                .message = "cannot write " + name.string() + " beside the document: "
+                    + failure.error.message(),
+                .category = "publish",
+                .hint = "this build's is " + (outDir / name).lexically_relative(texDir).generic_string(),
+            });
+        }
+        // The driver applied the policy to what it found; this came later.
+        if (auto error = applyDiagnosticPolicy(warnings, policy)) {
+            result.success = false;
+            result.upToDate = false;
+            result.lastError = std::move(*error);
+            result.published.clear();
+        }
+        std::ranges::move(warnings, std::back_inserter(result.diagnostics));
+    }
+
     void finalizeBuildResult(BuildResult& result,
         const BuildOptions& options,
         const fs::path& outDir,
@@ -160,11 +200,52 @@ namespace {
                                "started from a full rebuild",
                 });
 
-        if (result.success && options.usesDefaultOutputDir()) {
-            result.published = build::publishResultArtifacts(result.upToDate,
-                outDir, options.texFile.parent_path(), inv.resolvedJobName(), stateDb, readGuard);
-        } else if (result.success) {
-            result.published.push_back(inv.jobFile(".pdf"));
+        if (!result.success)
+            return;
+        if (!options.usesDefaultOutputDir()) {
+            std::error_code ec;
+            if (fs::exists(inv.jobFile(".pdf"), ec))
+                result.published.push_back(inv.jobFile(".pdf"));
+            return;
+        }
+        const auto texDir = options.texFile.parent_path();
+        const auto job = inv.resolvedJobName();
+        std::vector<PublishFailure> failures;
+        result.published = build::publishResultArtifacts(
+            result.upToDate, outDir, texDir, job, stateDb, readGuard, &failures);
+        noteStalePdf(result.diagnostics, texDir / (job + ".pdf"));
+        if (!failures.empty())
+            reportPublishFailures(result, failures, outDir, texDir, options.diagnosticPolicy);
+    }
+
+    // The state database at path, begun afresh when the file there is
+    // damaged: it only saves work, and no build could get past it.
+    // damaged tells whether that happened.
+    std::unique_ptr<StateDatabase> openState(
+        const fs::path& path, const StateDbConfig& config, bool& damaged)
+    {
+        auto open = [&] {
+            return std::make_unique<StateDatabase>(
+                openDatabaseFile(path, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE), config);
+        };
+        try {
+            try {
+                return open();
+            } catch (const SQLite::Exception& e) {
+                if (!isDamagedDatabase(e))
+                    throw;
+            }
+            damaged = true;
+            for (const char* suffix : { "", "-wal", "-shm", "-journal" }) {
+                fs::path file = path;
+                file += suffix;
+                std::error_code ec;
+                fs::remove(file, ec);
+            }
+            return open();
+        } catch (const SQLite::Exception& e) {
+            throw std::runtime_error(
+                "cannot use the build state in " + path.string() + ": " + e.what());
         }
     }
 
@@ -196,13 +277,15 @@ namespace {
             toolPtrs.push_back(t.get());
         }
 
-        auto db = openDatabaseFile(outDir / ".maketex.db", SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
-        StateDatabase stateDb(std::move(db),
+        bool damagedState = false;
+        auto state = openState(outDir / ".maketex.db",
             StateDbConfig {
                 .projectRoot = options.texFile.parent_path(),
                 .fingerprint = build::buildFingerprint(options, engine->name(), toolNames),
                 .jobName = inv.resolvedJobName(),
-            });
+            },
+            damagedState);
+        StateDatabase& stateDb = *state;
 
         maybeAttachPreambleFormat(
             options, engineKind, engineArguments, outDir, extraEnv, stateDb, hasher, inv);
@@ -214,6 +297,12 @@ namespace {
         static_cast<DriverResult&>(result) = driver.run();
         result.engine = engineKind;
 
+        if (damagedState)
+            result.diagnostics.insert(result.diagnostics.begin(),
+                Diagnostic {
+                    .severity = Diagnostic::Severity::Info,
+                    .message = "stored build state was damaged — started from a full rebuild",
+                });
         finalizeBuildResult(result, options, outDir, inv, stateDb, readGuard, suppressResetNotice);
         return result;
     }

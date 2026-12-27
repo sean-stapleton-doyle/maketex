@@ -198,19 +198,27 @@ struct BuildResult : DriverResult {
 // from the underlying components.
 BuildResult runBuild(const BuildOptions& options);
 
+// An artifact publishArtifacts could not put in place, and why.
+struct PublishFailure {
+    std::filesystem::path path;
+    std::error_code error;
+};
+
 // Copies jobName.pdf (and jobName.synctex.gz when present) from outDir to
 // destDir via a temp file + rename, so readers never observe a half-written
 // PDF. Returns the successfully published paths; no-op when the directories
 // are the same. Publish failures (e.g. read-only destination) are skipped
 // rather than thrown — the build has already succeeded; a missing artifact
-// is reflected by its absence from the returned vector. Never throws.
+// is reflected by its absence from the returned vector, and described in
+// failures when given. Never throws.
 // Nothing is read or written through a link: the PDF is read as a
 // RegularFile and the temp file made as a NewFile, both through guard.
 std::vector<std::filesystem::path> publishArtifacts(
     const std::filesystem::path& outDir,
     const std::filesystem::path& destDir,
     const std::string& jobName,
-    const ReadGuard& guard = { });
+    const ReadGuard& guard = { },
+    std::vector<PublishFailure>* failures = nullptr);
 
 // Classification of the last build's files, read from the engine's -recorder
 // .fls output. Paths are absolute and exclude the TeX distribution roots.

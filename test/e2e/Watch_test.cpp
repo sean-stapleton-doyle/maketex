@@ -186,3 +186,27 @@ TEST_F(WatchTest, editingPreambleInputRebuildsWithPreambleCache)
     auto output = watch->wait();
     EXPECT_TRUE(contains(output.stdoutOutput, "changed: macros.tex")) << output.stdoutOutput;
 }
+
+TEST_F(WatchTest, anInputSavedDuringTheFirstBuildRebuilds)
+{
+    // Nothing is known of chap.tex until the first build ends.
+    auto dir = project("firstbuild");
+    write(dir / "chap.tex", "\\typeout{MARKER-first}\n");
+    write(dir / "main.tex",
+        "\\documentclass{article}\n\\begin{document}\n\\input{chap}Text.\n"
+        "\\newcount\\n\\loop\\advance\\n by 1 \\ifnum\\n<15000000 \\repeat\n\\end{document}\n");
+    auto watch = startWatch(dir);
+
+    auto logHas = [&](const std::string& marker) {
+        std::ifstream log(dir / ".maketex" / "main.log");
+        std::string text((std::istreambuf_iterator<char>(log)), { });
+        return contains(text, marker);
+    };
+    ASSERT_TRUE(eventually([&] { return fs::exists(dir / ".maketex" / "main.log"); }));
+    std::this_thread::sleep_for(300ms); // past \\input{chap}, into the loop
+    write(dir / "chap.tex", "\\typeout{MARKER-second}\n");
+    ASSERT_FALSE(fs::exists(dir / "main.pdf")) << "the build ended too soon to test this";
+
+    EXPECT_TRUE(eventually([&] { return logHas("MARKER-second"); }, 15s))
+        << "the save made during the first build was lost";
+}

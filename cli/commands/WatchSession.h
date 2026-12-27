@@ -52,6 +52,13 @@ std::vector<std::filesystem::path> computeWatchSet(const BuildOptions& build,
     const std::optional<BuildFileSets>& files, const BuildResult& result,
     const std::vector<std::filesystem::path>& extraPaths);
 
+// Adds to baseline, as not existing yet, each file of current it does not
+// know that was written at or after start: found by the build that began
+// then, and saved too late for that build to be sure of having read it.
+void markEditedSince(std::filesystem::file_time_type start,
+    const std::vector<IFileWatcher::Entry>& current,
+    std::vector<IFileWatcher::Entry>& baseline);
+
 IFileWatcher::Exclusion makeWatchExclusion(const BuildOptions& build,
     const std::vector<std::filesystem::path>& publishedArtifacts);
 

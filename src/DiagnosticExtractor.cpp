@@ -134,6 +134,16 @@ namespace {
 
 } // namespace
 
+bool producedNoPages(const RunResult<EngineInvocation>& result)
+{
+    return result.success()
+        && std::ranges::any_of(splitLines(result.stdoutOutput),
+            [](const std::string& line) {
+                return line.starts_with("No pages of output")
+                    || line.starts_with("warning  (pdf backend): no pages of output"); // LuaTeX
+            });
+}
+
 std::vector<Diagnostic> extract(const RunResult<EngineInvocation>& result)
 {
     return extract(result, filesystemResolver());
@@ -154,6 +164,13 @@ std::vector<Diagnostic> extract(
         if (result.success()) {
             diags = extractLatexWarnings(
                 result.stdoutOutput, result.invocation.texFile, resolver);
+            if (producedNoPages(result))
+                diags.push_back(Diagnostic {
+                    .severity = Diagnostic::Severity::Warning,
+                    .message = result.invocation.texFile.filename().string()
+                        + " produced no pages, so there is no PDF",
+                    .category = "no-output",
+                });
         } else {
             // Errors first, then the warnings that may explain them. Box
             // layout does not, and whether a reference or citation is defined

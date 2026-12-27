@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <exception>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <utility>
 
@@ -133,6 +134,21 @@ std::vector<fs::path> computeWatchSet(const BuildOptions& build,
     return watchSet;
 }
 
+void markEditedSince(fs::file_time_type start,
+    const std::vector<IFileWatcher::Entry>& current,
+    std::vector<IFileWatcher::Entry>& baseline)
+{
+    const auto startNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        start.time_since_epoch())
+                             .count();
+    std::set<fs::path> known;
+    for (const auto& entry : baseline)
+        known.insert(entry.path);
+    for (const auto& entry : current)
+        if (entry.exists && entry.mtimeNs >= startNs && !known.contains(entry.path))
+            baseline.push_back({ .path = entry.path });
+}
+
 IFileWatcher::Exclusion makeWatchExclusion(const BuildOptions& build,
     const std::vector<fs::path>& publishedArtifacts)
 {
@@ -222,14 +238,17 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
     // build to converge.
     build.stopToken = stopToken;
 
-    // The document is watched from the start, so an edit made during the very
-    // first build is not lost either.
-    watcher.setWatchSet({ build.texFile });
+    // What the last build read, if there was one, is watched from the start,
+    // so an edit made during the very first build is not lost either.
+    watcher.setWatchSet(
+        computeWatchSet(build, env.scanBuildFiles(build), { }, options.extras.watchExtraPaths),
+        makeWatchExclusion(build, env.publishedArtifactPaths(build)));
 
     while (!stopToken.stop_requested()) {
         // Snapshot before building: a save that lands mid-build must trigger
         // the next build, not be absorbed into the baseline.
         auto preBuild = watcher.captureBaseline();
+        const auto startedAt = fs::file_time_type::clock::now();
         auto start = env.now();
         BuildResult result;
         try {
@@ -262,6 +281,8 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
         // the output directory and the published PDF/SyncTeX.
         watcher.setWatchSet(watchSet,
             makeWatchExclusion(build, env.publishedArtifactPaths(build)));
+
+        markEditedSince(startedAt, watcher.captureBaseline(), preBuild);
 
         callbacks.onResult(std::move(result), duration, watchSet.size());
 

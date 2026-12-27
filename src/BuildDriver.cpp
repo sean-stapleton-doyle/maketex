@@ -7,6 +7,7 @@
 #include "maketex/Launch.h"
 #include "maketex/ToolContext.h"
 #include "maketex/ToolInvocation.h"
+#include "maketex/build/BuildFileSets.h"
 #include "maketex/driver/FileDigests.h"
 #include "maketex/driver/PassAnalysis.h"
 #include "maketex/driver/ToolPass.h"
@@ -17,6 +18,7 @@
 #include "maketex/tools/InputLocator.h"
 
 #include <algorithm>
+#include <array>
 #include <ctime>
 #include <iterator>
 #include <unordered_set>
@@ -279,6 +281,27 @@ std::optional<fs::path> BuildDriver::editedDuringPass(
     return std::nullopt;
 }
 
+std::optional<fs::path> BuildDriver::newSourceSavedSince(
+    fs::file_time_type start, const Stamps& before) const
+{
+    constexpr std::array<std::string_view, 8> kWritten = {
+        ".tex", ".ltx", ".sty", ".cls", ".def", ".cfg", ".tikz", ".pgf"
+    };
+    const auto* latexRule = m_graph.findRule(engineRuleName());
+    if (!latexRule)
+        return std::nullopt;
+    for (const auto* node : latexRule->inputs()) {
+        const auto& path = node->path();
+        if (node->role() != FileRole::Source || before.contains(path)
+            || !std::ranges::contains(kWritten, path.extension().string())
+            || build::isUnderRoot(path, m_inv.outputDir))
+            continue;
+        if (auto stamp = stampOf(path); stamp && stamp->first >= start)
+            return path;
+    }
+    return std::nullopt;
+}
+
 void BuildDriver::persistFileStates()
 {
     std::vector<FileState> states;
@@ -396,6 +419,14 @@ void BuildDriver::finalizeConverged(const RunResult<EngineInvocation>& engineRes
     const std::string& command,
     ConvergenceState& state)
 {
+    // TeX leaves the last run's files alone when it has no pages to write:
+    // none of them belongs to the document as it is now.
+    if (diagnostics::producedNoPages(engineResult)) {
+        for (const char* ext : { ".pdf", ".synctex.gz", ".xdv" }) {
+            std::error_code ec;
+            fs::remove(m_inv.jobFile(ext), ec);
+        }
+    }
     if (m_xelatexXdvSplit && !finalizeXdv(latexRule, command, state))
         return;
 
@@ -432,6 +463,7 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
     // Sources that exist before the pass; a file created during it
     // (epstopdf's figure-eps-converted-to.pdf) is generated, not edited.
     auto sourcesBefore = stampKnownSources();
+    const auto passStart = fs::file_time_type::clock::now();
     EngineInvocation passInv = m_inv;
     passInv.draftMode = (pass == 0 && m_draftFirstPass) || m_xelatexXdvSplit;
     auto engineResult = m_engine.run(passInv, m_processLimits);
@@ -454,6 +486,8 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
         state.result.lastError = std::move(r.error());
         return PassStep::Done;
     }
+    if (!edited)
+        edited = newSourceSavedSince(passStart, sourcesBefore);
     auto after = digests.takeSnapshot();
     if (!after) {
         state.result.lastError = "snapshot failed: " + after.error().message();

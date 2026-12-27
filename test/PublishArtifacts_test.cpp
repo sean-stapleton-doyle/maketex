@@ -105,3 +105,15 @@ TEST_F(PublishArtifactsTest, thePublishedPdfKeepsTheEnginesMode)
     EXPECT_EQ(fs::status(m_dir / "main.pdf").permissions(), mode);
 }
 #endif
+
+TEST_F(PublishArtifactsTest, whatCannotBePublishedIsReported)
+{
+    std::ofstream(m_outDir / "main.pdf") << "new";
+    fs::create_directories(m_dir / "main.pdf" / "in-the-way");
+
+    std::vector<maketex::PublishFailure> failures;
+    EXPECT_TRUE(publishArtifacts(m_outDir, m_dir, "main", { }, &failures).empty());
+    ASSERT_EQ(failures.size(), 1u);
+    EXPECT_EQ(failures[0].path, m_dir / "main.pdf");
+    EXPECT_TRUE(failures[0].error);
+}

@@ -234,6 +234,13 @@ private:
     static std::optional<std::filesystem::path> editedDuringPass(
         const Stamps& before, const FileStateTracker& tracker);
 
+    // The same for a source this pass was the first to reveal, for which
+    // there is no stamp to compare: one written since the pass started. Only
+    // files people write count, by extension: a figure converted during the
+    // pass (figure-eps-converted-to.pdf) is new as well, and no edit.
+    std::optional<std::filesystem::path> newSourceSavedSince(
+        std::filesystem::file_time_type start, const Stamps& before) const;
+
     // Forwards event to m_observer when one is set.
     void notify(const BuildEvent& event) const;
     std::int64_t nowEpoch() const;
