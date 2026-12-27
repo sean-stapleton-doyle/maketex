@@ -1,6 +1,7 @@
 #include "maketex/ToolFactory.h"
 #include "maketex/tools/BiberTool.h"
 #include "maketex/tools/HashTriggeredTool.h"
+#include "maketex/tools/InputLocator.h"
 
 #include "maketex/EngineInvocation.h"
 #include "maketex/ReadGuard.h"
@@ -168,4 +169,41 @@ TEST_F(BiberToolTest, aBcfLinkedOutOfTheProjectNamesNoInputs)
     EXPECT_EQ(inputs(maketex::ReadGuard({ m_dir / "paper" })), 1u);
     // The control: unconfined, refs.bib is tracked too.
     EXPECT_EQ(inputs({ }), 2u);
+}
+
+TEST_F(BiberToolTest, inputsTrackEachFileAPatternNames)
+{
+    fs::create_directories(m_dir / "paper" / "bib");
+    auto a = writeFile("paper/bib/a.bib", "@book{a}\n");
+    auto b = writeFile("paper/bib/b.bib", "@book{b}\n");
+    writeFile("paper/bib/notes.txt", "x");
+    writeFile("paper/.maketex/main.bcf",
+        "<bcf:datasource type=\"file\" datatype=\"bibtex\" glob=\"true\">bib/*.bib</bcf:datasource>\n");
+    ToolContext ctx(
+        m_inv,
+        [] { return LogRecord { }; },
+        [] { return AuxRecord { }; },
+        [] { return FlsRecord { }; });
+
+    auto inputs = m_tool.inputs(ctx);
+    ASSERT_EQ(inputs.size(), 3u);
+    EXPECT_EQ(inputs[1].path, a);
+    EXPECT_EQ(inputs[2].path, b);
+}
+
+TEST_F(BiberToolTest, globFilesMatchesAsAShellDoes)
+{
+    fs::create_directories(m_dir / "x1");
+    fs::create_directories(m_dir / "x2");
+    auto one = writeFile("x1/a+b.bib", "");
+    auto two = writeFile("x2/c.bib", "");
+    writeFile("x2/.hidden.bib", "");
+    using Paths = std::vector<fs::path>;
+
+    EXPECT_EQ(maketex::globFiles("x?/*.bib", m_dir), (Paths { one, two }));
+    EXPECT_EQ(maketex::globFiles("x[!1]/*.bib", m_dir), (Paths { two }));
+    EXPECT_EQ(maketex::globFiles("x{1/a+*,2/c}.bib", m_dir), (Paths { one, two }));
+    EXPECT_EQ(maketex::globFiles((m_dir / "x1" / "*").string(), "elsewhere"), (Paths { one }));
+    EXPECT_TRUE(maketex::globFiles("x[z-a]/*", m_dir).empty());
+    EXPECT_TRUE(maketex::globFiles("none/*.bib", m_dir).empty());
 }

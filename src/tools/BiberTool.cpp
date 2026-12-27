@@ -40,6 +40,10 @@ std::vector<ToolInput> BiberTool::inputs(const ToolContext& ctx) const
         for (const auto& name : rec->dataSources)
             if (auto bib = locateToolInput(name, ".bib", inv, "bib", ctx.runner()))
                 inputs.push_back({ .path = *bib });
+        // Biber expands these itself, from the directory it runs in.
+        for (const auto& pattern : rec->globSources)
+            for (auto& bib : globFiles(pattern, inv.texFile.parent_path()))
+                inputs.push_back({ .path = std::move(bib) });
     }
     return inputs;
 }

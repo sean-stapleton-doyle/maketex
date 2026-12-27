@@ -123,3 +123,23 @@ TEST(PackageHints, inkscapeGetsNonTexHint)
     EXPECT_NE(installHint("inkscape", TexDistribution::TexLive, kNoLookup).find("Inkscape"),
         std::string::npos);
 }
+
+// As tlmgr printed it for IEEEtran.bst and array.sty: the first package
+// listed holds only a copy that TeX never reads.
+TEST(PackageHints, searchSkipsCopiesTexNeverReads)
+{
+    using maketex::cli::packageFromSearch;
+    EXPECT_EQ(packageFromSearch("tlmgr: package repository https://example.org/tlnet (verified)\n"
+                                "confproc:\n"
+                                "\ttexmf-dist/doc/latex/confproc/example/IEEEtran.bst\n"
+                                "ieeetran:\n"
+                                "\ttexmf-dist/bibtex/bst/ieeetran/IEEEtran.bst\n"),
+        "ieeetran");
+    EXPECT_EQ(packageFromSearch("latex-tools-dev:\r\n\ttexmf-dist/tex/latex-dev/tools/array.sty\r\n"
+                                "tools:\r\n\ttexmf-dist/tex/latex/tools/array.sty\r\n"),
+        "tools");
+    EXPECT_EQ(packageFromSearch("a:\n\ttexmf-dist/doc/latex/a/x.sty\n"), std::nullopt);
+    EXPECT_EQ(packageFromSearch("tlmgr: package repository https://example.org\n"), std::nullopt);
+    EXPECT_EQ(packageFromSearch("bare:\n"), "bare");
+    EXPECT_EQ(packageFromSearch("bare:\nother:\n\ttexmf-dist/tex/latex/other/x.sty\n"), "bare");
+}

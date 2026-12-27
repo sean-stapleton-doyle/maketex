@@ -42,3 +42,14 @@ TEST_F(BcfParserTest, missingFileIsAnError)
 {
     EXPECT_FALSE(BcfParser { }.parse(m_dir / "absent.bcf").has_value());
 }
+
+TEST_F(BcfParserTest, patternsAreKeptApart)
+{
+    auto bcf = writeFile("main.bcf",
+        "<bcf:datasource type=\"file\" datatype=\"bibtex\" glob=\"true\">bib/*.bib</bcf:datasource>\n"
+        "<bcf:datasource type=\"file\" datatype=\"bibtex\" glob=\"false\">refs.bib</bcf:datasource>\n");
+    auto rec = BcfParser { }.parse(bcf);
+    ASSERT_TRUE(rec.has_value());
+    EXPECT_EQ(rec->globSources, (std::vector<std::string> { "bib/*.bib" }));
+    EXPECT_EQ(rec->dataSources, (std::vector<std::string> { "refs.bib" }));
+}

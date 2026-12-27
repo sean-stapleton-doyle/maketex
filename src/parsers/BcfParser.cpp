@@ -29,7 +29,7 @@ std::expected<BcfRecord, std::error_code> BcfParser::parse(
             return;
         auto name = line.substr(tagEnd + 1, close - tagEnd - 1);
         if (!name.empty())
-            rec.dataSources.emplace_back(name);
+            (tag.contains("glob=\"true\"") ? rec.globSources : rec.dataSources).emplace_back(name);
     });
     if (!r)
         return std::unexpected(r.error());

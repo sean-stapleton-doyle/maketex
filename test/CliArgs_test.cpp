@@ -225,3 +225,14 @@ TEST(NormalizeArgv, optionValuesAreNotSubcommands)
     // A flag without a value still lets the subcommand through.
     EXPECT_EQ(normalizeArgv(args({ "-o", "out", "--plain", "watch" }))[0], "watch");
 }
+
+TEST(ParseCliArgs, engineOptTakesOneValueAndLeavesTheDocument)
+{
+    for (const auto& line : { args({ "build", "--engine-opt=-file-line-error", "a.tex" }),
+             args({ "build", "--engine-opt", "-file-line-error", "a.tex" }) }) {
+        auto result = parseCliArgs(line);
+        ASSERT_TRUE(result.args.has_value());
+        EXPECT_EQ(result.args->texFile, "a.tex");
+        EXPECT_EQ(result.args->engineOptions, (std::vector<std::string> { "-file-line-error" }));
+    }
+}

@@ -431,7 +431,11 @@ std::expected<Config, std::string> loadConfig(const fs::path& path)
             std::format("cannot read config file: {}", path.string()));
     std::ostringstream contents;
     contents << file.rdbuf();
-    return parseConfig(contents.view(), path);
+    // Paths in the file are relative to it, and the engine does not run in
+    // this directory: a relative --config must not leave them relative.
+    std::error_code ec;
+    const auto absolute = fs::absolute(path, ec);
+    return parseConfig(contents.view(), ec ? path : absolute);
 }
 
 } // namespace maketex::cli
