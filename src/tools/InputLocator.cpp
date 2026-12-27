@@ -16,30 +16,36 @@ namespace fs = std::filesystem;
 namespace {
 
     // The patterns "a{b,c}d" stands for: "abd" and "acd". Braces nest.
-    void expandBraces(const std::string& pattern, std::vector<std::string>& out)
+    std::vector<std::string> expandBraces(std::string pattern)
     {
-        const auto open = pattern.find('{');
-        int depth = 0;
-        std::vector<std::size_t> cuts { open }; // the {, each comma, the }
-        for (auto i = open; i < pattern.size(); ++i) {
-            if (pattern[i] == '{')
-                ++depth;
-            else if (pattern[i] == ',' && depth == 1)
-                cuts.push_back(i);
-            else if (pattern[i] == '}' && --depth == 0) {
-                cuts.push_back(i);
-                break;
+        std::vector<std::string> done;
+        std::vector<std::string> pending { std::move(pattern) };
+        while (!pending.empty()) {
+            const std::string current = std::move(pending.back());
+            pending.pop_back();
+            const auto open = current.find('{');
+            int depth = 0;
+            std::vector<std::size_t> cuts { open }; // the {, each comma, the }
+            for (auto i = open; i < current.size(); ++i) {
+                if (current[i] == '{')
+                    ++depth;
+                else if (current[i] == ',' && depth == 1)
+                    cuts.push_back(i);
+                else if (current[i] == '}' && --depth == 0) {
+                    cuts.push_back(i);
+                    break;
+                }
             }
+            if (open == std::string::npos || depth != 0) {
+                done.push_back(current);
+                continue;
+            }
+            for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
+                pending.push_back(current.substr(0, open)
+                    + current.substr(cuts[i] + 1, cuts[i + 1] - cuts[i] - 1)
+                    + current.substr(cuts.back() + 1));
         }
-        if (open == std::string::npos || depth != 0) {
-            out.push_back(pattern);
-            return;
-        }
-        for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
-            expandBraces(pattern.substr(0, open)
-                    + pattern.substr(cuts[i] + 1, cuts[i + 1] - cuts[i] - 1)
-                    + pattern.substr(cuts.back() + 1),
-                out);
+        return done;
     }
 
     // One path component of a pattern, as a regular expression.
@@ -68,29 +74,27 @@ namespace {
         return std::regex(expression);
     }
 
-    void globBeneath(const fs::path& base, fs::path::const_iterator at,
-        const fs::path::const_iterator& end, std::set<fs::path>& found)
+    // What component names in each of dirs.
+    std::vector<fs::path> matchesIn(const std::vector<fs::path>& dirs, const std::string& component)
     {
-        std::error_code ec;
-        if (at == end) {
-            if (fs::is_regular_file(base, ec))
-                found.insert(base);
-            return;
-        }
-        const std::string component = at->string();
-        ++at;
+        std::vector<fs::path> matches;
         if (component.find_first_of("*?[") == std::string::npos) {
-            globBeneath(base / component, at, end, found);
-            return;
+            for (const auto& dir : dirs)
+                matches.push_back(dir / component);
+            return matches;
         }
         const auto wanted = componentRegex(component);
-        for (fs::directory_iterator it(base, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-            const auto name = it->path().filename().string();
-            if (name.starts_with('.') && !component.starts_with('.'))
-                continue;
-            if (std::regex_match(name, wanted))
-                globBeneath(it->path(), at, end, found);
+        for (const auto& dir : dirs) {
+            std::error_code ec;
+            for (fs::directory_iterator it(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+                const auto name = it->path().filename().string();
+                if (name.starts_with('.') && !component.starts_with('.'))
+                    continue;
+                if (std::regex_match(name, wanted))
+                    matches.push_back(it->path());
+            }
         }
+        return matches;
     }
 
 } // namespace
@@ -172,17 +176,21 @@ std::optional<fs::path> locateToolInput(std::string_view name,
 
 std::vector<fs::path> globFiles(std::string_view pattern, const fs::path& dir)
 {
-    std::vector<std::string> patterns;
-    expandBraces(std::string(pattern), patterns);
     std::set<fs::path> found;
-    for (const auto& each : patterns) {
+    for (const auto& each : expandBraces(std::string(pattern))) {
         const fs::path path { each };
-        const fs::path relative = path.relative_path();
+        std::vector<fs::path> matches { path.is_absolute() ? path.root_path() : dir };
         try {
-            globBeneath(path.is_absolute() ? path.root_path() : dir,
-                relative.begin(), relative.end(), found);
+            const fs::path relative = path.relative_path();
+            for (const auto& component : relative)
+                matches = matchesIn(matches, component.string());
         } catch (const std::regex_error&) {
             continue; // a [set] that is none, such as [z-a]: matches nothing
+        }
+        for (const auto& match : matches) {
+            std::error_code ec;
+            if (fs::is_regular_file(match, ec))
+                found.insert(match);
         }
     }
     return { found.begin(), found.end() };

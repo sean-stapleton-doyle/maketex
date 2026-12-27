@@ -611,7 +611,10 @@ TEST_F(ToolPassTest, aToolThatCannotStartInAParallelWaveThrowsToTheCaller)
     ProcessRunner runner = [](const ProcessLaunchSpec&) -> ProcessResult {
         throw std::system_error(std::make_error_code(std::errc::permission_denied), "spawn");
     };
-    ToolPass pass({ db, digests, runner, WaitLimits { }, { }, { } }, inv);
+    // ToolPass keeps references to these.
+    WaitLimits limits;
+    BuildObserver observer;
+    ToolPass pass({ db, digests, runner, limits, observer, { } }, inv);
 
     EXPECT_THROW(pass.run(tools, ctx), std::system_error);
 }
