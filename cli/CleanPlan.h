@@ -9,6 +9,14 @@
 
 namespace maketex::cli {
 
+// Whose directory the outputs are in, which decides what else in it is
+// maketex's to delete.
+enum class OutputDirKind {
+    Default, // .maketex/, made by maketex: its .gitignore goes too
+    Custom, // -o <dir>: only the build's own files
+    Sources, // -o .: files that may be written by hand are left as well
+};
+
 struct CleanPlan {
     // Existing files (and the pythontex directory) to delete, sorted.
     std::vector<std::filesystem::path> remove;
@@ -34,7 +42,7 @@ CleanPlan computeCleanPlan(const std::optional<BuildFileSets>& fileSets,
     bool all,
     const std::vector<std::string>& extraExtensions,
     const std::vector<std::filesystem::path>& publishedArtifacts = { },
-    bool userDirectory = false);
+    OutputDirKind outputDirKind = OutputDirKind::Custom);
 
 // Merges `extra` into `target`, preserving order and dropping duplicate
 // removal paths (e.g. when sweeping a legacy pre-.maketex layout).
@@ -42,7 +50,8 @@ void mergePlans(CleanPlan& target, const CleanPlan& extra);
 
 // When `dbPath` is scheduled for removal but other jobs still have state in
 // it, removes `dbPath` from `plan.remove` and returns true (the caller should
-// forget `jobName` in place instead of deleting the database).
+// forget `jobName` in place instead of deleting the database). The
+// .gitignore beside it stays too: it still covers those jobs' files.
 bool preserveSharedDatabase(CleanPlan& plan,
     const std::filesystem::path& dbPath,
     const std::string& jobName,

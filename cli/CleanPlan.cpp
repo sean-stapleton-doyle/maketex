@@ -39,12 +39,12 @@ CleanPlan computeCleanPlan(const std::optional<BuildFileSets>& fileSets,
     bool all,
     const std::vector<std::string>& extraExtensions,
     const std::vector<fs::path>& publishedArtifacts,
-    bool userDirectory)
+    OutputDirKind outputDirKind)
 {
     std::set<fs::path> candidates;
 
     for (std::string_view ext : kCleanExtensions) {
-        if (userDirectory && std::ranges::contains(kSometimesAuthoredExtensions, ext))
+        if (outputDirKind == OutputDirKind::Sources && std::ranges::contains(kSometimesAuthoredExtensions, ext))
             continue;
         candidates.insert(outputDir / (jobName + std::string(ext)));
     }
@@ -55,7 +55,7 @@ CleanPlan computeCleanPlan(const std::optional<BuildFileSets>& fileSets,
     candidates.insert(outputDir / (jobName + "-preamble.fmt"));
     candidates.insert(outputDir / (jobName + "-preamble.fls"));
     candidates.insert(outputDir / (jobName + "-preamble.log"));
-    candidates.insert(outputDir / ("." + jobName + "-preamble.tex"));
+    candidates.insert(outputDir / ("maketex-" + jobName + "-preamble.tex"));
 
     // Published artifacts live outside outputDir by design; track their
     // canonical forms so the outside-outputDir safety check can wave
@@ -69,7 +69,7 @@ CleanPlan computeCleanPlan(const std::optional<BuildFileSets>& fileSets,
             candidates.insert(outputDir / (jobName + std::string(ext)));
         candidates.insert(outputDir / ".maketex.db");
         candidates.insert(outputDir / ("." + jobName + ".lock"));
-        if (!userDirectory)
+        if (outputDirKind == OutputDirKind::Default)
             candidates.insert(outputDir / ".gitignore"); // written by maketex
         for (const auto& p : publishedArtifacts)
             candidates.insert(p);
@@ -134,6 +134,7 @@ bool preserveSharedDatabase(CleanPlan& plan, const fs::path& dbPath,
     if (!hasOtherJobs)
         return false;
     plan.remove.erase(it);
+    std::erase(plan.remove, dbPath.parent_path() / ".gitignore");
     return true;
 }
 

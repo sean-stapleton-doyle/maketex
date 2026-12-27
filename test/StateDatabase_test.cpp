@@ -275,3 +275,38 @@ TEST(StateDatabaseTest, jobMetaIsScopedPerJobAndClearedByForgetJob)
     EXPECT_FALSE(db.getJobMeta("paper", "detected_engine").has_value());
     EXPECT_EQ(db.getJobMeta("slides", "detected_engine"), "xelatex");
 }
+
+class StateDatabaseFileTest : public maketex::test_utils::TempDirFixture {
+protected:
+    const char* dirName() const override { return "maketex_statedb_file_test"; }
+};
+
+TEST_F(StateDatabaseFileTest, recordedJobsLeavesAnOlderVersionsStateAlone)
+{
+    const auto path = m_dir / "state.db";
+    {
+        SQLite::Database db(path.string(), SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);"
+                "INSERT INTO meta VALUES ('schema_version', '1'), ('fingerprint:a', 'x'), ('fingerprint:b', 'y');");
+    }
+    EXPECT_EQ(maketex::recordedJobs(path), (std::vector<std::string> { "a", "b" }));
+
+    SQLite::Database db(path.string());
+    EXPECT_EQ(db.execAndGet("SELECT count(*) FROM meta").getInt(), 3);
+    EXPECT_FALSE(db.tableExists("rules"));
+}
+
+TEST_F(StateDatabaseFileTest, damagedIsToldFromMissing)
+{
+    auto damaged = [](const std::filesystem::path& path) {
+        try {
+            maketex::recordedJobs(path);
+        } catch (const SQLite::Exception& e) {
+            return maketex::isDamagedDatabase(e);
+        }
+        ADD_FAILURE() << "read " << path;
+        return false;
+    };
+    EXPECT_TRUE(damaged(writeFile("garbage.db", std::string(200, 'g'))));
+    EXPECT_FALSE(damaged(m_dir / "none.db"));
+}
