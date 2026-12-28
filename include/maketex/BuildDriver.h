@@ -209,6 +209,10 @@ private:
         const std::string& command,
         ConvergenceState& state);
 
+    // Runs the engine; again without the precompiled preamble if the engine
+    // refuses to load that.
+    RunResult<EngineInvocation> runEngine(EngineInvocation inv);
+
     void recordToolFailure(DriverResult& result, driver::ToolPassOutcome& outcome) const;
 
     // Fails the build over a file maketex could not read.

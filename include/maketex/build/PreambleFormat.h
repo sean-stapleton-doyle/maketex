@@ -28,7 +28,10 @@ std::optional<std::string> extractDumpablePreamble(const std::filesystem::path& 
 std::string hexDigest(const Hash& h);
 
 // Builds the deterministic key material hashed to validate a cached .fmt file.
+// programStamp tells one installed version of program from another: TeX
+// refuses a format that another build of it dumped.
 std::string preambleCacheMaterial(std::string_view program,
+    std::string_view programStamp,
     bool shellEscape,
     std::span<const std::string> extraOptions,
     std::span<const std::pair<std::string, std::string>> extraEnv,
@@ -45,7 +48,9 @@ std::vector<std::string> formatDumpArgs(std::string_view bin,
 
 // Builds (or reuses) `<outDir>/<job>-preamble.fmt` for pdflatex. Returns the
 // format name ("<job>-preamble") on success, or empty to fall back to a
-// normal compilation. When systemRoots is nullopt, uses
+// normal compilation. A preamble that TeX could not dump is not tried again
+// until it, a file it reads or TeX changes, or options.forceRebuild is set.
+// When systemRoots is nullopt, uses
 // options.texSystemRoots, else queries texSystemRoots().
 std::string preparePreambleFormat(const BuildOptions& options,
     const EngineArguments& engineArguments,

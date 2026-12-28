@@ -15,6 +15,10 @@ class ISourceResolver;
 // PDF an earlier run made untouched.
 bool producedNoPages(const RunResult<EngineInvocation>& result);
 
+// Whether the engine stopped because it could not load its precompiled
+// format: missing, damaged, or dumped by another version of TeX.
+bool rejectedFormat(const RunResult<EngineInvocation>& result);
+
 // Extracts structured Diagnostics from the captured stdout of an engine or
 // tool invocation. Dispatches on result.kind to the appropriate parser.
 //

@@ -537,3 +537,36 @@ TEST_F(CliTest, aChapterUsesTheConfigOfItsRoot)
     ASSERT_EQ(r.exitCode, 0) << r.err;
     EXPECT_TRUE(fs::exists(dir / "main" / "other.pdf"));
 }
+
+TEST_F(CliTest, aStaleOrDamagedPreambleFormatDoesNotBreakTheBuild)
+{
+    auto dir = project("stalefmt");
+    auto doc = [](const std::string& body) {
+        return "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}\n";
+    };
+    write(dir / "main.tex", doc("One."));
+    ASSERT_EQ(m_cli->run({ "--preamble-cache" }, dir).exitCode, 0);
+    const fs::path fmt = dir / ".maketex" / "main-preamble.fmt";
+    ASSERT_TRUE(fs::exists(fmt));
+
+    write(fmt, "dumped by some other TeX");
+    write(dir / "main.tex", doc("Two."));
+    auto r = m_cli->run({ "--preamble-cache" }, dir);
+    EXPECT_EQ(r.exitCode, 0) << r.out << r.err;
+    EXPECT_FALSE(fs::exists(fmt)) << "the next build would load it again";
+
+    write(dir / "main.tex", doc("Three."));
+    EXPECT_EQ(m_cli->run({ "--preamble-cache" }, dir).exitCode, 0);
+    EXPECT_GT(fs::file_size(fmt), 1000u) << "dumped afresh";
+}
+
+TEST_F(CliTest, sourceLinesCannotSendTerminalCodes)
+{
+    auto dir = project("escapedsource");
+    write(dir / "main.tex",
+        "\\documentclass{article}\n\\begin{document}\n\\undefinedthing % \x1b[2J\n\\end{document}\n");
+    auto r = m_cli->run({ "--plain" }, dir);
+    EXPECT_EQ(r.exitCode, 1);
+    EXPECT_TRUE(contains(r.err, "\\undefinedthing % \\x1b[2J")) << r.err;
+    EXPECT_FALSE(contains(r.err, "\x1b")) << r.err;
+}
