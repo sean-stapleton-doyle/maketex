@@ -14,6 +14,7 @@
 #include <format>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace maketex::cli {
 
@@ -24,47 +25,6 @@ namespace {
         { "build", "watch", "clean", "doctor", "update", "version", "help" });
 
 } // namespace
-
-std::vector<std::string> normalizeArgv(std::vector<std::string> args)
-{
-    if (args.empty())
-        return { "build" }; // the document is found in cwd or the config
-
-    auto isSubcommand = [](std::string_view arg) {
-        return arg != "help" && std::ranges::contains(kCommands, arg);
-    };
-
-    const std::string& first = args.front();
-    if (first == "help")
-        return { "--help" };
-    if (isSubcommand(first) || first == "--help" || first == "-h" || first == "--version")
-        return args;
-    // Flags before the subcommand (`maketex --plain watch`): move it to the
-    // front. Only the first positional word counts — any later word is the
-    // document, so `maketex paper watch` stays a build of paper — and an
-    // option's value is not a positional word (`-o build` names a
-    // directory, not the build command).
-    static constexpr std::string_view kTakesValue[] = { "-o", "--output-dir", "--jobname",
-        "--engine", "--engine-program", "--engine-opt", "--tools", "--max-passes", "--timeout",
-        "--format", "--config", "--interval-ms", "--install-to" };
-    auto firstNonFlag = args.end();
-    for (auto it = args.begin(); it != args.end(); ++it) {
-        if (!it->starts_with('-')) {
-            firstNonFlag = it;
-            break;
-        }
-        if (std::ranges::find(kTakesValue, *it) != std::ranges::end(kTakesValue) && it + 1 != args.end())
-            ++it; // skip the value
-    }
-    if (firstNonFlag != args.end() && isSubcommand(*firstNonFlag)) {
-        auto sub = std::move(*firstNonFlag);
-        args.erase(firstNonFlag);
-        args.insert(args.begin(), std::move(sub));
-        return args;
-    }
-    args.insert(args.begin(), "build");
-    return args;
-}
 
 std::optional<std::string> mistypedCommand(const std::string& word)
 {
@@ -301,7 +261,96 @@ namespace {
         return problem;
     }
 
+    // Adds the commands with their options, which parsing stores in out.
+    void defineCommands(CLI::App& app, CliArgs& out)
+    {
+        auto* build = app.add_subcommand("build", "Compile the document once (default)");
+        addBuildOptions(*build, out);
+        addCommonOptions(*build, out);
+        // Build-only: watch is interactive, so machine formats make no sense there.
+        build->add_option("--format", out.format,
+            "Report format: human (default), json, or github");
+
+        auto* watch = app.add_subcommand("watch", "Rebuild whenever a source file changes");
+        addBuildOptions(*watch, out);
+        addCommonOptions(*watch, out);
+        watch->add_option("--interval-ms", out.intervalMs, "File polling interval")
+            ->check(wholeNumber());
+        watch->add_flag("--no-tui", out.noTui,
+            "Per-build reports on stdout instead of the full-screen interface");
+
+        auto* clean = app.add_subcommand("clean", "Remove generated files");
+        clean->add_option("file", out.texFile, "Root .tex file whose outputs to clean");
+        clean->add_option("--jobname", out.jobName,
+            "Job name whose outputs to clean (if built with --jobname)");
+        clean->add_option("-o,--output-dir", out.outputDir,
+            "Directory the outputs were built into");
+        addCommonOptions(*clean, out);
+        clean->add_flag("--all", out.cleanAll,
+            "Also remove the PDF, SyncTeX data, and the state database");
+        clean->add_flag("-n,--dry-run", out.dryRun,
+            "Print what would be removed without deleting anything");
+
+        auto* doctor = app.add_subcommand("doctor",
+            "Check that the engines, tools, and packages a build needs are installed");
+        doctor->add_option("file", out.texFile, "Document whose requirements to check too");
+        addCommonOptions(*doctor, out);
+        addInstallMissing(*doctor, out);
+
+        auto* update = app.add_subcommand("update",
+            "Replace this maketex with the latest GitHub release");
+        update->add_flag("--check", out.updateCheck,
+            "Only report whether a newer release exists");
+        update->add_flag("--force", out.updateForce,
+            "Reinstall the latest release even when already up to date");
+
+        app.add_subcommand("version",
+            "Print the maketex version and the platform it was built for");
+    }
+
 } // namespace
+
+std::vector<std::string> normalizeArgv(std::vector<std::string> args)
+{
+    if (args.empty())
+        return { "build" }; // the document is found in cwd or the config
+
+    auto isSubcommand = [](std::string_view arg) {
+        return arg != "help" && std::ranges::contains(kCommands, arg);
+    };
+
+    const std::string& first = args.front();
+    if (first == "help")
+        return { "--help" };
+    if (isSubcommand(first) || first == "--help" || first == "-h" || first == "--version")
+        return args;
+    // Flags before the subcommand (`maketex --plain watch`): move it to the
+    // front. Only the first positional word counts — any later word is the
+    // document, so `maketex paper watch` stays a build of paper — and an
+    // option's value is not a positional word (`-o build` names a
+    // directory, not the build command).
+    CLI::App app;
+    CliArgs unused;
+    defineCommands(app, unused);
+    const auto commands = app.get_subcommands({ });
+    auto firstNonFlag = args.end();
+    for (auto it = args.begin(); it != args.end(); ++it) {
+        if (!it->starts_with('-')) {
+            firstNonFlag = it;
+            break;
+        }
+        if (it + 1 != args.end() && std::ranges::any_of(commands, [&](const CLI::App* sub) { return valueFollows(*sub, *it); }))
+            ++it; // skip the value
+    }
+    if (firstNonFlag != args.end() && isSubcommand(*firstNonFlag)) {
+        auto sub = std::move(*firstNonFlag);
+        args.erase(firstNonFlag);
+        args.insert(args.begin(), std::move(sub));
+        return args;
+    }
+    args.insert(args.begin(), "build");
+    return args;
+}
 
 ParseResult parseCliArgs(const std::vector<std::string>& args)
 {
@@ -311,48 +360,7 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
 
     CliArgs out;
 
-    auto* build = app.add_subcommand("build", "Compile the document once (default)");
-    addBuildOptions(*build, out);
-    addCommonOptions(*build, out);
-    // Build-only: watch is interactive, so machine formats make no sense there.
-    build->add_option("--format", out.format,
-        "Report format: human (default), json, or github");
-
-    auto* watch = app.add_subcommand("watch", "Rebuild whenever a source file changes");
-    addBuildOptions(*watch, out);
-    addCommonOptions(*watch, out);
-    watch->add_option("--interval-ms", out.intervalMs, "File polling interval")
-        ->check(wholeNumber());
-    watch->add_flag("--no-tui", out.noTui,
-        "Per-build reports on stdout instead of the full-screen interface");
-
-    auto* clean = app.add_subcommand("clean", "Remove generated files");
-    clean->add_option("file", out.texFile, "Root .tex file whose outputs to clean");
-    clean->add_option("--jobname", out.jobName,
-        "Job name whose outputs to clean (if built with --jobname)");
-    clean->add_option("-o,--output-dir", out.outputDir,
-        "Directory the outputs were built into");
-    addCommonOptions(*clean, out);
-    clean->add_flag("--all", out.cleanAll,
-        "Also remove the PDF, SyncTeX data, and the state database");
-    clean->add_flag("-n,--dry-run", out.dryRun,
-        "Print what would be removed without deleting anything");
-
-    auto* doctor = app.add_subcommand("doctor",
-        "Check that the engines, tools, and packages a build needs are installed");
-    doctor->add_option("file", out.texFile, "Document whose requirements to check too");
-    addCommonOptions(*doctor, out);
-    addInstallMissing(*doctor, out);
-
-    auto* update = app.add_subcommand("update",
-        "Replace this maketex with the latest GitHub release");
-    update->add_flag("--check", out.updateCheck,
-        "Only report whether a newer release exists");
-    update->add_flag("--force", out.updateForce,
-        "Reinstall the latest release even when already up to date");
-
-    auto* version = app.add_subcommand("version",
-        "Print the maketex version and the platform it was built for");
+    defineCommands(app, out);
 
     if (auto problem = usageProblem(app, args))
         return { .args = std::nullopt, .exitCode = kExitUsage, .error = std::move(*problem) };
@@ -369,18 +377,13 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
         return { .args = std::nullopt, .exitCode = kExitUsage, .error = std::format("{}\n  hint: `maketex {}--help` lists the options", e.what(), app.get_subcommands().empty() ? std::string { } : app.get_subcommands().front()->get_name() + " ") };
     }
 
-    if (app.got_subcommand(watch))
-        out.command = Command::Watch;
-    else if (app.got_subcommand(clean))
-        out.command = Command::Clean;
-    else if (app.got_subcommand(doctor))
-        out.command = Command::Doctor;
-    else if (app.got_subcommand(update))
-        out.command = Command::Update;
-    else if (app.got_subcommand(version))
-        out.command = Command::Version;
-    else
-        out.command = Command::Build;
+    static constexpr std::pair<const char*, Command> kNames[] = {
+        { "build", Command::Build }, { "watch", Command::Watch }, { "clean", Command::Clean },
+        { "doctor", Command::Doctor }, { "update", Command::Update }, { "version", Command::Version }
+    };
+    for (const auto& [name, command] : kNames)
+        if (app.got_subcommand(name))
+            out.command = command;
 
     return { .args = std::move(out) };
 }

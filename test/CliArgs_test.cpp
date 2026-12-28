@@ -226,6 +226,7 @@ TEST(NormalizeArgv, optionValuesAreNotSubcommands)
     EXPECT_EQ(normalizeArgv(args({ "--engine-program", "watch", "doc.tex" }))[0], "build");
     // A flag without a value still lets the subcommand through.
     EXPECT_EQ(normalizeArgv(args({ "-o", "out", "--plain", "watch" }))[0], "watch");
+    EXPECT_EQ(normalizeArgv(args({ "-vo", "build", "doc.tex" })), args({ "build", "-vo", "build", "doc.tex" }));
 }
 
 TEST(ParseCliArgs, engineOptTakesOneValueAndLeavesTheDocument)

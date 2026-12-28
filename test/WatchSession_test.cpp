@@ -415,6 +415,7 @@ TEST(WatchSessionTest, runWatchLoopHandlesStickyEngineRetryExceptionsAndInstallM
     EXPECT_TRUE(seenResults[0].success);
     EXPECT_FALSE(seenResults[1].success);
     EXPECT_EQ(seenResults[1].lastError, "database busy");
+    EXPECT_EQ(seenResults[1].failureKind, maketex::FailureKind::Environment);
     EXPECT_TRUE(seenResults[2].success);
 
     // Build 2 and Build 3 must inherit the sticky retried engine.

@@ -213,6 +213,7 @@ add_library(maketex STATIC
     src/parsers/AuxParser.cpp
     src/parsers/BcfParser.cpp
     src/parsers/IndexDeclarations.cpp
+    src/parsers/TexArguments.cpp
     src/parsers/TexSource.cpp
     src/graph/FileNode.cpp
     src/graph/RuleNode.cpp
@@ -222,7 +223,9 @@ add_library(maketex STATIC
     src/driver/ToolPass.cpp
     src/driver/ToolWaves.cpp
     src/BuildDriver.cpp
+    src/DriverResult.cpp
     src/engines/EngineFactory.cpp
+    src/build/BuildContext.cpp
     src/build/Environment.cpp
     src/build/JobName.cpp
     src/build/TexSystemRoots.cpp
@@ -242,6 +245,8 @@ add_library(maketex STATIC
 add_library(maketex::maketex ALIAS maketex)
 
 target_include_directories(maketex PUBLIC include)
+# The headers use std::expected: a project that asks for less gets C++23.
+target_compile_features(maketex PUBLIC cxx_std_23)
 
 target_link_libraries(maketex PUBLIC
     BLAKE3::blake3

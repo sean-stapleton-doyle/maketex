@@ -1,5 +1,6 @@
 #pragma once
 
+#include "maketex/DriverResult.h"
 #include "maketex/RunResult.h"
 #include "maketex/StateDatabase.h"
 #include "maketex/graph/FileNode.h"
@@ -38,6 +39,18 @@ template <typename Inv>
 std::string failureMessage(std::string_view what, const RunResult<Inv>& r)
 {
     return formatRunFailure(what, r.program, r.exitCode, r.notFound, r.timedOut, r.cancelled, r.termSignal);
+}
+
+// What kind of failure a failed run is: otherwise, unless the program is
+// missing or was cut short.
+template <typename Inv>
+FailureKind failureKindOf(const RunResult<Inv>& r, FailureKind otherwise)
+{
+    if (r.notFound)
+        return FailureKind::MissingProgram;
+    if (r.cancelled)
+        return FailureKind::Cancelled;
+    return r.timedOut ? FailureKind::TimedOut : otherwise;
 }
 
 // The first engine read-back file (role Generated) that existed before the pass

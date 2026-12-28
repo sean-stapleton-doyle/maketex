@@ -5,6 +5,7 @@
 #include "maketex/Build.h"
 #include "maketex/ToolFactory.h"
 #include "maketex/engines/EngineFactory.h"
+#include "maketex/tools/ToolRecipe.h"
 
 #include <expected>
 #include <filesystem>
@@ -26,7 +27,7 @@ struct Config {
     std::optional<std::string> engineProgram;
     std::vector<std::string> engineOptions;
     std::optional<std::vector<ToolKind>> tools;
-    std::vector<HashTriggeredTool::Recipe> customTools;
+    std::vector<ToolRecipe> customTools;
     std::optional<std::filesystem::path> outputDir;
     std::optional<bool> shellEscape;
     std::optional<bool> synctex;

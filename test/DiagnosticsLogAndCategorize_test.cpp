@@ -192,7 +192,7 @@ TEST(Categories, theKnownListMatchesTheDocumentedOne)
     std::set<std::string> documented;
     bool inList = false;
     for (std::string line; std::getline(file, line);) {
-        inList = inList || line.starts_with("Match on the stable `category` field");
+        inList = inList || line.contains("match on the stable `category` field");
         if (line.starts_with("Other messages have an empty category"))
             break;
         if (!inList || !line.starts_with("- "))

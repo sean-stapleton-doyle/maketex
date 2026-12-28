@@ -152,7 +152,7 @@ TEST_F(WatchTest, stoppingWatchStopsTheRunningEngine)
 TEST_F(WatchTest, editingBibFileRebuilds)
 {
     if (!maketex::integration::hasProgram("bibtex"))
-        GTEST_SKIP() << "not installed: bibtex";
+        MAKETEX_SKIP_WITHOUT("bibtex");
     auto dir = project("watchbib");
     write(dir / "main.tex",
         "\\documentclass{article}\n\\begin{document}\nSee \\cite{k}.\n"

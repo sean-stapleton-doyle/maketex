@@ -49,13 +49,20 @@ std::string engineProgram(EngineKind kind)
     return { };
 }
 
+// epstopdf converts figures with it.
+#ifdef _WIN32
+constexpr const char* kGhostscript = "rungs"; // TeX Live brings its own
+#else
+constexpr const char* kGhostscript = "gs";
+#endif
+
 const std::vector<FixtureCase> kCases = {
     { .name = "pdflatex-simple" },
     { .name = "cross-references", .coldPasses = 2 },
     { .name = "toc", .coldPasses = 2 },
     { .name = "input-include", .coldPasses = 2 },
     { .name = "graphics-raster", .texFiles = { "graphicx.sty" } },
-    { .name = "graphics-eps", .texFiles = { "epstopdf.sty" } },
+    { .name = "graphics-eps", .programs = { "epstopdf", kGhostscript }, .texFiles = { "epstopdf.sty" } },
     { .name = "pgfplots", .texFiles = { "pgfplots.sty" } },
     { .name = "tikz-external",
         .texFiles = { "tikzlibraryexternal.code.tex" },
@@ -138,7 +145,7 @@ protected:
             std::string list;
             for (const auto& m : missing)
                 list += (list.empty() ? "" : ", ") + m;
-            GTEST_SKIP() << "not installed: " << list;
+            MAKETEX_SKIP_WITHOUT(list);
         }
     }
 
@@ -187,7 +194,7 @@ protected:
     {
         for (const char* p : programs)
             if (!hasProgram(p))
-                GTEST_SKIP() << "not installed: " << p;
+                MAKETEX_SKIP_WITHOUT(p);
     }
 
     static bool ran(const BuildRun& run, const std::string& tool)
@@ -277,7 +284,7 @@ TEST_F(IncrementalTest, everyIndexIsMadeWithItsOwnStyle)
 {
     requirePrograms({ "pdflatex", "makeindex" });
     if (!hasTexFile("imakeidx.sty"))
-        GTEST_SKIP() << "not installed: imakeidx.sty";
+        MAKETEX_SKIP_WITHOUT("imakeidx.sty");
     FixtureCopy fixture("multiple-indexes");
     ASSERT_TRUE(fixture.build().result.success);
 
@@ -304,7 +311,7 @@ TEST_F(IncrementalTest, indexesBuiltBesideTheSourcesConverge)
     // runs makeindex itself during every pass, rewriting the same .ind.
     requirePrograms({ "pdflatex", "makeindex" });
     if (!hasTexFile("imakeidx.sty"))
-        GTEST_SKIP() << "not installed: imakeidx.sty";
+        MAKETEX_SKIP_WITHOUT("imakeidx.sty");
     FixtureCopy fixture("multiple-indexes");
     auto options = fixture.options();
     options.outputDir = fixture.dir();
@@ -414,7 +421,7 @@ TEST_F(IncrementalTest, tikzRemakesOnlyTheFigureWhosePictureChanged)
 {
     requirePrograms({ "pdflatex" });
     if (!hasTexFile("tikzlibraryexternal.code.tex"))
-        GTEST_SKIP() << "not installed: TikZ's external library";
+        MAKETEX_SKIP_WITHOUT("TikZ's external library");
     FixtureCopy fixture("tikz-external");
     auto options = fixture.options();
     options.shellEscape = true;
@@ -449,7 +456,7 @@ TEST_F(IncrementalTest, tikzExternalizationWorksWhereTeXRefusesDotFiles)
 {
     requirePrograms({ "pdflatex" });
     if (!hasTexFile("tikzlibraryexternal.code.tex"))
-        GTEST_SKIP() << "not installed: TikZ's external library";
+        MAKETEX_SKIP_WITHOUT("TikZ's external library");
     FixtureCopy fixture("tikz-external");
     auto options = fixture.options();
     options.shellEscape = true;
@@ -471,7 +478,7 @@ TEST_F(IncrementalTest, unicodeDocumentPicksItsEngineUnasked)
 {
     requirePrograms({ "lualatex" });
     if (!hasTexFile("fontspec.sty") || !hasTexFile("lmroman10-regular.otf"))
-        GTEST_SKIP() << "not installed: fontspec / Latin Modern OpenType";
+        MAKETEX_SKIP_WITHOUT("fontspec / Latin Modern OpenType");
     FixtureCopy fixture("xelatex-fontspec");
     auto run = fixture.build(); // no engine set
 
@@ -487,7 +494,7 @@ TEST_F(IncrementalTest, engineRequirementHiddenInAClassIsRetried)
     // tells maketex to switch.
     requirePrograms({ "pdflatex", "lualatex" });
     if (!hasTexFile("fontspec.sty") || !hasTexFile("lmroman10-regular.otf"))
-        GTEST_SKIP() << "not installed: fontspec / Latin Modern OpenType";
+        MAKETEX_SKIP_WITHOUT("fontspec / Latin Modern OpenType");
     FixtureCopy fixture("pdflatex-simple");
     fixture.write("unicodeart.cls",
         "\\NeedsTeXFormat{LaTeX2e}\\ProvidesClass{unicodeart}\n"
@@ -516,9 +523,11 @@ TEST_F(IncrementalTest, engineRequirementHiddenInAClassIsRetried)
 
 TEST_F(IncrementalTest, epsFigureInNonTexSubdirectoryBuilds)
 {
-    requirePrograms({ "pdflatex" });
+    requirePrograms({ "pdflatex", "epstopdf", kGhostscript });
+    if (IsSkipped() || HasFatalFailure())
+        return;
     if (!hasTexFile("epstopdf.sty") || !hasTexFile("graphicx.sty"))
-        GTEST_SKIP() << "not installed: epstopdf / graphicx";
+        MAKETEX_SKIP_WITHOUT("epstopdf / graphicx");
     FixtureCopy fixture("graphics-eps");
     // Move figure.eps into a figures/ directory that contains no .tex files.
     fs::create_directories(fixture.path("figures"));

@@ -12,6 +12,7 @@ parsing alone. Build failures and warnings are surfaced as structured
 runBuild (Build.h)                     — public facade & composition root
     ├── build::IBuildAttempts          — engine choice, remembered engine & one-shot Unicode retry
     ├── build/*                        — single-purpose build helpers & shells
+    │       ├── BuildContext           — what the steps of one build share
     │       ├── Environment / JobName / Fingerprint / BuildHeuristics
     │       ├── TexSystemRoots / PreambleHooks / PreambleFormat
     │       ├── Publish / BuildFileSets / OutputDir / EngineMemory / BuildLock
@@ -40,6 +41,10 @@ runBuild (Build.h)                     — public facade & composition root
                     ├── AuxParser      — \bibdata/\citation across the \@input tree
                     └── BcfParser      — biblatex datasources
 ```
+
+A program that uses maketex as a library includes `maketex/Build.h`. That
+header, the headers it includes and `maketex/Process.h` are the supported
+interface. The others in `include/maketex` can change in any version.
 
 ## Data flow for one compilation
 

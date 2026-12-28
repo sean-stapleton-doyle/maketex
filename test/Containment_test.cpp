@@ -227,6 +227,7 @@ TEST_F(ContainmentTest, runBuildRefusesBeforeStartingAnything)
 
     EXPECT_FALSE(result.success);
     EXPECT_EQ(result.lastError, "evil.tex links outside the project");
+    EXPECT_EQ(result.failureKind, maketex::FailureKind::OutsideProject);
     EXPECT_EQ(launches, 0);
     EXPECT_FALSE(fs::exists(m_project / ".maketex"));
 }

@@ -9,13 +9,6 @@ namespace maketex::build {
 
 namespace {
 
-    fs::path resolved(const fs::path& path)
-    {
-        std::error_code ec;
-        auto canonical = fs::weakly_canonical(fs::absolute(path, ec), ec);
-        return ec ? fs::absolute(path, ec).lexically_normal() : canonical;
-    }
-
     std::string shown(const fs::path& path, const fs::path& root)
     {
         auto relative = path.lexically_relative(root);
@@ -24,10 +17,22 @@ namespace {
 
 } // namespace
 
+fs::path resolvedPath(const fs::path& path)
+{
+    std::error_code ec;
+    auto canonical = fs::weakly_canonical(fs::absolute(path, ec), ec);
+    return ec ? fs::absolute(path, ec).lexically_normal() : canonical;
+}
+
+bool resolvedIsWithin(const fs::path& path, const fs::path& root)
+{
+    auto relative = path.lexically_relative(root);
+    return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+}
+
 bool isWithin(const fs::path& path, const fs::path& root)
 {
-    auto relative = resolved(path).lexically_relative(resolved(root));
-    return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+    return resolvedIsWithin(resolvedPath(path), resolvedPath(root));
 }
 
 std::optional<std::string> checkContainment(const fs::path& projectRoot,

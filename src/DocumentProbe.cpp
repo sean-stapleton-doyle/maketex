@@ -2,6 +2,7 @@
 
 #include "maketex/RegularFile.h"
 #include "maketex/build/Containment.h"
+#include "maketex/parsers/TexArguments.h"
 #include "maketex/parsers/TexSource.h"
 
 #include <algorithm>
@@ -29,15 +30,6 @@ namespace {
         std::ranges::transform(out, out.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return out;
-    }
-
-    std::string_view trim(std::string_view s)
-    {
-        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
-            s.remove_prefix(1);
-        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
-            s.remove_suffix(1);
-        return s;
     }
 
     // Drops the UTF-8 byte order mark some Windows editors start a file with.
@@ -70,75 +62,20 @@ namespace {
         return preamble;
     }
 
-    // Brace groups following each occurrence of command in text (skipping
-    // an optional [...] argument), e.g. the {a,b} of \usepackage[x]{a,b}.
-    std::vector<std::string> argumentsOf(std::string_view text, std::string_view command)
+    // Adds the names in the lists that uses of command take as an argument.
+    void addNames(std::set<std::string>& names, std::string_view source, std::string_view command)
     {
-        std::vector<std::string> args;
-        std::size_t pos = 0;
-        while ((pos = text.find(command, pos)) != std::string_view::npos) {
-            pos += command.size();
-            // \usepackage must not match \usepackageX.
-            if (pos < text.size() && std::isalpha(static_cast<unsigned char>(text[pos])))
-                continue;
-            auto rest = text.substr(pos);
-            auto lead = rest.find_first_not_of(" \t\n");
-            if (lead == std::string_view::npos)
-                break;
-            rest.remove_prefix(lead);
-            if (rest.starts_with('[')) {
-                auto close = rest.find(']');
-                if (close == std::string_view::npos)
-                    break;
-                rest.remove_prefix(close + 1);
-                lead = rest.find_first_not_of(" \t\n");
-                if (lead == std::string_view::npos)
-                    break;
-                rest.remove_prefix(lead);
-            }
-            if (!rest.starts_with('{'))
-                continue;
-            auto close = rest.find('}');
-            if (close == std::string_view::npos)
-                break;
-            args.emplace_back(rest.substr(1, close - 1));
-        }
-        return args;
+        for (const auto& list : argumentsOf(source, command))
+            for (auto name : listItems(list))
+                names.emplace(name);
     }
 
-    void addPackages(std::set<std::string>& packages, std::string_view preamble)
+    std::set<std::string> loadedPackages(std::string_view source)
     {
-        for (auto command : { std::string_view { "\\usepackage" },
-                 std::string_view { "\\RequirePackage" } }) {
-            for (const auto& list : argumentsOf(preamble, command)) {
-                std::string_view rest = list;
-                while (!rest.empty()) {
-                    auto comma = rest.find(',');
-                    auto name = trim(rest.substr(0, comma));
-                    if (!name.empty())
-                        packages.emplace(name);
-                    if (comma == std::string_view::npos)
-                        break;
-                    rest.remove_prefix(comma + 1);
-                }
-            }
-        }
-    }
-
-    void addCommaSeparated(std::set<std::string>& dst, const std::vector<std::string>& lists)
-    {
-        for (const auto& list : lists) {
-            std::string_view rest = list;
-            while (!rest.empty()) {
-                auto comma = rest.find(',');
-                auto name = trim(rest.substr(0, comma));
-                if (!name.empty())
-                    dst.emplace(name);
-                if (comma == std::string_view::npos)
-                    break;
-                rest.remove_prefix(comma + 1);
-            }
-        }
+        std::set<std::string> packages;
+        addNames(packages, source, "\\usepackage");
+        addNames(packages, source, "\\RequirePackage");
+        return packages;
     }
 
     bool startsDocument(const fs::path& file)
@@ -152,10 +89,10 @@ namespace {
         // header, \DocumentMetadata, or \RequirePackage{…} lines may precede it.
         // Files using the `subfiles` class are child chapters, not root documents.
         for (int i = 0; i < 200 && std::getline(in, line); ++i) {
-            auto code = trim(stripTexComment(i == 0 ? withoutByteOrderMark(line) : line));
+            auto code = trimTex(stripTexComment(i == 0 ? withoutByteOrderMark(line) : line));
             if (code.starts_with("\\documentclass")) {
                 auto cls = argumentsOf(code, "\\documentclass");
-                if (!cls.empty() && trim(cls.front()) == "subfiles")
+                if (!cls.empty() && trimTex(cls.front()) == "subfiles")
                     return false;
                 return true;
             }
@@ -246,18 +183,18 @@ MagicComments readMagicComments(const fs::path& texFile)
     std::istream& in = opened ? opened->stream() : unreadable;
     std::string line;
     for (int i = 0; i < kMagicCommentLines && std::getline(in, line); ++i) {
-        auto text = trim(i == 0 ? withoutByteOrderMark(line) : line);
+        auto text = trimTex(i == 0 ? withoutByteOrderMark(line) : line);
         auto body = text.find_first_not_of('%');
         if (!text.starts_with('%') || body == std::string_view::npos)
             continue;
-        text = trim(text.substr(body));
+        text = trimTex(text.substr(body));
         if (!text.starts_with('!'))
             continue;
         auto eq = text.find('=');
         if (eq == std::string_view::npos)
             continue;
-        auto keyText = lowercase(trim(text.substr(1, eq - 1)));
-        auto value = trim(text.substr(eq + 1));
+        auto keyText = lowercase(trimTex(text.substr(1, eq - 1)));
+        auto value = trimTex(text.substr(eq + 1));
         if (keyText == "tex root" && !magic.root) {
             magic.root = (texFile.parent_path() / fs::path(value)).lexically_normal();
             magic.rootText = value;
@@ -370,15 +307,14 @@ EngineChoice detectEngine(const fs::path& texFile, const std::optional<fs::path>
     auto preamble = readPreamble(texFile, guard);
     // Shared preambles are commonly \input from a file next to the root.
     for (const auto& name : argumentsOf(preamble, "\\input")) {
-        fs::path included = texFile.parent_path() / trim(name);
+        fs::path included = texFile.parent_path() / trimTex(name);
         if (!included.has_extension())
             included += ".tex";
         if (!within || build::isWithin(included, *within))
             preamble += readPreamble(included, guard);
     }
     preamble = withoutEngineConditionals(preamble);
-    std::set<std::string> packages;
-    addPackages(packages, preamble);
+    const auto packages = loadedPackages(preamble);
 
     constexpr std::array kLuaOnly = { "luacode", "luatexbase", "luaotfload",
         "luatextra", "luamplib", "luatexja", "luatexja-fontspec", "luacolor",
@@ -394,7 +330,7 @@ EngineChoice detectEngine(const fs::path& texFile, const std::optional<fs::path>
     if (preamble.contains("\\directlua"))
         return { .kind = EngineKind::LuaLaTeX, .reason = "uses \\directlua" };
     std::set<std::string> tikzLibs;
-    addCommaSeparated(tikzLibs, argumentsOf(preamble, "\\usetikzlibrary"));
+    addNames(tikzLibs, preamble, "\\usetikzlibrary");
     if (tikzLibs.contains("graphdrawing"))
         return { .kind = EngineKind::LuaLaTeX, .reason = "uses tikz graphdrawing library" };
     for (const char* pkg : kXeOnly)
@@ -408,27 +344,23 @@ EngineChoice detectEngine(const fs::path& texFile, const std::optional<fs::path>
 
 namespace {
 
-    // Options in the [...] before {name} on a \usepackage line, if any.
-    std::string packageOptions(std::string_view text, std::string_view name)
+    // The value of option in what package is loaded with: empty when it is
+    // given without one, nullopt when it is not given.
+    std::optional<std::string> packageOption(
+        std::string_view source, std::string_view package, std::string_view option)
     {
+        std::optional<std::string> value;
         for (auto command : { std::string_view { "\\usepackage" }, std::string_view { "\\RequirePackage" } }) {
-            std::size_t pos = 0;
-            while ((pos = text.find(command, pos)) != std::string_view::npos) {
-                pos += command.size();
-                auto rest = text.substr(pos);
-                if (!rest.starts_with('['))
-                    continue;
-                auto close = rest.find(']');
-                auto brace = rest.find('{', close);
-                auto end = rest.find('}', brace);
-                if (close == std::string_view::npos || brace == std::string_view::npos
-                    || end == std::string_view::npos)
-                    continue;
-                if (rest.substr(brace + 1, end - brace - 1).contains(name))
-                    return std::string(rest.substr(1, close - 1));
-            }
+            forEachUse(source, command, [&](std::string_view rest) {
+                const auto options = takeGroup(rest, '[', ']');
+                const auto packages = takeGroup(rest, '{', '}');
+                if (!options || !packages || !std::ranges::contains(listItems(*packages), package))
+                    return;
+                if (auto given = valueOf(*options, option))
+                    value = std::string(*given);
+            });
         }
-        return { };
+        return value;
     }
 
 } // namespace
@@ -445,7 +377,7 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::opt
     for (auto command : { std::string_view { "\\input" }, std::string_view { "\\include" } }) {
         // argumentsOf returns copies, made before the loop appends to text.
         for (const auto& name : argumentsOf(text, command)) {
-            fs::path child = texFile.parent_path() / trim(name);
+            fs::path child = texFile.parent_path() / trimTex(name);
             if (!child.has_extension())
                 child += ".tex";
             if (!within || build::isWithin(child, *within))
@@ -454,9 +386,8 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::opt
     }
 
     if (auto cls = argumentsOf(text, "\\documentclass"); !cls.empty())
-        req.documentClass = std::string(trim(cls.front()));
-    std::set<std::string> packages;
-    addPackages(packages, text);
+        req.documentClass = std::string(trimTex(cls.front()));
+    const auto packages = loadedPackages(text);
     req.packages.assign(packages.begin(), packages.end());
 
     auto uses = [&](std::string_view pkg) { return packages.contains(std::string(pkg)); };
@@ -468,8 +399,8 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::opt
     };
 
     if (uses("biblatex")) {
-        auto opts = packageOptions(text, "biblatex");
-        if (opts.contains("backend=bibtex"))
+        // bibtex, or its variant bibtex8
+        if (packageOption(text, "biblatex", "backend").value_or("").starts_with("bibtex"))
             need("bibtex", "biblatex with backend=bibtex");
         else
             need("biber", "loads biblatex");
@@ -482,7 +413,7 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::opt
         need("makeindex", "loads nomencl");
     if (uses("glossaries-extra")
         && (text.contains("\\GlsXtrLoadResources")
-            || packageOptions(text, "glossaries-extra").contains("record"))) {
+            || packageOption(text, "glossaries-extra", "record").value_or("off") != "off")) {
         need("bib2gls", "uses bib2gls");
     } else if (uses("glossaries") || uses("glossaries-extra")) {
         need("makeglossaries", uses("glossaries") ? "loads glossaries" : "loads glossaries-extra");
@@ -498,7 +429,7 @@ DocumentRequirements analyzeRequirements(const fs::path& texFile, const std::opt
         req.needsShellEscape = true;
     }
     std::set<std::string> tikzLibs;
-    addCommaSeparated(tikzLibs, argumentsOf(text, "\\usetikzlibrary"));
+    addNames(tikzLibs, text, "\\usetikzlibrary");
     if (tikzLibs.contains("external") || text.contains("\\tikzexternalize"))
         req.needsShellEscape = true;
     return req;

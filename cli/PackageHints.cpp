@@ -1,6 +1,5 @@
 #include "PackageHints.h"
 
-#include "CtanMirror.h"
 #include "PackageInstaller.h"
 
 #include "maketex/Process.h"
@@ -342,9 +341,7 @@ PackageLookup tlmgrLookup(fs::path cacheDir, LookupOptions options)
         // tlmgr downloads the repository's package database on every search:
         // ~2s usually, but a slow mirror can take 15s+.
         // Answers are cached on disk, so the wait is paid once per file.
-        auto search = repositoryArguments(/*forUserTree=*/false, options.stop);
-        search.insert(search.end(), { "search", "--global", "--file", "/" + file + "$" });
-        auto out = runTlmgr(std::move(search), { .timeout = 30s, .stop = options.stop });
+        auto out = Tlmgr(options.stop).run({ "search", "--global", "--file", "/" + file + "$" }, kSearchTimeout);
         if (!out) {
             if (out.error().kind == TlmgrFailure::Kind::Stopped)
                 return std::nullopt;

@@ -1,7 +1,9 @@
 #include "Tlmgr.h"
 
+#include "CtanMirror.h"
 #include "TerminalText.h"
 
+#include "maketex/Process.h"
 #include "maketex/diagnostics/LogLines.h"
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <format>
 #include <regex>
 #include <system_error>
+#include <utility>
 
 namespace maketex::cli {
 
@@ -100,15 +103,50 @@ TlmgrFailure tlmgrFailure(std::string_view output)
     return failure;
 }
 
-std::expected<std::string, TlmgrFailure> runTlmgr(std::vector<std::string> args,
-    const WaitLimits& limits, const std::vector<std::pair<std::string, std::string>>& env)
+Tlmgr::Tlmgr(std::stop_token stop)
+    : m_stop(std::move(stop))
+{
+}
+
+Tlmgr::Tlmgr(const std::filesystem::path& tree, std::vector<std::pair<std::string, std::string>> env,
+    std::stop_token stop)
+    : m_mode { "--usermode", "--usertree", tree.generic_string() }
+    , m_env(std::move(env))
+    , m_stop(std::move(stop))
+{
+}
+
+std::vector<std::string> Tlmgr::arguments(const std::vector<std::string>& args) const
+{
+    auto all = m_mode;
+    const auto repository = repositoryArguments(/*forUserTree=*/!m_mode.empty(), m_stop);
+    all.insert(all.end(), repository.begin(), repository.end());
+    all.insert(all.end(), args.begin(), args.end());
+    return all;
+}
+
+std::expected<std::string, TlmgrFailure> Tlmgr::run(const std::vector<std::string>& args,
+    std::chrono::milliseconds timeout) const
+{
+    return launch(arguments(args), timeout);
+}
+
+std::expected<std::string, TlmgrFailure> Tlmgr::initializeTree() const
+{
+    auto args = m_mode;
+    args.emplace_back("init-usertree");
+    return launch(std::move(args), kInstallTimeout);
+}
+
+std::expected<std::string, TlmgrFailure> Tlmgr::launch(std::vector<std::string> args,
+    std::chrono::milliseconds timeout) const
 {
     using Kind = TlmgrFailure::Kind;
-    if (limits.stop.stop_requested())
+    if (m_stop.stop_requested())
         return std::unexpected(TlmgrFailure { .kind = Kind::Stopped, .detail = "stopped before tlmgr ran" });
     args.insert(args.begin(), "tlmgr");
     try {
-        auto r = Process(args, { }, env).wait(limits);
+        auto r = Process(args, { }, m_env).wait({ .timeout = timeout, .stop = m_stop });
         if (r.exitCode == 0)
             return std::move(r.stdoutOutput);
         const auto output = r.stdoutOutput + r.stderrOutput;
@@ -119,7 +157,7 @@ std::expected<std::string, TlmgrFailure> runTlmgr(std::vector<std::string> args,
                 .interrupted = true });
         if (r.timedOut)
             return std::unexpected(TlmgrFailure { .kind = Kind::TimedOut,
-                .detail = std::format("tlmgr did not finish within {}, so maketex stopped it", duration(limits.timeout.value_or(std::chrono::milliseconds { }))),
+                .detail = std::format("tlmgr did not finish within {}, so maketex stopped it", duration(timeout)),
                 .output = terminalSafe(output),
                 .interrupted = true });
         return std::unexpected(tlmgrFailure(output));

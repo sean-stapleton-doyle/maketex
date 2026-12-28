@@ -1,4 +1,5 @@
 #include "maketex/graph/RuleNode.h"
+#include "maketex/StateDatabase.h"
 
 #include <cassert>
 #include <ctime>

@@ -167,3 +167,17 @@ TEST(PassAnalysisTest, rerunReasonsPreservesCanonicalOrderAndFormatting)
         "pass 2: LaTeX asked for a rerun; main.aux changed; main.toc now exists; "
         "ch1.tex was saved during the pass; biber rewrote main.bbl; makeindex rewrote main.ind");
 }
+
+TEST(PassAnalysisTest, aRunCutShortIsNotTheProgramsFailure)
+{
+    using maketex::FailureKind;
+    using maketex::driver::failureKindOf;
+    RunResult<EngineInvocation> run { .kind = InvokerKind::PdfLaTeX, .exitCode = 1 };
+    EXPECT_EQ(failureKindOf(run, FailureKind::EngineFailed), FailureKind::EngineFailed);
+    run.timedOut = true;
+    EXPECT_EQ(failureKindOf(run, FailureKind::EngineFailed), FailureKind::TimedOut);
+    run = { .kind = InvokerKind::PdfLaTeX, .exitCode = -1, .cancelled = true };
+    EXPECT_EQ(failureKindOf(run, FailureKind::EngineFailed), FailureKind::Cancelled);
+    run = { .kind = InvokerKind::PdfLaTeX, .exitCode = 127, .notFound = true };
+    EXPECT_EQ(failureKindOf(run, FailureKind::EngineFailed), FailureKind::MissingProgram);
+}

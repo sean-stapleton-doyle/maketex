@@ -1,4 +1,5 @@
 #include "maketex/Build.h"
+#include "maketex/StateDatabase.h"
 #include "maketex/build/BuildFileSets.h"
 #include "maketex/build/BuildLock.h"
 #include "maketex/build/EngineMemory.h"
@@ -138,20 +139,23 @@ TEST_F(OutputDirAndPublishTest, publishResultArtifactsReusesOrRepublishes)
     EXPECT_TRUE(publishedStamp(outDir, m_dir, "main").empty());
 
     StateDatabase stateDb(maketex::test_utils::makeMemoryDb());
-    auto first = publishResultArtifacts(false, outDir, m_dir, "main", stateDb);
+    maketex::BuildOptions options { .texFile = m_dir / "main.tex" };
+    options.texSystemRoots.emplace();
+    const auto context = maketex::build::makeBuildContext(options, maketex::EngineKind::PdfLaTeX);
+    auto first = publishResultArtifacts(context, false, stateDb);
     ASSERT_EQ(first.size(), 2u);
     EXPECT_TRUE(stateDb.getJobMeta("main", "published_stamp").has_value());
     EXPECT_FALSE(publishedStamp(outDir, m_dir, "main").empty());
 
     // Up-to-date run with matching stamp reuses existing published artifacts.
-    auto reused = publishResultArtifacts(true, outDir, m_dir, "main", stateDb);
+    auto reused = publishResultArtifacts(context, true, stateDb);
     ASSERT_EQ(reused.size(), 2u);
     EXPECT_EQ(reused[0], m_dir / "main.pdf");
     EXPECT_EQ(reused[1], m_dir / "main.synctex.gz");
 
     // User deletes published PDF: up-to-date stamp check misses and republishes.
     fs::remove(m_dir / "main.pdf");
-    auto republished = publishResultArtifacts(true, outDir, m_dir, "main", stateDb);
+    auto republished = publishResultArtifacts(context, true, stateDb);
     ASSERT_EQ(republished.size(), 2u);
     EXPECT_EQ(slurp(m_dir / "main.pdf"), "pdf-v1");
 }
@@ -246,6 +250,7 @@ TEST_F(OutputDirAndPublishTest, aBuildStoppedWhileWaitingForAnotherIsCancelledAn
     EXPECT_EQ(programsRun, 0);
     EXPECT_FALSE(result.success);
     EXPECT_EQ(result.lastError, "cancelled");
+    EXPECT_EQ(result.failureKind, maketex::FailureKind::Cancelled);
     ASSERT_EQ(result.diagnostics.size(), 1u);
     EXPECT_EQ(result.diagnostics[0].category, "cancelled");
     EXPECT_FALSE(fs::exists(outDir / ".maketex.db"));

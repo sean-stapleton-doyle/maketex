@@ -3,6 +3,7 @@
 #include "maketex/BuildEvent.h"
 #include "maketex/Diagnostic.h"
 #include "maketex/DiagnosticPolicy.h"
+#include "maketex/DriverResult.h"
 #include "maketex/EngineInvocation.h"
 #include "maketex/IEngine.h"
 #include "maketex/ITool.h"
@@ -39,19 +40,6 @@ namespace driver {
     struct ToolPassOutcome;
 } // namespace driver
 
-// Result of a complete BuildDriver run.
-struct DriverResult {
-    bool success = false;
-    int passes = 0; // how many latex passes were run
-    // Nothing needed doing: no engine pass and no tool run.
-    bool upToDate = false;
-    // Why each extra engine pass ran, in order: "pass 2: main.aux changed",
-    // "pass 3: biber rewrote main.bbl", …
-    std::vector<std::string> rerunReasons;
-    std::string lastError; // set on failure
-    std::vector<Diagnostic> diagnostics; // extracted from engine/tool output
-};
-
 // Drives the full multi-pass latex compilation loop.
 //
 // Algorithm:
@@ -70,8 +58,6 @@ struct DriverResult {
 //      reached. Only a converged build is recorded as succeeded.
 class BuildDriver {
 public:
-    static constexpr int kDefaultMaxPasses = 8;
-
     // Optional configuration. Kept in a struct so the BuildDriver constructor
     // stays well under I.23's four-parameter guideline and the two
     // vector<> fields (tools, ignorePrefixes) can't be silently swapped.

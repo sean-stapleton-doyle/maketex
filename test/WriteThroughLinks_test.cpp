@@ -193,15 +193,15 @@ TEST_F(WriteThroughLinksTest, thePreambleIsNeverWrittenThroughALink)
     options.texSystemRoots = std::vector<fs::path> { };
     maketex::StateDatabase stateDb(maketex::test_utils::makeMemoryDb());
     maketex::Blake3Hasher hasher;
-    const std::vector<fs::path> noSystemRoots;
     std::string dumped;
     maketex::ProcessRunner fakeIni = [&](const maketex::ProcessLaunchSpec&) {
         dumped = readBytes(m_outDir / "maketex-main-preamble.tex");
         return maketex::ProcessResult { .exitCode = 1 };
     };
+    options.processRunner = fakeIni;
 
-    (void)maketex::build::preparePreambleFormat(options, { }, m_outDir, "main", { }, stateDb, hasher, fakeIni,
-        std::span<const fs::path>(noSystemRoots));
+    (void)maketex::build::preparePreambleFormat(
+        maketex::build::makeBuildContext(options, maketex::EngineKind::PdfLaTeX), stateDb, hasher);
 
     EXPECT_EQ(readBytes(victim), "untouched\n");
     // The format was still dumped, from a file of maketex's own.

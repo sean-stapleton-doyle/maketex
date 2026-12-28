@@ -85,6 +85,20 @@ TEST(PreambleHooksPureTest, onlySettingTheSystemCallKeepsTikzExternalHookOut)
     EXPECT_FALSE(hooked("%\\tikzexternalize\n\\usepackage{tikz}\n"));
 }
 
+namespace {
+
+std::string hooksFor(const fs::path& tex, const fs::path& outDir, EngineKind engine,
+    const std::string& program, bool shellEscape, ProcessRunner runner)
+{
+    maketex::BuildOptions options { .texFile = tex, .outputDir = outDir, .shellEscape = shellEscape };
+    options.engineArguments.program = program;
+    options.processRunner = std::move(runner);
+    options.texSystemRoots.emplace();
+    return buildPreambleHooks(maketex::build::makeBuildContext(options, engine));
+}
+
+} // namespace
+
 TEST_F(PreambleHooksTest, buildPreambleHooksWithFakeRunner)
 {
     fs::path outDir = m_dir / ".maketex";
@@ -102,7 +116,7 @@ TEST_F(PreambleHooksTest, buildPreambleHooksWithFakeRunner)
         ++calls;
         return ProcessResult { .exitCode = 0 };
     };
-    EXPECT_TRUE(buildPreambleHooks(tex, m_dir, EngineKind::PdfLaTeX, "", true, countingRunner)
+    EXPECT_TRUE(hooksFor(tex, m_dir, EngineKind::PdfLaTeX, "", true, countingRunner)
             .empty());
     EXPECT_EQ(calls, 0);
 
@@ -113,8 +127,7 @@ TEST_F(PreambleHooksTest, buildPreambleHooksWithFakeRunner)
         EXPECT_EQ(spec.argv, (std::vector<std::string> { "kpsewhich", "minted.sty" }));
         return ProcessResult { .exitCode = 0, .stdoutOutput = styV2.string() + "\n" };
     };
-    auto combined = buildPreambleHooks(
-        tex, outDir, EngineKind::PdfLaTeX, "/opt/pdflatex", true, v2Runner);
+    auto combined = hooksFor(tex, outDir, EngineKind::PdfLaTeX, "/opt/pdflatex", true, v2Runner);
     EXPECT_NE(combined.find("\\PassOptionsToPackage{outputdir=.maketex}{minted}"),
         std::string::npos);
     EXPECT_NE(combined.find("external/system call={/opt/pdflatex "), std::string::npos);
@@ -125,7 +138,7 @@ TEST_F(PreambleHooksTest, buildPreambleHooksWithFakeRunner)
     ProcessRunner v3Runner = [&](const ProcessLaunchSpec&) {
         return ProcessResult { .exitCode = 0, .stdoutOutput = styV3.string() + "\n" };
     };
-    EXPECT_TRUE(buildPreambleHooks(tex, outDir, EngineKind::PdfLaTeX, "", false, v3Runner)
+    EXPECT_TRUE(hooksFor(tex, outDir, EngineKind::PdfLaTeX, "", false, v3Runner)
             .empty());
 
     // Runner throws std::system_error -> minted check degrades gracefully;
@@ -133,8 +146,7 @@ TEST_F(PreambleHooksTest, buildPreambleHooksWithFakeRunner)
     ProcessRunner throwingRunner = [](const ProcessLaunchSpec&) -> ProcessResult {
         throw std::system_error(ENOENT, std::generic_category(), "no kpsewhich");
     };
-    auto tikzOnly = buildPreambleHooks(
-        tex, outDir, EngineKind::XeLaTeX, "", true, throwingRunner);
+    auto tikzOnly = hooksFor(tex, outDir, EngineKind::XeLaTeX, "", true, throwingRunner);
     EXPECT_EQ(tikzOnly.find("PassOptionsToPackage"), std::string::npos);
     EXPECT_NE(tikzOnly.find("external/system call={xelatex "), std::string::npos);
 }

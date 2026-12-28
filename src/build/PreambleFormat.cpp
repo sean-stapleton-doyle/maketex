@@ -4,6 +4,7 @@
 
 #include "maketex/NewFile.h"
 #include "maketex/RegularFile.h"
+#include "maketex/StateDatabase.h"
 #include "maketex/parsers/FlsParser.h"
 
 #include <array>
@@ -18,22 +19,17 @@ namespace maketex::build {
 namespace {
 
     std::vector<std::pair<std::string, std::string>> collectPreambleInputDigests(
-        const fs::path& projectRoot,
+        const BuildContext& context,
         const fs::path& fmtFls,
         const fs::path& preambleTex,
-        IFileHasher& hasher,
-        std::optional<std::span<const fs::path>> systemRoots,
-        const ReadGuard& guard)
+        IFileHasher& hasher)
     {
         std::vector<std::pair<std::string, std::string>> digests;
         std::error_code ec;
         if (!fs::is_regular_file(fmtFls, ec))
             return digests;
 
-        std::vector<fs::path> roots = systemRoots
-            ? std::vector<fs::path>(systemRoots->begin(), systemRoots->end())
-            : texSystemRoots();
-        auto rec = projectFlsParser(projectRoot, roots, guard).parse(fmtFls);
+        auto rec = projectFlsParser(context.sourceDir(), context.systemRoots, context.readGuard).parse(fmtFls);
         if (!rec)
             return digests;
 
@@ -44,7 +40,7 @@ namespace {
             // Never opened: a FIFO would block, a device never end, and a
             // path outside the guard is not this build's to read. Recorded
             // like a missing file, so the key still changes if one appears.
-            if (!guard.allows(inp) || !fs::is_regular_file(inp, ec)) {
+            if (!context.readGuard.allows(inp) || !fs::is_regular_file(inp, ec)) {
                 digests.emplace_back(inp.string(), "MISSING");
                 continue;
             }
@@ -236,16 +232,13 @@ std::vector<std::string> formatDumpArgs(std::string_view bin,
     return args;
 }
 
-std::string preparePreambleFormat(const BuildOptions& options,
-    const EngineArguments& engineArguments,
-    const fs::path& outDir,
-    const std::string& resolvedJob,
-    const std::vector<std::pair<std::string, std::string>>& extraEnv,
-    StateDatabase& stateDb,
-    IFileHasher& hasher,
-    const ProcessRunner& runner,
-    std::optional<std::span<const fs::path>> systemRoots)
+std::string preparePreambleFormat(const BuildContext& context,
+    StateDatabase& stateDb, IFileHasher& hasher)
 {
+    const auto& options = context.options;
+    const auto& engineArguments = options.engineArguments;
+    const auto& outDir = context.outDir;
+    const auto resolvedJob = context.resolvedJobName();
     auto preambleText = extractDumpablePreamble(options.texFile);
     if (!preambleText)
         return { };
@@ -258,17 +251,11 @@ std::string preparePreambleFormat(const BuildOptions& options,
     // a document's \input{<job>-preamble} mustn't find it.
     const fs::path preambleTex = outDir / ("maketex-" + resolvedJob + "-preamble.tex");
 
-    const ReadGuard guard = readGuardFor(options);
     const std::string stamp = programStamp(engineArguments.program);
     auto computeKey = [&] {
-        auto digests = collectPreambleInputDigests(
-            options.texFile.parent_path(), fmtFls, preambleTex, hasher,
-            systemRoots                  ? systemRoots
-                : options.texSystemRoots ? std::optional<std::span<const fs::path>>(*options.texSystemRoots)
-                                         : std::nullopt,
-            guard);
+        auto digests = collectPreambleInputDigests(context, fmtFls, preambleTex, hasher);
         auto material = preambleCacheMaterial(engineArguments.program, stamp, options.shellEscape,
-            engineArguments.extraOptions, extraEnv, *preambleText, digests);
+            engineArguments.extraOptions, context.env, *preambleText, digests);
         return hexDigest(hasher.hashBytes(material));
     };
 
@@ -285,7 +272,7 @@ std::string preparePreambleFormat(const BuildOptions& options,
     // Write preamble wrapper + \dump and run `pdflatex -ini`. Made afresh,
     // never written through a link left at its name.
     {
-        auto out = NewFile::create(preambleTex, guard);
+        auto out = NewFile::create(preambleTex, context.readGuard);
         if (!out)
             return { };
         out->stream() << *preambleText << "\n\\dump\n";
@@ -295,8 +282,8 @@ std::string preparePreambleFormat(const BuildOptions& options,
     ProcessLaunchSpec spec {
         .argv = formatDumpArgs(
             engineArguments.program, outDir, fmtName, options.shellEscape, preambleTex),
-        .workingDir = options.texFile.parent_path(),
-        .extraEnv = extraEnv,
+        .workingDir = context.sourceDir(),
+        .extraEnv = context.env,
         .limits = WaitLimits {
             .timeout = options.processTimeout,
             .stop = options.stopToken,
@@ -304,6 +291,7 @@ std::string preparePreambleFormat(const BuildOptions& options,
     };
 
     try {
+        const auto& runner = options.processRunner;
         auto r = runner ? runner(spec) : runSystemProcess(spec);
         if (r.exitCode != 0 || !fs::is_regular_file(fmtPath, ec)) {
             fs::remove(fmtPath, ec);

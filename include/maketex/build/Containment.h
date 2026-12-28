@@ -6,6 +6,14 @@
 
 namespace maketex::build {
 
+// path as the containment checks compare it: absolute, with symlinks and
+// ".." resolved as far as the path exists.
+std::filesystem::path resolvedPath(const std::filesystem::path& path);
+
+// True when path is root or lies under it. Both must be resolved. Every
+// containment check ends here: it is what keeps a build inside its project.
+bool resolvedIsWithin(const std::filesystem::path& path, const std::filesystem::path& root);
+
 // True when path, with symlinks and ".." resolved, is root or lies under
 // it. Paths that do not exist yet are resolved as far as they do.
 bool isWithin(const std::filesystem::path& path, const std::filesystem::path& root);

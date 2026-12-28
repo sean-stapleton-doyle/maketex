@@ -47,6 +47,7 @@ TEST(JsonReport, successfulBuild)
     EXPECT_EQ(doc["upToDate"], false);
     EXPECT_EQ(doc["passes"], 2);
     EXPECT_TRUE(doc["error"].is_null());
+    EXPECT_TRUE(doc["errorKind"].is_null());
     EXPECT_EQ(doc["document"], "/proj/main.tex");
     EXPECT_EQ(doc["engine"], "pdflatex");
     EXPECT_EQ(doc["pdf"], "/proj/main.pdf");
@@ -87,11 +88,13 @@ TEST(JsonReport, failedBuildCarriesErrorAndNullPdf)
 {
     auto result = makeResult(DriverResult { .success = false,
         .passes = 1,
+        .failureKind = maketex::FailureKind::EngineFailed,
         .lastError = "latex exited with code 1" });
     auto doc = report(result);
 
     EXPECT_EQ(doc["success"], false);
     EXPECT_EQ(doc["error"], "latex exited with code 1");
+    EXPECT_EQ(doc["errorKind"], "engine-failed");
     EXPECT_TRUE(doc["pdf"].is_null());
 }
 

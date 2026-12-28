@@ -3,6 +3,7 @@
 #include "maketex/Blake3Hasher.h"
 #include "maketex/IFileHasher.h"
 #include "maketex/ReadGuard.h"
+#include "maketex/StateDatabase.h"
 
 #include "test_utils.h"
 

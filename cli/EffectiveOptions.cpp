@@ -4,9 +4,12 @@
 #include "TerminalText.h"
 
 #include "maketex/DocumentProbe.h"
+#include "maketex/ITool.h"
+#include "maketex/ToolFactory.h"
 #include "maketex/build/Containment.h"
 #include "maketex/build/Environment.h"
 #include "maketex/build/TexSystemRoots.h"
+#include "maketex/tools/ToolRecipe.h"
 
 #include <algorithm>
 
@@ -299,7 +302,7 @@ namespace {
         constexpr auto kName = &std::pair<std::string, std::string>::first;
         addList("env", config.extraEnv, kName);
         addList("content-filters", config.contentFilters, kName);
-        addList("tool", config.customTools, &HashTriggeredTool::Recipe::name);
+        addList("tool", config.customTools, &ToolRecipe::name);
         add("diagnostics.warnings-as-errors",
             build.diagnosticPolicy.warningsAsErrors ? "--warnings-as-errors" : "--no-warnings-as-errors",
             args.warningsAsErrors.has_value(), config.warningsAsErrors.has_value(),

@@ -124,10 +124,10 @@ std::string tikzExternalHook(std::string_view source,
     return { };
 }
 
-std::string buildPreambleHooks(const fs::path& texFile, const fs::path& outDir,
-    EngineKind engineKind, std::string_view engineProgram, bool shellEscape,
-    const ProcessRunner& runner, const std::optional<fs::path>& within)
+std::string buildPreambleHooks(const BuildContext& context)
 {
+    const auto& texFile = context.options.texFile;
+    const auto& outDir = context.outDir;
     std::error_code ec;
     if (fs::equivalent(texFile.parent_path(), outDir, ec))
         return { };
@@ -137,19 +137,18 @@ std::string buildPreambleHooks(const fs::path& texFile, const fs::path& outDir,
         return { };
 
     std::string preamble;
-    auto req = analyzeRequirements(texFile, within);
+    auto req = analyzeRequirements(texFile, context.options.projectRoot);
     if (std::ranges::find(req.packages, "minted") != req.packages.end())
-        preamble += detectMintedV2Hook(rel, runner);
+        preamble += detectMintedV2Hook(rel, context.options.processRunner);
 
     // TikZ externalization: pass -output-directory into the child engine
     // call when the user hasn't customized `system call` themselves.
-    if (shellEscape) {
+    if (context.options.shellEscape) {
         std::string source;
         if (auto file = RegularFile::open(texFile))
             source.assign(std::istreambuf_iterator<char>(file->stream()), { });
-        std::string bin = engineProgram.empty()
-            ? std::string(engineKindName(engineKind))
-            : std::string(engineProgram);
+        const auto& program = context.options.engineArguments.program;
+        std::string bin = program.empty() ? std::string(engineKindName(context.engine)) : program;
         preamble += tikzExternalHook(source, bin, rel);
     }
     return preamble;

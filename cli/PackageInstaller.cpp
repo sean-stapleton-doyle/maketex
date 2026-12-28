@@ -1,6 +1,5 @@
 #include "PackageInstaller.h"
 
-#include "CtanMirror.h"
 #include "PathUtil.h"
 #include "Platform.h"
 #include "TerminalText.h"
@@ -109,12 +108,14 @@ namespace {
 
     // Runs tlmgr with args on the TeX installation, under sudo on the
     // terminal if need be. What it printed goes to log if it fails.
-    std::optional<TlmgrFailure> changeInstallation(std::vector<std::string> args, bool sudo,
+    std::optional<TlmgrFailure> changeInstallation(const std::vector<std::string>& args, bool sudo,
         std::ostream& log, const std::stop_token& stop)
     {
+        const Tlmgr tlmgr(stop);
         if (sudo && !stop.stop_requested()) {
-            args.insert(args.begin(), { "sudo", "tlmgr" });
-            if (runOnTerminal(args) == 0)
+            auto command = tlmgr.arguments(args);
+            command.insert(command.begin(), { "sudo", "tlmgr" });
+            if (runOnTerminal(command) == 0)
                 return std::nullopt;
             // Ctrl-C reaches sudo and tlmgr as it does maketex.
             if (stop.stop_requested())
@@ -123,7 +124,7 @@ namespace {
                     .interrupted = true };
             return TlmgrFailure { };
         }
-        auto run = runTlmgr(std::move(args), { .timeout = std::chrono::minutes(10), .stop = stop });
+        auto run = tlmgr.run(args, kInstallTimeout);
         if (run)
             return std::nullopt;
         logFailure(run.error(), log);
@@ -239,12 +240,11 @@ TreeInstall installPackages(const std::vector<std::string>& packages,
         return installIntoTree(packages, capability.tree, capability.env, log, stop);
     }
     const bool sudo = capability.access == Access::Sudo;
-    auto args = repositoryArguments(/*forUserTree=*/false, stop);
-    args.emplace_back("install");
+    std::vector<std::string> args { "install" };
     args.insert(args.end(), packages.begin(), packages.end());
     log << "maketex: installing " << joined(packages) << " (" << (sudo ? "sudo " : "") << "tlmgr install)\n";
     log.flush();
-    auto failure = changeInstallation(std::move(args), sudo, log, stop);
+    auto failure = changeInstallation(args, sudo, log, stop);
     return { .succeeded = !failure, .failure = std::move(failure) };
 }
 
@@ -284,9 +284,7 @@ std::optional<bool> parseSelfUpdateListing(std::string_view listing)
 
 std::expected<bool, TlmgrFailure> tlmgrSelfUpdatePending(const std::stop_token& stop)
 {
-    auto args = repositoryArguments(/*forUserTree=*/false, stop);
-    args.insert(args.end(), { "--machine-readable", "update", "--list", "--self" });
-    auto listing = runTlmgr(std::move(args), { .timeout = std::chrono::minutes(1), .stop = stop });
+    auto listing = Tlmgr(stop).run({ "--machine-readable", "update", "--list", "--self" }, kListingTimeout);
     if (!listing)
         return std::unexpected(std::move(listing.error()));
     if (auto pending = parseSelfUpdateListing(*listing))
@@ -298,11 +296,10 @@ namespace {
 
     std::optional<TlmgrFailure> updateTlmgr(bool sudo, std::ostream& log, const std::stop_token& stop)
     {
-        auto args = repositoryArguments(/*forUserTree=*/false, stop);
-        args.insert(args.end(), { "update", "--self" });
+        const std::vector<std::string> args { "update", "--self" };
         log << "maketex: updating tlmgr (" << (sudo ? "sudo " : "") << "tlmgr " << joined(args) << ")\n";
         log.flush();
-        return changeInstallation(std::move(args), sudo, log, stop);
+        return changeInstallation(args, sudo, log, stop);
     }
 
     Diagnostic installNote(std::string message)

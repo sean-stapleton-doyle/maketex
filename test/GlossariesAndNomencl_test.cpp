@@ -1,5 +1,6 @@
 #include "maketex/DiagnosticExtractor.h"
 #include "maketex/EngineInvocation.h"
+#include "maketex/ITool.h"
 #include "maketex/ToolFactory.h"
 #include "maketex/parsers/AuxParser.h"
 #include "maketex/parsers/FlsParser.h"
