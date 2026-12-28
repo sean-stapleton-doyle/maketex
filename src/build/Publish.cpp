@@ -55,14 +55,12 @@ bool canReusePublished(bool upToDate,
         && *recordedStamp == currentStamp;
 }
 
-std::vector<fs::path> publishResultArtifacts(bool upToDate,
-    const fs::path& outDir,
-    const fs::path& destDir,
-    const std::string& resolvedJob,
-    StateDatabase& stateDb,
-    const ReadGuard& guard,
-    std::vector<PublishFailure>* failures)
+std::vector<fs::path> publishResultArtifacts(const BuildContext& context,
+    bool upToDate, StateDatabase& stateDb, std::vector<PublishFailure>* failures)
 {
+    const auto& outDir = context.outDir;
+    const auto destDir = context.sourceDir();
+    const auto resolvedJob = context.resolvedJobName();
     auto recorded = stateDb.getJobMeta(resolvedJob, "published_stamp");
     auto nowStamp = upToDate ? publishedStamp(outDir, destDir, resolvedJob) : std::string { };
     if (canReusePublished(upToDate, recorded, nowStamp)) {
@@ -76,7 +74,7 @@ std::vector<fs::path> publishResultArtifacts(bool upToDate,
         return reused;
     }
     std::vector<PublishFailure> failed;
-    auto published = publishArtifacts(outDir, destDir, resolvedJob, guard, &failed);
+    auto published = publishArtifacts(outDir, destDir, resolvedJob, context.readGuard, &failed);
     if (!failed.empty()) {
         // No stamp: it would vouch for the old copy still in place, and the
         // next build would take that for this one's.

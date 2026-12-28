@@ -193,3 +193,28 @@ TEST_F(BuildFileSetsTest, anAuxLinkedOutOfTheProjectNamesNoSources)
     ASSERT_TRUE(confined.has_value());
     EXPECT_FALSE(contains(confined->sources, project / "refs.bib"));
 }
+
+// A server's runner puts programs in a sandbox: the lookups of a scan must
+// go through it too, without maketex's own environment.
+TEST_F(BuildFileSetsTest, lookupsGoThroughTheCallersRunner)
+{
+    fs::create_directories(m_dir / ".maketex");
+    writeFile(".maketex/main.aux", "\\bibstyle{elsewhere}\n\\bibdata{refs}\n\\citation{a}\n");
+    writeFile(".maketex/main.fls",
+        "PWD " + m_dir.string() + "\nINPUT main.tex\nOUTPUT .maketex/main.aux\n");
+
+    auto options = makeOptions();
+    options.texSystemRoots.emplace();
+    options.inheritEnvironment = false;
+    std::vector<maketex::ProcessLaunchSpec> launched;
+    options.processRunner = [&](const maketex::ProcessLaunchSpec& spec) {
+        launched.push_back(spec);
+        return maketex::ProcessResult { .exitCode = 1 };
+    };
+    ASSERT_TRUE(scanBuildFiles(options).has_value());
+    ASSERT_FALSE(launched.empty());
+    for (const auto& spec : launched) {
+        EXPECT_EQ(spec.argv.front(), "kpsewhich");
+        EXPECT_FALSE(spec.inheritEnvironment);
+    }
+}

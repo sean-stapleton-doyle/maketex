@@ -224,6 +224,7 @@ add_library(maketex STATIC
     src/driver/ToolWaves.cpp
     src/BuildDriver.cpp
     src/engines/EngineFactory.cpp
+    src/build/BuildContext.cpp
     src/build/Environment.cpp
     src/build/JobName.cpp
     src/build/TexSystemRoots.cpp

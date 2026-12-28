@@ -1,9 +1,8 @@
 #pragma once
 
-#include "maketex/Build.h"
 #include "maketex/IFileHasher.h"
-#include "maketex/ProcessRunner.h"
 #include "maketex/StateDatabase.h"
+#include "maketex/build/BuildContext.h"
 
 #include <filesystem>
 #include <optional>
@@ -50,16 +49,7 @@ std::vector<std::string> formatDumpArgs(std::string_view bin,
 // format name ("<job>-preamble") on success, or empty to fall back to a
 // normal compilation. A preamble that TeX could not dump is not tried again
 // until it, a file it reads or TeX changes, or options.forceRebuild is set.
-// When systemRoots is nullopt, uses
-// options.texSystemRoots, else queries texSystemRoots().
-std::string preparePreambleFormat(const BuildOptions& options,
-    const EngineArguments& engineArguments,
-    const std::filesystem::path& outDir,
-    const std::string& resolvedJob,
-    const std::vector<std::pair<std::string, std::string>>& extraEnv,
-    StateDatabase& stateDb,
-    IFileHasher& hasher,
-    const ProcessRunner& runner = { },
-    std::optional<std::span<const std::filesystem::path>> systemRoots = std::nullopt);
+std::string preparePreambleFormat(const BuildContext& context,
+    StateDatabase& stateDb, IFileHasher& hasher);
 
 } // namespace maketex::build
