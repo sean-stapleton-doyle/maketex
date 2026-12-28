@@ -255,7 +255,7 @@ jobs:
           NFPM_SHA256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
         run: |
           archive="nfpm_${NFPM_RELEASE}_Linux_x86_64.tar.gz"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+          curl --proto '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
             "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_RELEASE}/$archive"
           echo "$NFPM_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
           sudo tar -xzf "$RUNNER_TEMP/$archive" -C /usr/local/bin nfpm
