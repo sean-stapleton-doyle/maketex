@@ -120,6 +120,10 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
 void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
     const std::stop_token& stopToken, const WatchLoopCallbacks& callbacks);
 
+// Says on err which installs were cut short, and how to repair them: quitting
+// the full-screen UI takes its last report off the screen.
+void printInterruptedInstalls(const BuildResult& result, std::ostream& err);
+
 // Plain (non-TUI) watch mode, used with --no-tui or when stdout is not a tty.
 int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher,
     IWatchEnv& env);

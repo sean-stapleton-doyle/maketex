@@ -101,6 +101,7 @@ namespace {
         // shutdown order (stop, wake the poll wait, join) readable.
         worker.request_stop();
         worker.join();
+        printInterruptedInstalls(state.lastResult, std::cerr);
         return 0;
     }
 

@@ -27,6 +27,11 @@ namespace {
 
     class SystemWatchEnv final : public IWatchEnv {
     public:
+        explicit SystemWatchEnv(std::stop_token stop)
+            : m_stop(std::move(stop))
+        {
+        }
+
         BuildResult runBuild(const BuildOptions& options) override
         {
             return maketex::runBuild(options);
@@ -46,7 +51,7 @@ namespace {
         void addInstallHints(std::vector<Diagnostic>& diagnostics,
             const InstallDestination& destination) override
         {
-            maketex::cli::addInstallHints(diagnostics, destination);
+            maketex::cli::addInstallHints(diagnostics, destination, m_stop);
         }
 
         std::vector<fs::path> publishedArtifactPaths(const BuildOptions& options) override
@@ -66,6 +71,9 @@ namespace {
 
         std::ostream& out() override { return std::cout; }
         std::ostream& err() override { return std::cerr; }
+
+    private:
+        std::stop_token m_stop; // ends a package lookup
     };
 
     // Shows the part of its child that scroll says, and keeps the offset
@@ -335,6 +343,8 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
     // build to converge.
     build.stopToken = stopToken;
 
+    InstallHistory installs;
+
     // What the last build read, if there was one, is watched from the start,
     // so an edit made during the very first build is not lost either.
     watcher.setWatchSet(
@@ -352,11 +362,14 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
             // Never prompts: the TUI owns the terminal. Installs happen only
             // into a writable TeX tree, or where the configuration or
             // --install-missing allows; otherwise a hint says what to run.
+            // The log has no place on the screen: when an install fails, its
+            // note says why and holds the end of tlmgr's output.
             std::ostringstream installLog;
             result = options.extras.installMissing
                 ? env.buildInstallingMissing(build,
                       InstallPolicy { .requested = options.extras.installMissingRequested,
-                          .destination = options.extras.installDestination },
+                          .destination = options.extras.installDestination,
+                          .history = &installs },
                       installLog)
                 : env.runBuild(build);
             env.addInstallHints(result.diagnostics, options.extras.installDestination);
@@ -389,6 +402,11 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
         // Nothing changed: the user asked for this build, so it must run even
         // though everything is up to date.
         build.forceRebuild = changed.empty();
+        if (changed.empty()) {
+            // Asked for by the user: they may have fixed what failed.
+            installs.clear();
+            forgetFailedLookups();
+        }
         callbacks.onRebuild(std::move(changed));
     }
 }
@@ -396,8 +414,19 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
 void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
     const std::stop_token& stopToken, const WatchLoopCallbacks& callbacks)
 {
-    SystemWatchEnv env;
+    SystemWatchEnv env(stopToken);
     runWatchLoop(options, watcher, stopToken, callbacks, env);
+}
+
+void printInterruptedInstalls(const BuildResult& result, std::ostream& err)
+{
+    for (const auto& d : result.diagnostics) {
+        if (d.category != "install" || d.severity != Diagnostic::Severity::Warning)
+            continue;
+        err << "maketex: warning: " << d.message << "\n";
+        if (!d.hint.empty())
+            err << "  hint: " << d.hint << "\n";
+    }
 }
 
 int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher,
@@ -438,7 +467,7 @@ int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher,
 
 int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher)
 {
-    SystemWatchEnv env;
+    SystemWatchEnv env(options.build.stopToken);
     return runWatchPlain(options, watcher, env);
 }
 

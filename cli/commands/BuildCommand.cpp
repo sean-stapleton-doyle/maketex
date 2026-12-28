@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <exception>
 #include <iostream>
+#include <stop_token>
+#include <utility>
 
 namespace maketex::cli {
 
@@ -18,6 +20,11 @@ namespace {
 
     class SystemBuildEnv final : public IBuildEnv {
     public:
+        explicit SystemBuildEnv(std::stop_token stop)
+            : m_stop(std::move(stop))
+        {
+        }
+
         BuildResult runBuild(const BuildOptions& options) override
         {
             return maketex::runBuild(options);
@@ -32,7 +39,7 @@ namespace {
         void addInstallHints(std::vector<Diagnostic>& diagnostics,
             const InstallDestination& destination) override
         {
-            maketex::cli::addInstallHints(diagnostics, destination);
+            maketex::cli::addInstallHints(diagnostics, destination, m_stop);
         }
 
         bool confirm(const std::string& question) override
@@ -51,6 +58,9 @@ namespace {
 
         std::ostream& out() override { return std::cout; }
         std::ostream& err() override { return std::cerr; }
+
+    private:
+        std::stop_token m_stop; // ends a package lookup
     };
 
 } // namespace
@@ -122,7 +132,7 @@ int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
 
 int runBuildCommand(const EffectiveOptions& options)
 {
-    SystemBuildEnv env;
+    SystemBuildEnv env(options.build.stopToken);
     if (options.build.texSystemRoots)
         refreshFontMaps(options.extras.installDestination, *options.build.texSystemRoots, env.err());
     return runBuildCommand(options, env);

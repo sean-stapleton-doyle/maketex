@@ -4,25 +4,32 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stop_token>
 #include <string>
+#include <thread>
 #include <vector>
 
 using maketex::Diagnostic;
 using maketex::cli::InstallCapability;
 using maketex::cli::installCapability;
 using maketex::cli::InstallDestination;
+using maketex::cli::InstallHistory;
+using maketex::cli::installMissingPackages;
 using maketex::cli::installPackages;
 using maketex::cli::InstallPolicy;
+using maketex::cli::InstallReport;
 using maketex::cli::InstallTarget;
 using maketex::cli::PackageLookup;
 using maketex::cli::parseSelfUpdateListing;
 using maketex::cli::planInstall;
 using maketex::cli::recoverFailedInstall;
 using maketex::cli::TexDistribution;
+using maketex::cli::TlmgrFailure;
 using maketex::cli::tlmgrSelfUpdatePending;
 namespace fs = std::filesystem;
 
@@ -258,7 +265,7 @@ TEST_F(OutdatedTlmgrTest, aFailedInstallsOutputCannotSendTheTerminalEscapes)
 
 TEST_F(OutdatedTlmgrTest, offersTheSelfUpdateThenInstalls)
 {
-    auto r = recoverFailedInstall({ "enumitem" }, { InstallCapability::Access::Direct, { } }, policy(true), m_log);
+    auto r = recoverFailedInstall({ "enumitem" }, { InstallCapability::Access::Direct, { } }, policy(true), { .detail = "refused" }, m_log);
     EXPECT_TRUE(r.installed);
     EXPECT_EQ(r.note.message, "updated tlmgr (tlmgr update --self), then installed enumitem");
     ASSERT_EQ(m_questions.size(), 1u);
@@ -268,11 +275,11 @@ TEST_F(OutdatedTlmgrTest, offersTheSelfUpdateThenInstalls)
 
 TEST_F(OutdatedTlmgrTest, declinedUpdateSaysWhatToRun)
 {
-    auto r = recoverFailedInstall({ "enumitem" }, { InstallCapability::Access::Sudo, { } }, policy(false), m_log);
+    auto r = recoverFailedInstall({ "enumitem" }, { InstallCapability::Access::Sudo, { } }, policy(false), { }, m_log);
     EXPECT_FALSE(r.installed);
     EXPECT_EQ(r.note.message,
-        "tlmgr must update itself before it can install enumitem: "
-        "run `sudo tlmgr update --self`, then build again");
+        "tlmgr must update itself before it can install enumitem");
+    EXPECT_EQ(r.note.hint, "run `sudo tlmgr update --self`, then build again");
     EXPECT_EQ(calls(), (std::vector<std::string> { "--machine-readable update --list --self" }));
 }
 
@@ -280,21 +287,22 @@ TEST_F(OutdatedTlmgrTest, withoutATerminalNothingIsAsked)
 {
     auto quiet = policy(true);
     quiet.interactive = false;
-    auto r = recoverFailedInstall({ "enumitem", "xcolor" }, { InstallCapability::Access::Direct, { } }, quiet, m_log);
+    auto r = recoverFailedInstall({ "enumitem", "xcolor" }, { InstallCapability::Access::Direct, { } }, quiet, { }, m_log);
     EXPECT_FALSE(r.installed);
     EXPECT_TRUE(m_questions.empty());
     EXPECT_EQ(r.note.message,
-        "tlmgr must update itself before it can install enumitem xcolor: "
-        "run `tlmgr update --self`, then build again");
+        "tlmgr must update itself before it can install enumitem xcolor");
+    EXPECT_EQ(r.note.hint, "run `tlmgr update --self`, then build again");
 }
 
 TEST_F(OutdatedTlmgrTest, otherInstallFailuresAreReportedAsBefore)
 {
     writeTlmgr(false);
-    auto r = recoverFailedInstall({ "enumitem" }, { InstallCapability::Access::Direct, { } }, policy(true), m_log);
+    auto r = recoverFailedInstall({ "enumitem" }, { InstallCapability::Access::Direct, { } }, policy(true), { .detail = "refused" }, m_log);
     EXPECT_FALSE(r.installed);
     EXPECT_TRUE(m_questions.empty());
-    EXPECT_EQ(r.note.message, "tlmgr install enumitem failed (see its output above)");
+    EXPECT_EQ(r.note.message, "could not install enumitem: refused");
+    EXPECT_EQ(r.note.hint, "fix the problem tlmgr reported, then build again");
 }
 
 TEST_F(OutdatedTlmgrTest, selfUpdatePendingAsksTheRepository)
@@ -302,6 +310,116 @@ TEST_F(OutdatedTlmgrTest, selfUpdatePendingAsksTheRepository)
     EXPECT_EQ(tlmgrSelfUpdatePending(), true);
     writeTlmgr(false);
     EXPECT_EQ(tlmgrSelfUpdatePending(), false);
+}
+
+#ifndef _WIN32
+// ── installs that fail, hang or are stopped ──────────────────────────────────
+
+namespace {
+
+class FailingTlmgrTest : public OutdatedTlmgrTest {
+protected:
+    void stub(const std::string& body)
+    {
+        auto tlmgr = m_dir / "bin" / "tlmgr";
+        std::ofstream(tlmgr) << "#!/bin/sh\necho \"$*\" >> '" << (m_dir / "calls").string() << "'\n"
+                             << body << "\n";
+        fs::permissions(tlmgr, fs::perms::owner_all);
+    }
+
+    InstallReport install(std::stop_token stop = { })
+    {
+        return installMissingPackages({ "enumitem" }, TexDistribution::TexLive,
+            { .requested = true, .stop = std::move(stop) }, m_log);
+    }
+};
+
+} // namespace
+
+TEST_F(FailingTlmgrTest, aRepositoryForALaterYearPointsToTheFrozenOne)
+{
+    stub("echo 'tlmgr: Local TeX Live (2025) is older than remote repository (2026).' >&2; exit 1");
+    auto report = install();
+    ASSERT_EQ(report.notes.size(), 1u);
+    EXPECT_EQ(report.notes[0].message,
+        "could not install enumitem: this TeX Live (2025) is older than its package repository (2026)");
+    EXPECT_NE(report.hints["enumitem"].find("upgrade TeX Live"), std::string::npos) << report.hints["enumitem"];
+    EXPECT_NE(report.hints["enumitem"].find("tlmgr option repository "
+                                            "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2025/tlnet-final"),
+        std::string::npos)
+        << report.hints["enumitem"];
+    // The reason is known: tlmgr is not asked whether it needs an update.
+    EXPECT_EQ(calls(), (std::vector<std::string> { "install enumitem" }));
+
+    auto pending = tlmgrSelfUpdatePending();
+    ASSERT_FALSE(pending.has_value());
+    EXPECT_EQ(pending.error().kind, TlmgrFailure::Kind::OtherRelease);
+}
+
+TEST_F(FailingTlmgrTest, theNoteHoldsWhatTlmgrSaid)
+{
+    stub("echo 'tlmgr install: package enumitem not present in repository.' >&2\n"
+         "echo 'tlmgr: An error has occurred. See above messages. Exiting.' >&2; exit 1");
+    auto report = install();
+    ASSERT_EQ(report.notes.size(), 1u);
+    EXPECT_EQ(report.notes[0].message,
+        "could not install enumitem: tlmgr install: package enumitem not present in repository.");
+    EXPECT_NE(report.notes[0].rawContext.find("An error has occurred"), std::string::npos);
+    EXPECT_EQ(report.hints["enumitem"].find("--install-missing"), std::string::npos);
+}
+
+TEST_F(FailingTlmgrTest, aStopEndsTlmgrAndSaysWhatMayBeIncomplete)
+{
+    stub("sleep 60");
+    std::stop_source source;
+    std::jthread stopper([&] {
+        // Once tlmgr runs.
+        for (int i = 0; i < 200 && calls().empty(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        source.request_stop();
+    });
+    const auto start = std::chrono::steady_clock::now();
+    auto report = install(source.get_token());
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(30));
+
+    ASSERT_EQ(report.notes.size(), 1u);
+    EXPECT_EQ(report.notes[0].severity, Diagnostic::Severity::Warning);
+    EXPECT_EQ(report.notes[0].message,
+        "could not install enumitem: tlmgr was stopped before it finished; enumitem may be incomplete");
+    EXPECT_EQ(report.hints["enumitem"], "to finish or repair it: tlmgr install --reinstall enumitem");
+    // Not followed by a check for updates.
+    EXPECT_EQ(calls(), (std::vector<std::string> { "install enumitem" }));
+
+    // Already stopped: tlmgr never starts, so nothing can be incomplete.
+    auto late = install(source.get_token());
+    EXPECT_EQ(late.notes.at(0).message, "could not install enumitem: stopped before tlmgr ran");
+    EXPECT_EQ(calls().size(), 1u);
+}
+
+TEST_F(FailingTlmgrTest, anInstallThatIsNotPossibleSaysWhatToRun)
+{
+    if (maketex::test_utils::runningAsRoot())
+        GTEST_SKIP() << "root can write anywhere";
+    makeTreeReadOnly();
+    auto report = installMissingPackages({ "enumitem" }, TexDistribution::TexLive,
+        { .requested = true, .destination = { .target = InstallTarget::System } }, m_log);
+    ASSERT_EQ(report.notes.size(), 1u);
+    EXPECT_NE(report.notes[0].message.find("is not writable"), std::string::npos) << report.notes[0].message;
+    EXPECT_EQ(report.hints["enumitem"], "install it: sudo tlmgr install enumitem");
+}
+#endif
+
+TEST(InstallHistoryTest, aFailureIsLeftAloneForAWhile)
+{
+    InstallHistory history;
+    const auto start = InstallHistory::Clock::now();
+    history.add("enumitem", { .hint = "fix it" }, start);
+    ASSERT_NE(history.recent("enumitem", start), nullptr);
+    EXPECT_EQ(history.recent("enumitem", start)->hint, "fix it");
+    EXPECT_EQ(history.recent("other", start), nullptr);
+    EXPECT_EQ(history.recent("enumitem", start + maketex::cli::kTlmgrRetryAfter), nullptr);
+    history.clear();
+    EXPECT_EQ(history.recent("enumitem", start), nullptr);
 }
 
 TEST(SelfUpdateListing, readsThePendingUpdatesBetweenTheMarkers)

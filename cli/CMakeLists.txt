@@ -14,6 +14,7 @@ add_library(maketex_cli_core STATIC
     SignalStop.cpp
     Suggest.cpp
     TerminalText.cpp
+    Tlmgr.cpp
     commands/DoctorCommand.cpp
     commands/UpdateCommand.cpp
     commands/VersionCommand.cpp

@@ -62,6 +62,16 @@ When a TeX Live package is missing, `maketex` points at the `\usepackage` line a
 
 Pass `--install-missing` to skip the question, or `--no-install-missing` to turn installs off. Where `maketex` can't ask (watch mode, CI, JSON or GitHub output), it prints the install command instead.
 
+If an install fails, the report says why and what to try next. In watch mode, `maketex` waits two minutes before it tries a failed install or package lookup again. Press `r` to try at once.
+
+`Ctrl-C`, or `q` in watch mode, stops a running `tlmgr`. The package may then be incomplete, so `maketex` prints the command that repairs it.
+
+After a new TeX Live release, `tlmgr` can't install packages into last year's TeX Live from the current repository. Either [upgrade TeX Live](https://tug.org/texlive/upgrade.html), or use the packages frozen for your year. For example, for 2025:
+
+```sh
+sudo tlmgr option repository https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2025/tlnet-final
+```
+
 #### Choose where packages go
 
 Set `install-to` in [`maketex.toml`](configuration.md), or pass `--install-to`:
@@ -175,6 +185,8 @@ maketex doctor thesis.tex --install-missing
 Lists the config file in use, the settings that are not at their defaults and what set them, and your TeX distribution, engines, and tools. With a `.tex` file, also checks its class, packages, required tools, and whether `--shell-escape` is needed. Also checks the engine program and the `[[tool]]` programs your configuration names. A missing `[[tool]]` program is a warning until the document has made a file that triggers the tool.
 
 Exits `0` if everything needed is installed, or `3` otherwise. Warnings are counted in the last line and don't change the exit code.
+
+With `--install-missing`, it first installs what the document lacks, the same way a build does, and says why if it can't. This needs a document.
 
 ## Updating
 

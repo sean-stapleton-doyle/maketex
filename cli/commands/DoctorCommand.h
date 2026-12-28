@@ -35,9 +35,9 @@ public:
     virtual InstallCapability installCapability(TexDistribution distro,
         bool interactive, const InstallDestination& destination) = 0;
     virtual PackageLookup packageLookup(TexDistribution distro) = 0;
-    // tlmgr must update itself before it installs anything; nullopt when
-    // tlmgr could not say (offline).
-    virtual std::optional<bool> tlmgrSelfUpdatePending() = 0;
+    // tlmgr must update itself before it installs anything; an error when
+    // tlmgr could not say.
+    virtual std::expected<bool, TlmgrFailure> tlmgrSelfUpdatePending() = 0;
     virtual DocumentRequirements analyzeRequirements(
         const std::filesystem::path& texFile) = 0;
     virtual EngineChoice chooseEngine(const BuildOptions& build) = 0;
@@ -45,8 +45,9 @@ public:
         const std::vector<std::string>& files,
         const std::filesystem::path& workingDir,
         const Environment& buildEnv) = 0;
-    virtual TreeInstall installPackages(const std::vector<std::string>& packages,
-        const InstallCapability& capability, std::ostream& log) = 0;
+    virtual InstallReport installMissingPackages(const std::vector<std::string>& packages,
+        TexDistribution distro, bool interactive, const InstallDestination& destination,
+        std::ostream& log) = 0;
     virtual bool isInteractive() const = 0;
     virtual std::ostream& out() = 0;
     virtual std::ostream& err() = 0;

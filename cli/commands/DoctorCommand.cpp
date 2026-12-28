@@ -16,8 +16,11 @@
 #include <cstdlib>
 #include <format>
 #include <iostream>
+#include <map>
 #include <set>
+#include <stop_token>
 #include <string_view>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -99,6 +102,11 @@ namespace {
 
     class SystemDoctorEnv final : public IDoctorEnv {
     public:
+        explicit SystemDoctorEnv(std::stop_token stop)
+            : m_stop(std::move(stop))
+        {
+        }
+
         std::optional<fs::path> findProgram(const std::string& name) override
         {
             return maketex::cli::findProgram(name);
@@ -123,13 +131,13 @@ namespace {
 
         PackageLookup packageLookup(TexDistribution distro) override
         {
-            return distro == TexDistribution::TexLive ? tlmgrLookup(build::defaultCacheDir())
+            return distro == TexDistribution::TexLive ? tlmgrLookup(build::defaultCacheDir(), { .stop = m_stop })
                                                       : PackageLookup { };
         }
 
-        std::optional<bool> tlmgrSelfUpdatePending() override
+        std::expected<bool, TlmgrFailure> tlmgrSelfUpdatePending() override
         {
-            return maketex::cli::tlmgrSelfUpdatePending();
+            return maketex::cli::tlmgrSelfUpdatePending(m_stop);
         }
 
         DocumentRequirements analyzeRequirements(const fs::path& texFile) override
@@ -148,10 +156,17 @@ namespace {
             return kpsewhichFindTexFiles(files, workingDir, buildEnv);
         }
 
-        TreeInstall installPackages(const std::vector<std::string>& packages,
-            const InstallCapability& capability, std::ostream& log) override
+        InstallReport installMissingPackages(const std::vector<std::string>& packages,
+            TexDistribution distro, bool interactive, const InstallDestination& destination,
+            std::ostream& log) override
         {
-            return maketex::cli::installPackages(packages, capability, log);
+            return maketex::cli::installMissingPackages(packages, distro,
+                { .interactive = interactive,
+                    .requested = true,
+                    .confirm = askOnTerminal,
+                    .destination = destination,
+                    .stop = m_stop },
+                log);
         }
 
         bool isInteractive() const override
@@ -161,6 +176,9 @@ namespace {
 
         std::ostream& out() override { return std::cout; }
         std::ostream& err() override { return std::cerr; }
+
+    private:
+        std::stop_token m_stop; // ends a running tlmgr
     };
 
     std::string_view distributionName(TexDistribution d)
@@ -279,13 +297,33 @@ namespace {
         return gaps;
     }
 
+    void reportUncheckedTlmgr(Report& report, const TlmgrFailure& failure)
+    {
+        using Kind = TlmgrFailure::Kind;
+        switch (failure.kind) {
+        case Kind::Stopped:
+            return;
+        case Kind::OtherRelease:
+            report.warn("tlmgr cannot install packages", failure.detail, repositoryHint(failure));
+            return;
+        case Kind::Unreachable:
+            report.info("tlmgr updates", "could not reach the package repository to check");
+            return;
+        case Kind::CannotRun:
+        case Kind::TimedOut:
+        case Kind::Failed:
+            report.info("tlmgr updates", "could not check: " + failure.detail);
+            return;
+        }
+    }
+
     // A TeX Live older than its package repository installs nothing until
     // tlmgr updates itself, so every missing-package install would fail.
     void checkTlmgrCurrent(Report& report, IDoctorEnv& env, InstallCapability::Access access)
     {
         auto pending = env.tlmgrSelfUpdatePending();
         if (!pending)
-            report.info("tlmgr updates", "could not reach the package repository to check");
+            reportUncheckedTlmgr(report, pending.error());
         else if (*pending)
             report.warn("tlmgr needs updating", "it refuses to install packages until it updates itself",
                 access == InstallCapability::Access::Direct ? "run: tlmgr update --self"
@@ -344,22 +382,44 @@ namespace {
         return tex;
     }
 
-    void maybeInstallMissing(const EffectiveOptions& options, const DocumentRequirements& req,
+    // What to do instead about packages that could not be installed, by the
+    // file or program they provide.
+    using InstallHints = std::map<std::string, std::string>;
+
+    InstallHints installMissing(const EffectiveOptions& options, const DocumentRequirements& req,
         const fs::path& docDir, const EngineChoice& engine, TexDistribution distro,
         const PackageLookup& lookup, bool interactive, IDoctorEnv& env)
     {
+        const auto& destination = options.extras.installDestination;
         auto gaps = documentGaps(req, docDir, engineProgram(options.build, engine.kind),
-            options.extras.installDestination.env, env);
+            destination.env, env);
         if (gaps.empty())
-            return;
+            return { };
         auto plan = planInstall(gaps, lookup);
-        auto capability = env.installCapability(distro, interactive, options.extras.installDestination);
-        if (plan.packages.empty() || capability.access == InstallCapability::Access::Unavailable)
-            return;
-        auto outcome = env.installPackages(plan.packages, capability, env.err());
-        if (!outcome.refused.empty())
-            env.err() << std::format("maketex: tlmgr can install {} only into the TeX installation\n",
-                joined(outcome.refused));
+        if (!plan.unresolved.empty())
+            env.err() << std::format("maketex: found no package to install for {}\n", joined(plan.unresolved));
+        if (plan.packages.empty())
+            return { };
+
+        auto outcome = env.installMissingPackages(plan.packages, distro, interactive, destination, env.err());
+        for (const auto& note : outcome.notes) {
+            env.err() << "maketex: " << note.message << "\n";
+            if (!note.hint.empty())
+                env.err() << "  hint: " << note.hint << "\n";
+        }
+        InstallHints hints;
+        for (const auto& gap : gaps)
+            if (auto package = packageProviding(gap.missingFile, lookup))
+                if (auto hint = outcome.hints.find(*package); hint != outcome.hints.end())
+                    hints.emplace(gap.missingFile, hint->second);
+        return hints;
+    }
+
+    // The usual hint for missing, unless that install was just tried.
+    std::string hintUnlessTried(const InstallHints& tried, const std::string& missing, const std::string& usual)
+    {
+        auto hint = tried.find(missing);
+        return hint == tried.end() ? usual : hint->second;
     }
 
     // A program on PATH that fails when run: a problem when this document
@@ -391,7 +451,8 @@ namespace {
 
     void checkEngines(Report& report, IDoctorEnv& env, const EffectiveOptions& options,
         const std::optional<DocumentRequirements>& req, const fs::path& docDir,
-        const EngineChoice& engine, TexDistribution distro, const PackageLookup& lookup)
+        const EngineChoice& engine, TexDistribution distro, const PackageLookup& lookup,
+        const InstallHints& tried)
     {
         report.section("Engines");
         const auto& configured = options.build.engineArguments.program;
@@ -409,7 +470,7 @@ namespace {
                     reportBroken(report, name, version.error(), needed);
             } else if (needed) {
                 report.fail(name, "not installed — this document needs it",
-                    installHint(name, distro, lookup));
+                    hintUnlessTried(tried, name, installHint(name, distro, lookup)));
             } else {
                 report.info(name, "not installed");
             }
@@ -458,7 +519,7 @@ namespace {
 
     void checkTools(Report& report, IDoctorEnv& env,
         const std::optional<DocumentRequirements>& req,
-        TexDistribution distro, const PackageLookup& lookup)
+        TexDistribution distro, const PackageLookup& lookup, const InstallHints& tried)
     {
         report.section("Tools");
         for (const auto& tool : kTools) {
@@ -474,7 +535,7 @@ namespace {
                     report.ok(name, version->empty() ? std::format("for {}", tool.purpose) : *version);
             } else if (needed) {
                 report.fail(name, std::format("not installed — this document {}", need->second),
-                    installHint(name, distro, lookup));
+                    hintUnlessTried(tried, name, installHint(name, distro, lookup)));
             } else {
                 report.info(name, std::format("not installed (needed for {})", tool.purpose));
             }
@@ -483,7 +544,8 @@ namespace {
 
     void checkDocument(Report& report, IDoctorEnv& env, const EffectiveOptions& options,
         const DocumentRequirements& req, const fs::path& docDir,
-        const EngineChoice& engine, const TexInstallation& tex, const PackageLookup& lookup)
+        const EngineChoice& engine, const TexInstallation& tex, const PackageLookup& lookup,
+        const InstallHints& tried)
     {
         report.section(std::format("Document {}", options.build.texFile.filename().string()));
         report.ok("engine",
@@ -512,7 +574,9 @@ namespace {
         // document needs; here only its TeX files.
         for (const auto& gap : gaps)
             if (gap.category == "missing-file")
-                report.fail(gap.missingFile, "not installed", installHint(gap.missingFile, tex.distro, lookup, options.extras.installDestination));
+                report.fail(gap.missingFile, "not installed",
+                    hintUnlessTried(tried, gap.missingFile,
+                        installHint(gap.missingFile, tex.distro, lookup, options.extras.installDestination)));
         if (req.needsShellEscape && !options.build.shellEscape)
             report.warn("shell escape", "the document runs external programs (minted, svg, tikz externalize)",
                 "build with --shell-escape, or set `shell-escape = true` in maketex.toml "
@@ -554,15 +618,20 @@ int runDoctorCommand(const EffectiveOptions& options, IDoctorEnv& env)
     // doctor diagnoses by default; when --install-missing is given explicitly,
     // install missing engines, tools, and packages before reporting so every
     // section reflects the final state of the system.
+    InstallHints tried;
     if (req && options.extras.installMissingRequested && tex.kpsewhichWorks)
-        maybeInstallMissing(options, *req, docDir, engine, distro, lookup, interactive, env);
+        tried = installMissing(options, *req, docDir, engine, distro, lookup, interactive, env);
 
-    checkEngines(report, env, options, req, docDir, engine, distro, lookup);
-    checkTools(report, env, req, distro, lookup);
+    checkEngines(report, env, options, req, docDir, engine, distro, lookup, tried);
+    checkTools(report, env, req, distro, lookup, tried);
     checkCustomTools(report, env, options.build, docDir);
 
     if (req) {
-        checkDocument(report, env, options, *req, docDir, engine, tex, lookup);
+        checkDocument(report, env, options, *req, docDir, engine, tex, lookup, tried);
+    } else if (options.extras.installMissingRequested) {
+        env.out() << "\n";
+        report.warn("missing packages", "nothing was installed, because there is no document to check",
+            "name one: maketex doctor thesis.tex --install-missing");
     } else {
         env.out() << "\n(pass a document — `maketex doctor thesis.tex` — to check its packages too)\n";
     }
@@ -581,7 +650,7 @@ int runDoctorCommand(const EffectiveOptions& options, IDoctorEnv& env)
 
 int runDoctorCommand(const EffectiveOptions& options)
 {
-    SystemDoctorEnv env;
+    SystemDoctorEnv env(options.build.stopToken);
     return runDoctorCommand(options, env);
 }
 

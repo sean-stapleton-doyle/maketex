@@ -1,11 +1,13 @@
 #include "CtanMirror.h"
 
 #include "PackageTree.h"
+#include "Tlmgr.h"
 
 #include "maketex/Process.h"
 
 #include <chrono>
 #include <fstream>
+#include <mutex>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -17,6 +19,24 @@ namespace {
     constexpr std::string_view kRepository = "https://mirror.ctan.org/systems/texlive/tlnet";
     // A checksum of about 160 bytes that every mirror of tlnet holds.
     constexpr std::string_view kProbe = "/tlpkg/texlive.tlpdb.sha512";
+
+    // The mirror found, for the rest of the run. Finding none is remembered
+    // only for a while: a watch session may come back online.
+    std::optional<std::string> knownMirror(const std::stop_token& stop)
+    {
+        using Clock = std::chrono::steady_clock;
+        static std::mutex mutex;
+        static std::optional<std::string> mirror;
+        static std::optional<Clock::time_point> failedAt;
+        std::lock_guard lock(mutex);
+        if (mirror || (failedAt && Clock::now() - *failedAt < kTlmgrRetryAfter))
+            return mirror;
+        mirror = findMirror(stop);
+        failedAt.reset();
+        if (!mirror && !stop.stop_requested())
+            failedAt = Clock::now();
+        return mirror;
+    }
 
 } // namespace
 
@@ -44,7 +64,7 @@ bool isCtanRedirector(std::string_view repository)
 
 // Follows the redirector until it leads to a mirror that answers. Each
 // request can be sent to a different one.
-std::optional<std::string> findMirror()
+std::optional<std::string> findMirror(const std::stop_token& stop)
 {
     constexpr int kAttempts = 5; // each can be sent to a different mirror
 #ifdef _WIN32
@@ -56,8 +76,8 @@ std::optional<std::string> findMirror()
         "--connect-timeout", "2", "--max-time", "5", "--output", sink,
         "--write-out", "%{url_effective}", std::string(kRepository) + std::string(kProbe) };
     try {
-        for (int attempt = 0; attempt < kAttempts; ++attempt) {
-            auto r = Process(args).wait({ .timeout = std::chrono::seconds(10) });
+        for (int attempt = 0; attempt < kAttempts && !stop.stop_requested(); ++attempt) {
+            auto r = Process(args).wait({ .timeout = std::chrono::seconds(10), .stop = stop });
             std::string_view url = r.stdoutOutput;
             if (r.exitCode == 0 && url.starts_with("http") && url.ends_with(kProbe))
                 return std::string(url.substr(0, url.size() - kProbe.size()));
@@ -68,7 +88,7 @@ std::optional<std::string> findMirror()
     return std::nullopt;
 }
 
-std::vector<std::string> repositoryArguments(bool forUserTree)
+std::vector<std::string> repositoryArguments(bool forUserTree, const std::stop_token& stop)
 {
     const auto repository = configuredRepository(kpseValue("TEXMFROOT", { }));
     if (repository.empty())
@@ -79,7 +99,7 @@ std::vector<std::string> repositoryArguments(bool forUserTree)
             return { "--repository", repository };
         return { };
     }
-    static const auto mirror = findMirror(); // once per run of maketex
+    const auto mirror = knownMirror(stop);
     if (!mirror)
         return { };
     return { "--repository", *mirror };

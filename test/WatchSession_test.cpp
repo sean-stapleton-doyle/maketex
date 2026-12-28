@@ -11,6 +11,7 @@
 #include <chrono>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -119,6 +120,7 @@ public:
 
     std::vector<BuildOptions> seenBuildOptions;
     std::vector<InstallPolicy> seenInstallPolicies;
+    std::function<void(const InstallPolicy&)> onInstallBuild;
     int addHintsCalls = 0;
     std::ostringstream outStream;
     std::ostringstream errStream;
@@ -134,6 +136,8 @@ public:
     {
         seenBuildOptions.push_back(options);
         seenInstallPolicies.push_back(policy);
+        if (onInstallBuild)
+            onInstallBuild(policy);
         return nextBuildOutcome();
     }
 
@@ -547,6 +551,43 @@ TEST(WatchSessionTest, theDiagnosticsScrollToTheLastOne)
     scrollOnEvent(scroll, Event::End);
     state.lastResult.diagnostics.resize(2);
     EXPECT_TRUE(shows(draw(), 1));
+}
+
+TEST(WatchSessionTest, failedInstallsAreRememberedUntilARebuildIsAskedFor)
+{
+    std::stop_source stop;
+    FakeFileWatcher watcher(stop);
+    watcher.scriptedChanges = { { "/project/main.tex" }, { } }; // a save, then `r`
+    FakeWatchEnv env;
+    EffectiveOptions opts;
+    opts.build.texFile = "/project/main.tex";
+
+    std::vector<bool> known;
+    env.onInstallBuild = [&](const InstallPolicy& policy) {
+        ASSERT_NE(policy.history, nullptr);
+        known.push_back(policy.history->recent("enumitem") != nullptr);
+        policy.history->add("enumitem", { .hint = "fix it" });
+    };
+    WatchLoopCallbacks callbacks { .observer = { },
+        .onResult = [](const BuildResult&, std::chrono::milliseconds, std::size_t) { },
+        .onRebuild = [](const std::vector<fs::path>&) { } };
+    runWatchLoop(opts, watcher, stop.get_token(), callbacks, env);
+
+    EXPECT_EQ(known, (std::vector<bool> { false, true, false }));
+}
+
+TEST(WatchSessionTest, quittingRepeatsTheInstallsItCutShort)
+{
+    auto result = makeResult(DriverResult {
+        .diagnostics = {
+            Diagnostic { .severity = Diagnostic::Severity::Info, .message = "installed a", .category = "install" },
+            Diagnostic { .severity = Diagnostic::Severity::Warning, .message = "b may be incomplete", .category = "install", .hint = "repair b" },
+            Diagnostic { .severity = Diagnostic::Severity::Warning, .message = "other", .category = "reference" },
+        },
+    });
+    std::ostringstream err;
+    maketex::cli::printInterruptedInstalls(result, err);
+    EXPECT_EQ(err.str(), "maketex: warning: b may be incomplete\n  hint: repair b\n");
 }
 
 TEST(WatchSessionTest, runWatchPlainFormatsPlainAndStyledReports)
