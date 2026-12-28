@@ -242,6 +242,8 @@ add_library(maketex STATIC
 add_library(maketex::maketex ALIAS maketex)
 
 target_include_directories(maketex PUBLIC include)
+# The headers use std::expected: a project that asks for less gets C++23.
+target_compile_features(maketex PUBLIC cxx_std_23)
 
 target_link_libraries(maketex PUBLIC
     BLAKE3::blake3
