@@ -22,6 +22,7 @@
 #include "maketex/engines/EngineFactory.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
+#include <sqlite3.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -49,10 +50,19 @@ std::string_view version()
 
 namespace {
 
+    std::runtime_error cannotWriteTo(const fs::path& dir, const std::string& reason)
+    {
+        return std::runtime_error("cannot write to " + dir.string() + ": " + reason
+            + " (make the folder writable, or choose another output folder with -o)");
+    }
+
     fs::path prepareOutputDir(const BuildOptions& options, const ReadGuard& readGuard)
     {
         fs::path outDir = options.resolvedOutputDir();
-        fs::create_directories(outDir);
+        std::error_code ec;
+        fs::create_directories(outDir, ec);
+        if (ec)
+            throw cannotWriteTo(outDir, ec.message());
         if (options.usesDefaultOutputDir())
             build::ignoreInVersionControl(outDir, readGuard);
         build::mirrorSourceDirectories(options.texFile.parent_path(), outDir);
@@ -243,6 +253,10 @@ namespace {
             }
             return open();
         } catch (const SQLite::Exception& e) {
+            // The database is the first file a build creates here.
+            std::error_code ec;
+            if (e.getErrorCode() == SQLITE_CANTOPEN && !fs::exists(fs::symlink_status(path, ec)))
+                throw cannotWriteTo(path.parent_path(), "no file can be created there");
             throw std::runtime_error(
                 "cannot use the build state in " + path.string() + ": " + e.what());
         }

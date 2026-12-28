@@ -19,7 +19,7 @@ maketex version                        # print the version and platform
 2. `main` in [`maketex.toml`](configuration.md).
 3. The `.tex` file in the current directory that starts with `\documentclass` (ignoring `subfiles` chapters). If several match, `main.tex` or `<dirname>.tex` wins.
 
-If a file contains `% !TEX root = ../thesis.tex`, `maketex` builds that root file instead.
+If a file contains `% !TEX root = ../thesis.tex`, `maketex` builds that root file instead, with the root's `maketex.toml`. If the comment names a file that does not exist, `maketex` warns and builds the file you passed.
 
 ## Building
 
@@ -36,7 +36,7 @@ By default, build files (`.aux`, `.log`, `.fls`, `.maketex.db`) go into `.makete
 
 Unless you pass `--engine`, `maketex` picks the engine automatically:
 
-1. `% !TeX program = xelatex` near the top of the file.
+1. `% !TeX program = xelatex` near the top of the file. `maketex` warns about a name it does not know and goes on to the next step.
 2. TeXstudio's `% !TeX TXS-program:compile = txs:///xelatex` (or a `txs:///latexmk/...` command with `-xelatex`, `-lualatex`, `-pdfxe`, or `-pdflua`).
 3. Preamble packages: `luacode` / `\directlua` / TikZ `graphdrawing` → `lualatex`; `xeCJK` / `mathspec` → `xelatex`; `fontspec` / `unicode-math` / `polyglossia` → `lualatex`. Packages inside an engine test (`\ifxetex`, `\ifluatex`, `\ifxetexorluatex`, `\iftutex`, `\ifPDFTeX`, ... up to its `\fi`) don't count: a document that tests the engine already supports each one.
 4. Otherwise, `pdflatex`.
@@ -113,9 +113,25 @@ Documents that run external programs (`minted`, `svg`) require `--shell-escape`.
 | `--max-passes <n>` | Maximum engine passes (default: `8`) |
 | `--timeout <seconds>` | Kill any engine or tool run after `<seconds>` |
 | `--install-missing` / `--no-install-missing` | Auto-install missing TeX Live packages (default: on) |
-| `-v`, `--verbose` | List every diagnostic, repeats and all box warnings included, with raw log context |
+| `-v`, `--verbose` | List every diagnostic, repeats and all box warnings included, with raw log context. Also print the config file in use and where each setting came from (on stderr) |
 | `--plain` | Disable terminal colors and styling |
 | `--config <path>` / `--no-config` | Use a specific config file or ignore config files |
+
+### Coming from latexmk
+
+`maketex` does not accept `latexmk`'s options. If you pass a common one, it names the equivalent and exits with code `2`:
+
+| latexmk | maketex |
+|---|---|
+| `-pdf` | Not needed |
+| `-xelatex`, `-lualatex` | `--engine xelatex`, `--engine lualatex` |
+| `-pvc` | `maketex watch` |
+| `-c`, `-C` | `maketex clean`, `maketex clean --all` |
+| `-outdir=build` | `-o build` |
+| `-shell-escape` | `--shell-escape` |
+| `-f` | `--no-halt-on-error` |
+| `-g` | `maketex clean`, then `maketex` |
+| `-interaction=...` | Not needed: `maketex` never stops to ask |
 
 ### Exit codes
 
@@ -153,7 +169,7 @@ maketex doctor thesis.tex
 maketex doctor thesis.tex --install-missing
 ```
 
-Lists your TeX distribution, engines, and tools. With a `.tex` file, also checks its class, packages, required tools, and whether `--shell-escape` is needed. Exits `0` if everything needed is installed, or `3` otherwise.
+Lists the config file in use, the settings that are not at their defaults and what set them, and your TeX distribution, engines, and tools. With a `.tex` file, also checks its class, packages, required tools, and whether `--shell-escape` is needed. Exits `0` if everything needed is installed, or `3` otherwise.
 
 ## Updating
 

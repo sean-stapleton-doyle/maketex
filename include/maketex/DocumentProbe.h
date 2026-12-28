@@ -24,6 +24,12 @@ struct MagicComments {
     // The comment the program came from: "% !TeX program" or
     // "% !TeX TXS-program". Empty when program is unset.
     std::string programComment;
+    // Where root was named, 1-based, and the text naming it.
+    int rootLine = 0;
+    std::string rootText;
+    // A "!TeX program" that is no known engine, when program is unset.
+    std::string unknownProgram;
+    int unknownProgramLine = 0;
 };
 
 // Reads magic comments from the leading lines of texFile. Returns an empty
@@ -36,6 +42,24 @@ MagicComments readMagicComments(const std::filesystem::path& texFile);
 // within set, a root outside that directory is not followed: the chain
 // stops at the last file inside it.
 std::filesystem::path resolveRootDocument(const std::filesystem::path& texFile,
+    const std::optional<std::filesystem::path>& within = std::nullopt);
+
+// A magic comment that has no effect, for the caller to report.
+struct MagicCommentProblem {
+    enum class Kind {
+        MissingRoot, // "!TEX root" names no file
+        RootCycle, // the roots lead back to a file already seen
+        UnknownProgram, // "!TeX program" names no known engine
+    };
+    Kind kind = Kind::MissingRoot;
+    std::filesystem::path file; // the file with the comment
+    int line = 0; // 1-based
+    std::string value; // what the comment names
+};
+
+// The magic comments resolveRootDocument and detectEngine pass over on the
+// way from texFile to its engine.
+std::vector<MagicCommentProblem> magicCommentProblems(const std::filesystem::path& texFile,
     const std::optional<std::filesystem::path>& within = std::nullopt);
 
 // The .tex files directly in dir that start a document (an uncommented

@@ -24,8 +24,11 @@ static int run(int argc, char* argv[], const std::stop_token& stop)
     auto args = normalizeArgv(std::vector<std::string>(argv + 1, argv + argc));
 
     auto parsed = parseCliArgs(args);
-    if (!parsed.args)
+    if (!parsed.args) {
+        if (!parsed.error.empty())
+            std::cerr << "maketex: " << parsed.error << "\n";
         return parsed.exitCode;
+    }
 
     // These need no document or config.
     if (parsed.args->command == Command::Version)
@@ -38,12 +41,8 @@ static int run(int argc, char* argv[], const std::stop_token& stop)
     std::optional<Config> config;
     if (!parsed.args->noConfig) {
         std::optional<fs::path> configPath = parsed.args->configPath;
-        if (!configPath) {
-            fs::path searchStart = parsed.args->texFile
-                ? fs::absolute(*parsed.args->texFile).parent_path()
-                : fs::current_path();
-            configPath = findConfigFile(searchStart);
-        }
+        if (!configPath)
+            configPath = findConfigFile(configSearchDir(*parsed.args));
         if (configPath) {
             auto loaded = loadConfig(*configPath);
             if (!loaded) {
@@ -61,6 +60,12 @@ static int run(int argc, char* argv[], const std::stop_token& stop)
         std::cerr << "maketex: " << options.error() << "\n";
         return kExitUsage;
     }
+
+    for (const auto& warning : options->warnings)
+        std::cerr << "maketex: warning: " << warning << "\n";
+    // doctor lists them in its report.
+    if (options->extras.verbose && options->command != Command::Doctor)
+        printSettings(*options, std::cerr);
 
     options->build.stopToken = stop;
 

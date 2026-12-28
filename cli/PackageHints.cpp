@@ -5,6 +5,7 @@
 #include "maketex/Process.h"
 #include "maketex/build/TexSystemRoots.h"
 #include "maketex/diagnostics/LogLines.h"
+#include "maketex/engines/EngineFactory.h"
 
 #include <nlohmann/json.hpp>
 
@@ -187,6 +188,12 @@ std::string installHint(const std::string& missing, TexDistribution distro,
     }
     if (auto package = packageProviding(missing, { }))
         return std::format("install the TeX package `{}`", *package);
+    // Usually no TeX at all. Saying again that it is missing helps nobody.
+    if (parseEngineKind(missing))
+        return "install TeX Live (MacTeX or BasicTeX on macOS), or add its bin directory to PATH; "
+               "`maketex doctor` checks the installation";
+    if (!isFile)
+        return std::format("install {}, or add its folder to PATH", missing);
     return std::format("{} is not installed", missing);
 }
 

@@ -421,11 +421,23 @@ namespace {
                 "(only for documents you trust)");
     }
 
+    void reportConfiguration(Report& report, const EffectiveOptions& options)
+    {
+        report.section("Configuration");
+        if (options.configFile)
+            report.info("config file", options.configFile->string());
+        else
+            report.info("no config file in use");
+        for (const auto& setting : options.settings)
+            report.info(setting.name, std::format("{} ({})", setting.value, setting.source));
+    }
+
 } // namespace
 
 int runDoctorCommand(const EffectiveOptions& options, IDoctorEnv& env)
 {
     Report report(env.out());
+    reportConfiguration(report, options);
     const bool interactive = env.isInteractive();
 
     const TexDistribution distro = checkTexInstallation(report, env, interactive, options.extras.installDestination);

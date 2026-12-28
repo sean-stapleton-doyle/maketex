@@ -396,3 +396,19 @@ TEST(DoctorCommandTest, reportsTlmgrCurrentOrUncheckable)
     EXPECT_EQ(miktex.outStream.str().find("tlmgr needs updating"), std::string::npos)
         << miktex.outStream.str();
 }
+
+TEST(DoctorCommandTest, showsTheConfigFileAndWhereSettingsCameFrom)
+{
+    FakeDoctorEnv env;
+    EffectiveOptions opts;
+    opts.configFile = "/project/maketex.toml";
+    opts.settings = { { "engine", "xelatex", "--engine" } };
+    runDoctorCommand(opts, env);
+    auto out = env.outStream.str();
+    EXPECT_NE(out.find("- config file  " + opts.configFile->string()), std::string::npos) << out;
+    EXPECT_NE(out.find("- engine  xelatex (--engine)"), std::string::npos) << out;
+
+    FakeDoctorEnv bare;
+    runDoctorCommand(EffectiveOptions { }, bare);
+    EXPECT_NE(bare.outStream.str().find("no config file in use"), std::string::npos) << bare.outStream.str();
+}

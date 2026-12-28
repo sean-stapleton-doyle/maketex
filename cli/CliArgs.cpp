@@ -1,22 +1,37 @@
 #include "CliArgs.h"
 
+#include "LatexmkFlags.h"
+#include "Suggest.h"
+
 #include "maketex/Build.h"
 
 #include <CLI/CLI.hpp>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
+#include <filesystem>
+#include <format>
 #include <string_view>
+#include <system_error>
 
 namespace maketex::cli {
+
+namespace {
+
+    // "help" is not a subcommand, but typed like one.
+    constexpr auto kCommands = std::to_array<std::string_view>(
+        { "build", "watch", "clean", "doctor", "update", "version", "help" });
+
+} // namespace
 
 std::vector<std::string> normalizeArgv(std::vector<std::string> args)
 {
     if (args.empty())
         return { "build" }; // the document is found in cwd or the config
 
-    static constexpr std::string_view kSubcommands[] = { "build", "watch", "clean", "doctor", "update", "version" };
     auto isSubcommand = [](std::string_view arg) {
-        return std::ranges::find(kSubcommands, arg) != std::ranges::end(kSubcommands);
+        return arg != "help" && std::ranges::contains(kCommands, arg);
     };
 
     const std::string& first = args.front();
@@ -51,7 +66,28 @@ std::vector<std::string> normalizeArgv(std::vector<std::string> args)
     return args;
 }
 
+std::optional<std::string> mistypedCommand(const std::string& word)
+{
+    auto command = closestMatch(word, kCommands);
+    if (!command)
+        return std::nullopt;
+    return std::format("no file or command named `{}`\n  hint: did you mean `maketex {}`?", word, *command);
+}
+
 namespace {
+
+    CLI::Validator wholeNumber()
+    {
+        return { [](const std::string& text) {
+                    int value = 0;
+                    const char* end = text.data() + text.size();
+                    auto [last, ec] = std::from_chars(text.data(), end, value);
+                    if (ec == std::errc { } && last == end && value > 0)
+                        return std::string { };
+                    return std::format("must be a whole number, 1 or more, but is `{}`", text);
+                },
+            "POSITIVE" };
+    }
 
     void addInstallMissing(CLI::App& sub, CliArgs& out)
     {
@@ -114,7 +150,7 @@ namespace {
             "Disable precompiled preamble caching (default)");
         sub.add_option("--max-passes", out.maxPasses,
                "Give up after this many engine passes")
-            ->check(CLI::PositiveNumber);
+            ->check(wholeNumber());
         addInstallMissing(sub, out);
         sub.add_flag_callback(
             "--warnings-as-errors", [&out] { out.warningsAsErrors = true; },
@@ -124,7 +160,7 @@ namespace {
             "Allow warnings without failing the build (default)");
         sub.add_option("--timeout", out.timeoutSeconds,
                "Kill any engine or tool run that takes longer than this many seconds")
-            ->check(CLI::PositiveNumber);
+            ->check(wholeNumber());
     }
 
     void addCommonOptions(CLI::App& sub, CliArgs& out)
@@ -138,6 +174,131 @@ namespace {
                            ->check(CLI::ExistingFile);
         sub.add_flag("--no-config", out.noConfig, "Ignore any maketex.toml")
             ->excludes(config);
+    }
+
+    bool takesValue(const CLI::Option& option) { return option.get_items_expected_max() > 0; }
+
+    std::vector<std::string_view> longOptions(const CLI::App& sub)
+    {
+        std::vector<std::string_view> names;
+        for (const auto* option : sub.get_options())
+            names.insert(names.end(), option->get_lnames().begin(), option->get_lnames().end());
+        return names;
+    }
+
+    // What to say about name ("--enigne", "-x"), which sub does not have.
+    std::string unknownOption(const CLI::App& app, const CLI::App& sub, const std::string& name)
+    {
+        auto message = std::format("unknown option {}\n  hint: ", name);
+        const auto bare = std::string_view(name).substr(std::min(name.find_first_not_of('-'), name.size()));
+        const auto known = longOptions(sub);
+        // One dash instead of two, as TeX programs take them.
+        if (std::ranges::contains(known, bare))
+            return message + std::format("did you mean --{}?", bare);
+        if (auto match = closestMatch(bare, known))
+            return message + std::format("did you mean --{}?", *match);
+        for (const auto* other : app.get_subcommands([](const CLI::App*) { return true; }))
+            if (other->get_option_no_throw(name))
+                return message + std::format("it belongs to `maketex {}`", other->get_name());
+        return message + std::format("`maketex {} --help` lists the options", sub.get_name());
+    }
+
+    // The error in an argument starting with a dash, if CLI11 would misread
+    // it or explain it badly. option is the one it names, or null.
+    std::optional<std::string> optionProblem(const CLI::App& app, const CLI::App& sub,
+        const std::string& arg, const CLI::Option* option)
+    {
+        const auto equals = arg.find('=');
+        const std::string name = arg.substr(0, equals);
+        const bool isShort = !arg.starts_with("--");
+        if (option && isShort && equals == 2 && takesValue(*option))
+            return std::format("cannot read {}\n  hint: use `{} {}`", arg, name, arg.substr(3));
+        if (option)
+            return std::nullopt;
+        if (app.get_option_no_throw(name))
+            return std::format("{} takes no command\n  hint: run `maketex {}`", name, name);
+        if (auto advice = latexmkAdvice(arg))
+            return std::format("{} is a latexmk option\n  hint: {}", name, *advice);
+        if (!isShort || std::ranges::contains(longOptions(sub), name.substr(1)))
+            return unknownOption(app, sub, name);
+        const auto* first = sub.get_option_no_throw(name.substr(0, 2));
+        if (!first)
+            return unknownOption(app, sub, name);
+        // `-ofolder` is fine, but not a mistyped -outdir: it would create a
+        // folder with the rest of the word as its name.
+        static constexpr auto kFolderOptions = std::to_array<std::string_view>(
+            { "outdir", "output-dir", "output-directory", "output" });
+        const auto word = std::string_view(name).substr(1);
+        if (takesValue(*first)
+            && (equals != std::string::npos || std::ranges::contains(kFolderOptions, word)
+                || closestMatch(word, kFolderOptions)))
+            return std::format("cannot read {}\n  hint: use `-o <folder>` for the output folder", arg);
+        return std::nullopt;
+    }
+
+    // Whether the argument after arg is its value: `-o build`, `-vo build`.
+    bool valueFollows(const CLI::App& sub, const std::string& arg)
+    {
+        if (arg.contains('='))
+            return false;
+        if (const auto* option = sub.get_option_no_throw(arg))
+            return takesValue(*option);
+        if (arg.starts_with("--"))
+            return false;
+        // Short options in one word: the first with a value takes the rest.
+        for (std::size_t i = 1; i < arg.size(); ++i) {
+            const auto* option = sub.get_option_no_throw(std::string("-") + arg[i]);
+            if (!option)
+                return false;
+            if (takesValue(*option))
+                return i + 1 == arg.size();
+        }
+        return false;
+    }
+
+    bool namesDocument(const std::string& word)
+    {
+        std::error_code ec;
+        return std::filesystem::exists(word, ec) || std::filesystem::exists(word + ".tex", ec);
+    }
+
+    // Finds the mistakes CLI11 has no good message for: mistyped commands
+    // and options, latexmk's options, and a second document.
+    std::optional<std::string> usageProblem(const CLI::App& app, const std::vector<std::string>& args)
+    {
+        const auto* sub = args.empty() ? nullptr : app.get_subcommand_no_throw(args.front());
+        if (!sub)
+            return std::nullopt;
+        const bool takesDocument = !sub->get_options([](const CLI::Option* o) { return o->get_positional(); }).empty();
+
+        std::vector<std::string> words;
+        std::optional<std::string> problem;
+        bool onlyWords = false; // after "--"
+        for (std::size_t i = 1; i < args.size() && !problem; ++i) {
+            const auto& arg = args[i];
+            if (onlyWords || arg.size() < 2 || arg.front() != '-') {
+                words.push_back(arg);
+                continue;
+            }
+            if (arg == "--") {
+                onlyWords = true;
+                continue;
+            }
+            const auto* option = sub->get_option_no_throw(arg.substr(0, arg.find('=')));
+            problem = optionProblem(app, *sub, arg, option);
+            if (valueFollows(*sub, arg))
+                ++i;
+        }
+        if (!problem && words.size() > (takesDocument ? 1 : 0))
+            problem = takesDocument
+                ? std::format("unexpected argument `{}`\n  hint: maketex takes one document at a time", words[1])
+                : std::format("unexpected argument `{}`\n  hint: `maketex {}` takes no document",
+                      words[0], sub->get_name());
+        // `maketex wacth a.tex` is read as a build of "wacth": blame that word.
+        if (problem && sub->get_name() == "build" && !words.empty() && !namesDocument(words.front()))
+            if (auto mistyped = mistypedCommand(words.front()))
+                return mistyped;
+        return problem;
     }
 
 } // namespace
@@ -161,7 +322,7 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
     addBuildOptions(*watch, out);
     addCommonOptions(*watch, out);
     watch->add_option("--interval-ms", out.intervalMs, "File polling interval")
-        ->check(CLI::PositiveNumber);
+        ->check(wholeNumber());
     watch->add_flag("--no-tui", out.noTui,
         "Per-build reports on stdout instead of the full-screen interface");
 
@@ -193,6 +354,9 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
     auto* version = app.add_subcommand("version",
         "Print the maketex version and the platform it was built for");
 
+    if (auto problem = usageProblem(app, args))
+        return { .args = std::nullopt, .exitCode = kExitUsage, .error = std::move(*problem) };
+
     try {
         // CLI11's vector overload consumes arguments from the back.
         std::vector<std::string> reversed(args.rbegin(), args.rend());
@@ -200,8 +364,9 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
     } catch (const CLI::ParseError& e) {
         // --help/--version exit 0; every usage error exits 2 (CLI11's own
         // codes run past 100 and mean nothing to callers).
-        int code = app.exit(e);
-        return { .args = std::nullopt, .exitCode = code == 0 ? 0 : kExitUsage };
+        if (e.get_exit_code() == 0)
+            return { .args = std::nullopt, .exitCode = app.exit(e) };
+        return { .args = std::nullopt, .exitCode = kExitUsage, .error = std::format("{}\n  hint: `maketex {}--help` lists the options", e.what(), app.get_subcommands().empty() ? std::string { } : app.get_subcommands().front()->get_name() + " ") };
     }
 
     if (app.got_subcommand(watch))
@@ -217,7 +382,7 @@ ParseResult parseCliArgs(const std::vector<std::string>& args)
     else
         out.command = Command::Build;
 
-    return { .args = std::move(out), .exitCode = 0 };
+    return { .args = std::move(out) };
 }
 
 } // namespace maketex::cli

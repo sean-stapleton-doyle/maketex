@@ -243,3 +243,44 @@ TEST_F(DocumentProbeTest, detectsTikzExternalizeSvgNomenclAndBib2gls)
     ASSERT_EQ(b2gReq.programs.size(), 1u);
     EXPECT_EQ(b2gReq.programs[0].first, "bib2gls");
 }
+
+TEST_F(DocumentProbeTest, aByteOrderMarkHidesNothing)
+{
+    auto commented = writeFile("commented.tex", "\xEF\xBB\xBF% !TeX program = xelatex\n\\documentclass{article}\n");
+    EXPECT_EQ(readMagicComments(commented).program, EngineKind::XeLaTeX);
+    writeFile("plain.tex", "\xEF\xBB\xBF\\documentclass{article}\n");
+    EXPECT_EQ(maketex::findRootDocuments(m_dir).size(), 2u);
+}
+
+TEST_F(DocumentProbeTest, magicCommentProblemsNameFileAndLine)
+{
+    using Kind = maketex::MagicCommentProblem::Kind;
+    auto chapter = writeFile("chapter.tex", "% a comment\n% !TeX root = root.tex\n");
+    auto root = writeFile("root.tex", "% !TeX program = xelatx\n\\documentclass{article}\n");
+    auto problems = maketex::magicCommentProblems(chapter);
+    ASSERT_EQ(problems.size(), 1u);
+    EXPECT_EQ(problems[0].kind, Kind::UnknownProgram);
+    EXPECT_EQ(problems[0].file, root);
+    EXPECT_EQ(problems[0].line, 1);
+    EXPECT_EQ(problems[0].value, "xelatx");
+
+    fs::remove(root);
+    problems = maketex::magicCommentProblems(chapter);
+    ASSERT_EQ(problems.size(), 1u);
+    EXPECT_EQ(problems[0].kind, Kind::MissingRoot);
+    EXPECT_EQ(problems[0].line, 2);
+    EXPECT_EQ(problems[0].value, "root.tex");
+
+    writeFile("root.tex", "% !TeX root = chapter.tex\n");
+    problems = maketex::magicCommentProblems(chapter);
+    ASSERT_EQ(problems.size(), 1u);
+    EXPECT_EQ(problems[0].kind, Kind::RootCycle);
+}
+
+TEST_F(DocumentProbeTest, aRootThatNamesItselfIsTheRoot)
+{
+    auto chapter = writeFile("chapter.tex", "% !TeX root = root.tex\n");
+    auto root = writeFile("root.tex", "% !TeX root = root.tex\n\\documentclass{article}\n");
+    EXPECT_EQ(maketex::resolveRootDocument(chapter), root);
+    EXPECT_TRUE(maketex::magicCommentProblems(chapter).empty());
+}

@@ -5,12 +5,14 @@ Use `maketex.toml` to store per-project build defaults.
 ## Discovery & precedence
 
 1. `--config <path>` uses that exact file.
-2. Otherwise, `maketex` walks up from the document directory (or current directory) and uses the first `maketex.toml` it finds. It stops at `.git`, `.hg`, or `.svn`, and never reads `$HOME/maketex.toml`.
+2. Otherwise, `maketex` walks up from the document directory (or current directory) and uses the first `maketex.toml` it finds. For a chapter with `% !TEX root`, it starts at the root document's directory. It stops at `.git`, `.hg`, or `.svn`, and never reads `$HOME/maketex.toml`.
 3. `--no-config` ignores config files.
 
-Precedence per field: **CLI flag > config value > built-in default.**
+Precedence per field: **CLI flag > config value > built-in default.** If `--engine` names a different engine than `engine` does, `engine-args.program` is not used, because it is for the engine in the config. `engine-args.extra-options` still applies.
 
-Relative paths in `maketex.toml` resolve against the config file's directory. Unknown keys emit a warning; invalid types or values fail the build.
+To see which file is in use and where each setting came from, run `maketex doctor`, or build with `--verbose`.
+
+Relative paths in `maketex.toml` resolve against the config file's directory. Unknown keys and unknown diagnostic categories emit a warning. Invalid types or values fail the build: values are not converted, so `synctex = 0` is an error.
 
 ## Trust
 
@@ -84,6 +86,8 @@ extra-paths = ["figures"]
 [clean]
 extra-extensions = [".tikz-cache"]
 ```
+
+`fail-on` and `ignore` take the category names listed in [CI Integration](ci.md#json---formatjson).
 
 ## Config-to-flag reference
 

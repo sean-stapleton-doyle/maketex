@@ -1,3 +1,4 @@
+#include "maketex/Build.h"
 #include "maketex/build/BuildFileSets.h"
 #include "maketex/build/BuildLock.h"
 #include "maketex/build/EngineMemory.h"
@@ -8,12 +9,17 @@
 
 #include <gtest/gtest.h>
 
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
+
+#ifndef _WIN32
+#include <unistd.h> // geteuid
+#endif
 
 namespace fs = std::filesystem;
 using maketex::BuildOptions;
@@ -229,3 +235,45 @@ TEST_F(OutputDirAndPublishTest, aLockWhoseFileWasDeletedIsTakenAfresh)
     });
     EXPECT_TRUE(waited);
 }
+
+// ── Folders that cannot be written ───────────────────────────────────────────
+
+namespace {
+
+std::string buildErrorFor(const maketex::BuildOptions& options)
+{
+    try {
+        maketex::runBuild(options);
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+    return { };
+}
+
+} // namespace
+
+TEST_F(OutputDirAndPublishTest, aFolderThatCannotBeMadeIsNamed)
+{
+    maketex::BuildOptions options;
+    options.texFile = writeFile("main.tex", "\\documentclass{article}\n");
+    options.outputDir = writeFile("file", "not a folder") / "out";
+    auto error = buildErrorFor(options);
+    EXPECT_NE(error.find("cannot write to " + options.outputDir.string()), std::string::npos) << error;
+    EXPECT_NE(error.find("another output folder with -o"), std::string::npos) << error;
+}
+
+#ifndef _WIN32
+TEST_F(OutputDirAndPublishTest, aReadOnlyFolderIsNamed)
+{
+    if (::geteuid() == 0)
+        GTEST_SKIP() << "root may write anywhere";
+    maketex::BuildOptions options;
+    options.texFile = writeFile("main.tex", "\\documentclass{article}\n");
+    options.outputDir = m_dir / "out";
+    fs::create_directories(options.outputDir);
+    fs::permissions(options.outputDir, fs::perms::owner_read | fs::perms::owner_exec);
+    auto error = buildErrorFor(options);
+    fs::permissions(options.outputDir, fs::perms::owner_all);
+    EXPECT_NE(error.find("cannot write to " + options.outputDir.string()), std::string::npos) << error;
+}
+#endif

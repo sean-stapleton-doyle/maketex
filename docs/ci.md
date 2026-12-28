@@ -65,7 +65,7 @@ Prints one JSON object on stdout (notices go to stderr):
 }
 ```
 
-Match on the stable `category` field (`undefined-citation`, `undefined-reference`, `duplicate-label`, `undefined-macro`, `missing-file`, `missing-tool`, `missing-font`, `missing-glyph`, `shell-escape-required`, `package`, `class`, `font`, `pdftex`, `overfull-hbox`, `overfull-vbox`, `underfull-hbox`, `underfull-vbox`, `timeout`, `cancelled`, `no-output`, `publish`, `environment`).
+Match on the stable `category` field (`undefined-citation`, `undefined-reference`, `duplicate-label`, `undefined-macro`, `missing-file`, `missing-tool`, `missing-font`, `missing-glyph`, `shell-escape-required`, `package`, `class`, `font`, `pdftex`, `overfull-hbox`, `overfull-vbox`, `underfull-hbox`, `underfull-vbox`, `timeout`, `cancelled`, `no-output`, `publish`, `install`, `environment`). `maketex` warns if `fail-on` or `ignore` in `maketex.toml` names a category that is not in this list.
 
 A run that finds everything up to date repeats the warnings of the build that made the PDF, in every format, so `--warnings-as-errors` and `fail-on` give the same answer each time.
 

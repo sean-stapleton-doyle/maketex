@@ -1,10 +1,13 @@
 #include "Config.h"
 
+#include "maketex/diagnostics/Categories.h"
+
 #include "test_utils.h"
 
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <format>
 #include <fstream>
 
 namespace fs = std::filesystem;
@@ -279,4 +282,73 @@ TEST(Config, installToNamesAKnownDestination)
     auto unknown = parseConfig("install-to = \"home\"\n", kSource);
     ASSERT_FALSE(unknown.has_value());
     EXPECT_NE(unknown.error().find("expected project, user, or system"), std::string::npos) << unknown.error();
+}
+
+// ── Mistakes: what was meant ─────────────────────────────────────────────────
+
+namespace {
+
+std::string errorFor(std::string_view toml)
+{
+    auto config = parseConfig(toml, kSource);
+    return config ? std::string { } : config.error();
+}
+
+std::string onlyWarningFor(std::string_view toml)
+{
+    auto config = parseConfig(toml, kSource);
+    if (!config || config->warnings.size() != 1)
+        return { };
+    return config->warnings.front();
+}
+
+} // namespace
+
+TEST(ParseConfig, unknownCategoriesWarnWithTheClosestOne)
+{
+    auto misspelled = onlyWarningFor("[diagnostics]\nfail-on = [\"undefined-citations\"]\n");
+    EXPECT_NE(misspelled.find("maketex.toml:2: `diagnostics.fail-on` names an unknown category"), std::string::npos)
+        << misspelled;
+    EXPECT_NE(misspelled.find("did you mean `undefined-citation`?"), std::string::npos) << misspelled;
+
+    auto unlike = onlyWarningFor("[diagnostics]\nignore = [\"nonsense\"]\n");
+    EXPECT_NE(unlike.find("`diagnostics.ignore`"), std::string::npos) << unlike;
+    EXPECT_EQ(unlike.find("did you mean"), std::string::npos) << unlike;
+}
+
+TEST(ParseConfig, everyCategoryMaketexSetsIsKnown)
+{
+    for (auto category : maketex::diagnostics::kKnownCategories) {
+        auto config = parseConfig(std::format("[diagnostics]\nfail-on = [\"{}\"]\n", category), kSource);
+        ASSERT_TRUE(config.has_value()) << config.error();
+        EXPECT_TRUE(config->warnings.empty()) << category;
+    }
+}
+
+TEST(ParseConfig, unknownKeysSuggestTheRightNameOrTable)
+{
+    EXPECT_NE(onlyWarningFor("output_dir = \"x\"\n").find("did you mean `output-dir`?"), std::string::npos);
+    EXPECT_NE(onlyWarningFor("warnings-as-errors = true\n").find("it goes under [diagnostics]"), std::string::npos);
+    EXPECT_NE(onlyWarningFor("[watch]\nengine = \"xelatex\"\n").find("above the first [table]"), std::string::npos);
+}
+
+TEST(ParseConfig, valuesAreNotConverted)
+{
+    EXPECT_NE(errorFor("max-passes = true\n").find("`max-passes` must be an integer"), std::string::npos);
+    EXPECT_NE(errorFor("synctex = 0\n").find("`synctex` must be a boolean"), std::string::npos);
+}
+
+TEST(ParseConfig, hugeWatchIntervalFailsInsteadOfWrapping)
+{
+    auto error = errorFor("[watch]\ninterval-ms = 4294967297\n");
+    EXPECT_NE(error.find("`watch.interval-ms` must be an integer from 1 to"), std::string::npos) << error;
+}
+
+TEST(ParseConfig, errorsInATableNameTheTableAndAppearOnce)
+{
+    EXPECT_NE(errorFor("[engine-args]\nprogram = 1\n").find("`engine-args.program` must be a string"), std::string::npos);
+    auto error = errorFor("[[tool]]\nname = \"x\"\ncommand = \"echo\"\ntriggers = [\"in\"]\n");
+    EXPECT_NE(error.find("`tool.command` must be an array"), std::string::npos) << error;
+    EXPECT_EQ(error.find("is required"), std::string::npos) << error;
+    EXPECT_NE(errorFor("tools = [\"bibr\"]\n").find("expected biber"), std::string::npos);
 }

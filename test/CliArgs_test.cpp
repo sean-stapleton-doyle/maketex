@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 using maketex::cli::CliArgs;
@@ -234,5 +236,115 @@ TEST(ParseCliArgs, engineOptTakesOneValueAndLeavesTheDocument)
         ASSERT_TRUE(result.args.has_value());
         EXPECT_EQ(result.args->texFile, "a.tex");
         EXPECT_EQ(result.args->engineOptions, (std::vector<std::string> { "-file-line-error" }));
+    }
+}
+
+// ── Mistakes: what was meant ─────────────────────────────────────────────────
+
+namespace {
+
+// The message for a command line that must be refused as a usage error.
+std::string errorFor(std::initializer_list<const char*> list)
+{
+    auto result = parseCliArgs(normalizeArgv(args(list)));
+    EXPECT_FALSE(result.args.has_value());
+    EXPECT_EQ(result.exitCode, maketex::cli::kExitUsage);
+    return result.error;
+}
+
+bool contains(const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; }
+
+} // namespace
+
+TEST(UsageErrors, mistypedOptionsAreNamedWithTheClosestOne)
+{
+    auto error = errorFor({ "--enigne", "xelatex", "x.tex" });
+    EXPECT_TRUE(contains(error, "unknown option --enigne")) << error;
+    EXPECT_TRUE(contains(error, "did you mean --engine?")) << error;
+    EXPECT_FALSE(contains(error, "x.tex")) << error;
+
+    EXPECT_TRUE(contains(errorFor({ "-engine", "xelatex", "x.tex" }), "did you mean --engine?"));
+    auto unlike = errorFor({ "--frobnicate", "x.tex" });
+    EXPECT_FALSE(contains(unlike, "did you mean")) << unlike;
+    EXPECT_TRUE(contains(unlike, "maketex build --help")) << unlike;
+}
+
+TEST(UsageErrors, anotherCommandsOptionSaysSo)
+{
+    EXPECT_TRUE(contains(errorFor({ "build", "--version" }), "run `maketex --version`"));
+    auto error = errorFor({ "watch", "a.tex", "--format", "json" });
+    EXPECT_TRUE(contains(error, "it belongs to `maketex build`")) << error;
+}
+
+TEST(UsageErrors, mistypedCommandsAreSuggested)
+{
+    auto error = errorFor({ "wacth", "a.tex" });
+    EXPECT_TRUE(contains(error, "no file or command named `wacth`")) << error;
+    EXPECT_TRUE(contains(error, "did you mean `maketex watch`?")) << error;
+    EXPECT_TRUE(contains(errorFor({ "wacth", "--no-tui", "a.tex" }), "`maketex watch`"));
+
+    auto second = errorFor({ "one.tex", "two.tex" });
+    EXPECT_TRUE(contains(second, "unexpected argument `two.tex`")) << second;
+    EXPECT_TRUE(contains(second, "one document at a time")) << second;
+    EXPECT_TRUE(contains(errorFor({ "version", "a.tex" }), "takes no document"));
+}
+
+TEST(UsageErrors, latexmkOptionsNameTheEquivalent)
+{
+    const std::pair<const char*, std::string_view> cases[] = {
+        { "-pdf", "always makes a PDF" },
+        { "--pdf", "always makes a PDF" },
+        { "-pvc", "`maketex watch`" },
+        { "-c", "`maketex clean`" },
+        { "-C", "`maketex clean --all`" },
+        { "-xelatex", "`--engine xelatex`" },
+        { "-lualatex", "`--engine lualatex`" },
+        { "-shell-escape", "`--shell-escape`" },
+        { "-interaction=nonstopmode", "never stops to ask" },
+        { "-f", "`--no-halt-on-error`" },
+        { "-g", "`maketex clean`" },
+        { "-outdir=build", "use `-o build`" },
+        { "-output-directory=build", "use `-o build`" },
+        { "-outdir", "`-o <folder>`" },
+    };
+    for (const auto& [flag, advice] : cases) {
+        auto error = errorFor({ flag, "one.tex" });
+        EXPECT_TRUE(contains(error, "is a latexmk option")) << flag << ": " << error;
+        EXPECT_TRUE(contains(error, advice)) << flag << ": " << error;
+    }
+    EXPECT_TRUE(contains(errorFor({ "one.tex", "-outdir", "build" }), "latexmk option"));
+}
+
+TEST(UsageErrors, aMisreadOutputFolderIsRefused)
+{
+    EXPECT_TRUE(contains(errorFor({ "-outidr=build", "a.tex" }), "-o <folder>"));
+    EXPECT_TRUE(contains(errorFor({ "-output", "a.tex" }), "-o <folder>"));
+    EXPECT_TRUE(contains(errorFor({ "-o=build", "a.tex" }), "use `-o build`"));
+}
+
+TEST(UsageErrors, ownShortOptionsAndPassedThroughValuesStillWork)
+{
+    auto result = parseCliArgs(args({ "build", "-obuild", "-v", "--engine-opt", "-interaction=batchmode",
+        "--engine-opt=-recorder", "a.tex" }));
+    ASSERT_TRUE(result.args.has_value()) << result.error;
+    EXPECT_EQ(result.args->outputDir, "build");
+    EXPECT_TRUE(result.args->verbose);
+    EXPECT_EQ(result.args->engineOptions, args({ "-interaction=batchmode", "-recorder" }));
+
+    auto joined = parseCliArgs(args({ "build", "-vo", "build", "a.tex" }));
+    ASSERT_TRUE(joined.args.has_value()) << joined.error;
+    EXPECT_EQ(joined.args->outputDir, "build");
+    EXPECT_EQ(joined.args->texFile, "a.tex");
+
+    auto dashed = parseCliArgs(args({ "build", "--", "-pdf" }));
+    ASSERT_TRUE(dashed.args.has_value()) << dashed.error;
+    EXPECT_EQ(dashed.args->texFile, "-pdf");
+}
+
+TEST(UsageErrors, countsMustBeWholeNumbers)
+{
+    for (const char* value : { "0", "-1", "abc", "1.5", "4294967297" }) {
+        auto error = errorFor({ "a.tex", "--max-passes", value });
+        EXPECT_TRUE(contains(error, "--max-passes: must be a whole number, 1 or more")) << value << ": " << error;
     }
 }
