@@ -159,3 +159,13 @@ TEST_F(FileHasherTest, ignorePatternDistinguishesNonMatchingDifferences)
     ASSERT_TRUE(hb.has_value());
     EXPECT_NE(ha.value(), hb.value());
 }
+
+#ifdef __linux__
+TEST(Blake3HasherTest, aReadErrorIsNotTheEndOfTheFile)
+{
+    // A regular file whose first page cannot be read.
+    const maketex::Blake3Hasher hasher;
+    EXPECT_FALSE(hasher.hashFile("/proc/self/mem").has_value());
+    EXPECT_FALSE(hasher.hashFile("/proc/self/mem", std::regex("x")).has_value());
+}
+#endif

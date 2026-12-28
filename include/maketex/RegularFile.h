@@ -47,6 +47,11 @@ public:
     // The file's contents, from the start.
     std::istream& stream();
 
+    // Why a read failed, such as a failing disk. The stream ends there as it
+    // does at the end of the file, so check this after reading to the end;
+    // no error means that all of the file was read.
+    std::error_code readError() const;
+
 private:
     struct Impl;
     explicit RegularFile(std::unique_ptr<Impl> impl);

@@ -120,7 +120,7 @@ namespace {
                 || !std::equal(ba.begin(), ba.begin() + sa.gcount(), bb.begin()))
                 return false;
         }
-        return sa.eof() && sb.eof();
+        return sa.eof() && sb.eof() && !fa->readError() && !fb->readError();
     }
 
     // Copies src over dest through a temp file beside dest, renamed over

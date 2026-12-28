@@ -30,6 +30,8 @@ std::expected<void, std::error_code> forEachLine(
     std::string line;
     while (std::getline(file->stream(), line))
         fn(line);
+    if (auto error = file->readError())
+        return std::unexpected(error);
     return { };
 }
 

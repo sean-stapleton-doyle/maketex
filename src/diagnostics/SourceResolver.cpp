@@ -34,6 +34,8 @@ std::optional<std::string> FilesystemSourceResolver::readText(const fs::path& p)
         return std::nullopt;
     std::ostringstream ss;
     ss << file->stream().rdbuf();
+    if (file->readError())
+        return std::nullopt;
     return ss.str();
 }
 
