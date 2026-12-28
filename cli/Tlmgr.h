@@ -1,10 +1,10 @@
 #pragma once
 
-#include "maketex/Process.h"
-
 #include <chrono>
 #include <expected>
+#include <filesystem>
 #include <ostream>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -43,10 +43,40 @@ inline constexpr std::chrono::minutes kTlmgrRetryAfter { 2 };
 // Reads why tlmgr failed from what it printed.
 TlmgrFailure tlmgrFailure(std::string_view output);
 
-// Runs tlmgr with args: what it printed to stdout, or why it failed.
-std::expected<std::string, TlmgrFailure> runTlmgr(std::vector<std::string> args,
-    const WaitLimits& limits,
-    const std::vector<std::pair<std::string, std::string>>& env = { });
+// How long tlmgr may take: it downloads the packages it installs, and the
+// repository's package database even to answer a question.
+inline constexpr std::chrono::minutes kInstallTimeout { 10 };
+inline constexpr std::chrono::minutes kListingTimeout { 1 };
+inline constexpr std::chrono::seconds kSearchTimeout { 30 };
+
+// Runs tlmgr on one tree of packages, until stop is requested.
+class Tlmgr {
+public:
+    // For the TeX installation.
+    explicit Tlmgr(std::stop_token stop = { });
+    // For tree, in user mode and under env.
+    Tlmgr(const std::filesystem::path& tree, std::vector<std::pair<std::string, std::string>> env,
+        std::stop_token stop);
+
+    // The command line, without "tlmgr" itself, that does args: for this
+    // tree, from a repository that answers (see repositoryArguments).
+    std::vector<std::string> arguments(const std::vector<std::string>& args) const;
+
+    // Runs that command: what it printed to stdout, or why it failed.
+    std::expected<std::string, TlmgrFailure> run(const std::vector<std::string>& args,
+        std::chrono::milliseconds timeout) const;
+
+    // Makes the tree's directories and its package database.
+    std::expected<std::string, TlmgrFailure> initializeTree() const;
+
+private:
+    std::expected<std::string, TlmgrFailure> launch(std::vector<std::string> args,
+        std::chrono::milliseconds timeout) const;
+
+    std::vector<std::string> m_mode; // the arguments that name the tree
+    std::vector<std::pair<std::string, std::string>> m_env;
+    std::stop_token m_stop;
+};
 
 // Sends what a failed run printed to log.
 void logFailure(const TlmgrFailure& failure, std::ostream& log);
