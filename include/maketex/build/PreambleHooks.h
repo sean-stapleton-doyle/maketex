@@ -1,9 +1,7 @@
 #pragma once
 
-#include "maketex/ProcessRunner.h"
-#include "maketex/engines/EngineFactory.h"
+#include "maketex/build/BuildContext.h"
 
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,12 +23,6 @@ std::string tikzExternalHook(std::string_view source,
 
 // Computes TeX preamble hooks needed for minted v2 and TikZ externalization
 // when building into a separate output directory.
-std::string buildPreambleHooks(const std::filesystem::path& texFile,
-    const std::filesystem::path& outDir,
-    EngineKind engineKind,
-    std::string_view engineProgram,
-    bool shellEscape,
-    const ProcessRunner& runner = { },
-    const std::optional<std::filesystem::path>& within = std::nullopt);
+std::string buildPreambleHooks(const BuildContext& context);
 
 } // namespace maketex::build

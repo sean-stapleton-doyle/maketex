@@ -1,6 +1,5 @@
 #include "PackageTree.h"
 
-#include "CtanMirror.h"
 #include "TerminalText.h"
 
 #include "maketex/Process.h"
@@ -159,8 +158,7 @@ Environment projectTreeEnv(const InstallDestination& destination)
 TreeInstall installIntoTree(const std::vector<std::string>& packages,
     const fs::path& tree, const Environment& env, std::ostream& log, const std::stop_token& stop)
 {
-    const std::vector<std::string> userMode { "--usermode", "--usertree", tree.generic_string() };
-    const WaitLimits limits { .timeout = std::chrono::minutes(10), .stop = stop };
+    const Tlmgr tlmgr(tree, env, stop);
     auto failed = [&log](TlmgrFailure failure) {
         logFailure(failure, log);
         return TreeInstall { .failure = std::move(failure) };
@@ -174,21 +172,16 @@ TreeInstall installIntoTree(const std::vector<std::string>& packages,
         }
     }
     if (!isPackageTree(tree)) {
-        auto setUp = userMode; // makes the directories too
-        setUp.emplace_back("init-usertree");
-        if (auto run = runTlmgr(std::move(setUp), limits, env); !run)
+        if (auto run = tlmgr.initializeTree(); !run)
             return failed(std::move(run.error()));
         // A project's tree stays out of its repository, also where no build
         // output shares the directory.
         if (ofProject)
             build::ignoreInVersionControl(tree.parent_path());
     }
-    auto install = userMode;
-    const auto repository = repositoryArguments(/*forUserTree=*/true, stop);
-    install.insert(install.end(), repository.begin(), repository.end());
-    install.emplace_back("install");
+    std::vector<std::string> install { "install" };
     install.insert(install.end(), packages.begin(), packages.end());
-    if (auto run = runTlmgr(std::move(install), limits, env); !run)
+    if (auto run = tlmgr.run(install, kInstallTimeout); !run)
         return failed(std::move(run.error()));
 
     // tlmgr exits 0 even when it refuses a package in user mode.

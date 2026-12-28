@@ -213,6 +213,7 @@ add_library(maketex STATIC
     src/parsers/AuxParser.cpp
     src/parsers/BcfParser.cpp
     src/parsers/IndexDeclarations.cpp
+    src/parsers/TexArguments.cpp
     src/parsers/TexSource.cpp
     src/graph/FileNode.cpp
     src/graph/RuleNode.cpp
@@ -222,7 +223,9 @@ add_library(maketex STATIC
     src/driver/ToolPass.cpp
     src/driver/ToolWaves.cpp
     src/BuildDriver.cpp
+    src/DriverResult.cpp
     src/engines/EngineFactory.cpp
+    src/build/BuildContext.cpp
     src/build/Environment.cpp
     src/build/JobName.cpp
     src/build/TexSystemRoots.cpp

@@ -1,12 +1,14 @@
 #include "maketex/Build.h"
 
 #include "maketex/Blake3Hasher.h"
+#include "maketex/BuildDriver.h"
 #include "maketex/DocumentProbe.h"
 #include "maketex/EngineInvocation.h"
 #include "maketex/ITool.h"
 #include "maketex/StateDatabase.h"
 #include "maketex/ToolFactory.h"
 #include "maketex/build/BuildAttempts.h"
+#include "maketex/build/BuildContext.h"
 #include "maketex/build/BuildHeuristics.h"
 #include "maketex/build/BuildLock.h"
 #include "maketex/build/Containment.h"
@@ -20,6 +22,7 @@
 #include "maketex/build/Publish.h"
 #include "maketex/build/TexSystemRoots.h"
 #include "maketex/engines/EngineFactory.h"
+#include "maketex/tools/HashTriggeredTool.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <sqlite3.h>
@@ -57,17 +60,16 @@ namespace {
             + " (make the folder writable, or choose another output folder with -o)");
     }
 
-    fs::path prepareOutputDir(const BuildOptions& options, const ReadGuard& readGuard)
+    void prepareOutputDir(const build::BuildContext& context)
     {
-        fs::path outDir = options.resolvedOutputDir();
+        const auto& outDir = context.outDir;
         std::error_code ec;
         fs::create_directories(outDir, ec);
         if (ec)
             throw cannotWriteTo(outDir, ec.message());
-        if (options.usesDefaultOutputDir())
-            build::ignoreInVersionControl(outDir, readGuard);
-        build::mirrorSourceDirectories(options.texFile.parent_path(), outDir);
-        return outDir;
+        if (context.options.usesDefaultOutputDir())
+            build::ignoreInVersionControl(outDir, context.readGuard);
+        build::mirrorSourceDirectories(context.sourceDir(), outDir);
     }
 
     std::vector<std::unique_ptr<ITool>> createTools(const BuildOptions& options)
@@ -81,80 +83,52 @@ namespace {
         return tools;
     }
 
-    EngineInvocation makeEngineInvocation(const BuildOptions& options,
-        const fs::path& outDir,
-        const std::optional<std::string>& flagJobName,
-        std::vector<std::pair<std::string, std::string>> extraEnv)
+    void maybeAttachPreambleFormat(const build::BuildContext& context,
+        StateDatabase& stateDb, Blake3Hasher& hasher, EngineInvocation& inv)
     {
-        return EngineInvocation {
-            .texFile = options.texFile,
-            .outputDir = outDir,
-            .jobName = options.jobName ? options.jobName : flagJobName,
-            .haltOnError = options.haltOnError,
-            .shellEscape = options.shellEscape,
-            .synctex = options.synctex,
-            .extraEnv = std::move(extraEnv),
-        };
-    }
-
-    void maybeAttachPreambleFormat(const BuildOptions& options,
-        EngineKind engineKind,
-        const EngineArguments& engineArguments,
-        const fs::path& outDir,
-        const std::vector<std::pair<std::string, std::string>>& extraEnv,
-        StateDatabase& stateDb,
-        Blake3Hasher& hasher,
-        EngineInvocation& inv)
-    {
-        if (!options.preambleCache || engineKind != EngineKind::PdfLaTeX)
+        if (!context.options.preambleCache || context.engine != EngineKind::PdfLaTeX)
             return;
-        auto fmt = build::preparePreambleFormat(options, engineArguments, outDir,
-            inv.resolvedJobName(), extraEnv, stateDb, hasher, options.processRunner);
+        auto fmt = build::preparePreambleFormat(context, stateDb, hasher);
         if (fmt.empty())
             return;
         inv.formatName = std::move(fmt);
         inv.skipPreamble = true;
-        inv.extraEnv.emplace_back("TEXFORMATS", build::prependTexFormats(outDir));
+        inv.extraEnv.emplace_back("TEXFORMATS", build::prependTexFormats(context.outDir));
     }
 
-    BuildDriver::Config makeDriverConfig(const BuildOptions& options,
-        EngineKind engineKind,
-        const EngineArguments& engineArguments,
-        const fs::path& outDir,
-        const EngineInvocation& inv,
-        std::vector<ITool*> toolPtrs,
-        ReadGuard readGuard)
+    // The driver must not outlive context.
+    BuildDriver::Config makeDriverConfig(const build::BuildContext& context, std::vector<ITool*> tools)
     {
-        const bool xdvAvailable = engineKind == EngineKind::XeLaTeX
+        const auto& options = context.options;
+        const auto engine = context.engine;
+        const bool xdvAvailable = engine == EngineKind::XeLaTeX
             && build::findOnPath("xdvipdfmx").has_value();
         const bool coldMultiPass = !xdvAvailable
-            && (engineKind == EngineKind::PdfLaTeX || engineKind == EngineKind::LuaLaTeX)
+            && (engine == EngineKind::PdfLaTeX || engine == EngineKind::LuaLaTeX)
             && options.maxPasses >= 2
-            && build::likelyMultiPassColdBuild(options.texFile, inv.jobFile(".aux"));
+            && build::likelyMultiPassColdBuild(options.texFile, context.invocation().jobFile(".aux"));
         const auto modes = build::chooseDriverModes(
-            engineKind, options.maxPasses, xdvAvailable, coldMultiPass);
+            engine, options.maxPasses, xdvAvailable, coldMultiPass);
 
-        BuildDriver::Config driverConfig {
+        BuildDriver::Config config {
             .maxPasses = options.maxPasses,
-            .tools = std::move(toolPtrs),
-            .ignorePrefixes = texSystemRootsFor(options),
+            .tools = std::move(tools),
+            .ignorePrefixes = context.systemRoots,
             .observer = options.observer,
             .processLimits = WaitLimits {
                 .timeout = options.processTimeout,
                 .stop = options.stopToken,
             },
             .diagnosticPolicy = options.diagnosticPolicy,
-            .preambleProvider = [texFile = options.texFile, outDir, engineKind, prog = engineArguments.program, shellEscape = options.shellEscape, runner = options.processRunner, within = options.projectRoot] {
-                return build::buildPreambleHooks(texFile, outDir, engineKind, prog, shellEscape, runner, within);
-            },
+            .preambleProvider = [&context] { return build::buildPreambleHooks(context); },
             .draftFirstPass = modes.draftFirstPass,
             .xelatexXdvSplit = modes.xelatexXdvSplit,
         };
-        driverConfig.processRunner = options.processRunner;
-        driverConfig.readGuard = std::move(readGuard);
+        config.processRunner = options.processRunner;
+        config.readGuard = context.readGuard;
         if (!options.contentFilters.empty())
-            driverConfig.contentFilters = build::mergeContentFilters(options.contentFilters);
-        return driverConfig;
+            config.contentFilters = build::mergeContentFilters(options.contentFilters);
+        return config;
     }
 
     // A document that lost its pages leaves the PDF published before beside
@@ -169,9 +143,7 @@ namespace {
 
     void reportPublishFailures(BuildResult& result,
         const std::vector<PublishFailure>& failures,
-        const fs::path& outDir,
-        const fs::path& texDir,
-        const DiagnosticPolicy& policy)
+        const build::BuildContext& context)
     {
         std::vector<Diagnostic> warnings;
         for (const auto& failure : failures) {
@@ -181,13 +153,14 @@ namespace {
                 .message = "cannot write " + name.string() + " beside the document: "
                     + failure.error.message(),
                 .category = "publish",
-                .hint = "this build's is " + (outDir / name).lexically_relative(texDir).generic_string(),
+                .hint = "this build's is " + (context.outDir / name).lexically_relative(context.sourceDir()).generic_string(),
             });
         }
         // The driver applied the policy to what it found; this came later.
-        if (auto error = applyDiagnosticPolicy(warnings, policy)) {
+        if (auto error = applyDiagnosticPolicy(warnings, context.options.diagnosticPolicy)) {
             result.success = false;
             result.upToDate = false;
+            result.failureKind = FailureKind::DiagnosticPolicy;
             result.lastError = std::move(*error);
             result.published.clear();
         }
@@ -195,11 +168,8 @@ namespace {
     }
 
     void finalizeBuildResult(BuildResult& result,
-        const BuildOptions& options,
-        const fs::path& outDir,
-        const EngineInvocation& inv,
+        const build::BuildContext& context,
         StateDatabase& stateDb,
-        const ReadGuard& readGuard,
         bool suppressResetNotice)
     {
         if (stateDb.wasReset() && !suppressResetNotice)
@@ -212,20 +182,18 @@ namespace {
 
         if (!result.success)
             return;
-        if (!options.usesDefaultOutputDir()) {
+        if (!context.options.usesDefaultOutputDir()) {
+            const auto pdf = context.invocation().jobFile(".pdf");
             std::error_code ec;
-            if (fs::exists(inv.jobFile(".pdf"), ec))
-                result.published.push_back(inv.jobFile(".pdf"));
+            if (fs::exists(pdf, ec))
+                result.published.push_back(pdf);
             return;
         }
-        const auto texDir = options.texFile.parent_path();
-        const auto job = inv.resolvedJobName();
         std::vector<PublishFailure> failures;
-        result.published = build::publishResultArtifacts(
-            result.upToDate, outDir, texDir, job, stateDb, readGuard, &failures);
-        noteStalePdf(result.diagnostics, texDir / (job + ".pdf"));
+        result.published = build::publishResultArtifacts(context, result.upToDate, stateDb, &failures);
+        noteStalePdf(result.diagnostics, context.sourceDir() / (context.resolvedJobName() + ".pdf"));
         if (!failures.empty())
-            reportPublishFailures(result, failures, outDir, texDir, options.diagnosticPolicy);
+            reportPublishFailures(result, failures, context);
     }
 
     // The state database at path, begun afresh when the file there is
@@ -267,6 +235,7 @@ namespace {
     {
         BuildResult result;
         result.engine = engine;
+        result.failureKind = FailureKind::Cancelled;
         result.lastError = "cancelled";
         result.diagnostics.push_back(Diagnostic {
             .severity = Diagnostic::Severity::Error,
@@ -279,16 +248,14 @@ namespace {
     BuildResult buildWith(const BuildOptions& options, EngineKind engineKind,
         bool suppressResetNotice)
     {
-        auto [engineArguments, flagJobName] = build::splitJobName(options.engineArguments);
-        auto engine = createEngine(engineKind, engineArguments, options.processRunner);
-        // What this build may read, and where it may write: the hasher opens
-        // files through it, as the driver's parsers do.
-        auto readGuard = readGuardFor(options);
-        fs::path outDir = prepareOutputDir(options, readGuard);
-        Blake3Hasher hasher { readGuard };
+        const auto context = build::makeBuildContext(options, engineKind);
+        const auto& outDir = context.outDir;
+        auto engine = createEngine(engineKind, context.options.engineArguments, options.processRunner);
+        prepareOutputDir(context);
+        // Opens files through the guard, as the driver's parsers do.
+        Blake3Hasher hasher { context.readGuard };
         auto tools = createTools(options);
-        auto extraEnv = build::searchPathEnv(options);
-        auto inv = makeEngineInvocation(options, outDir, flagJobName, extraEnv);
+        auto inv = context.invocation();
 
         // Held until the build returns: a second maketex building this
         // document (watch plus a manual run) waits instead of interleaving
@@ -322,12 +289,8 @@ namespace {
         if (options.forceRebuild)
             stateDb.forgetJobRules(inv.resolvedJobName());
 
-        maybeAttachPreambleFormat(
-            options, engineKind, engineArguments, outDir, extraEnv, stateDb, hasher, inv);
-
-        auto driverConfig = makeDriverConfig(
-            options, engineKind, engineArguments, outDir, inv, std::move(toolPtrs), readGuard);
-        BuildDriver driver(*engine, stateDb, hasher, inv, std::move(driverConfig));
+        maybeAttachPreambleFormat(context, stateDb, hasher, inv);
+        BuildDriver driver(*engine, stateDb, hasher, inv, makeDriverConfig(context, std::move(toolPtrs)));
         BuildResult result;
         static_cast<DriverResult&>(result) = driver.run();
         result.engine = engineKind;
@@ -338,7 +301,7 @@ namespace {
                     .severity = Diagnostic::Severity::Info,
                     .message = "stored build state was damaged — started from a full rebuild",
                 });
-        finalizeBuildResult(result, options, outDir, inv, stateDb, readGuard, suppressResetNotice);
+        finalizeBuildResult(result, context, stateDb, suppressResetNotice);
         return result;
     }
 
@@ -407,6 +370,7 @@ BuildResult runBuild(const BuildOptions& options)
         if (problem) {
             BuildResult refused;
             refused.success = false;
+            refused.failureKind = FailureKind::OutsideProject;
             refused.lastError = *problem;
             refused.diagnostics.push_back(Diagnostic {
                 .severity = Diagnostic::Severity::Error,
@@ -417,26 +381,11 @@ BuildResult runBuild(const BuildOptions& options)
     }
 
     SystemBuildAttempts attempts;
-    if (options.inheritEnvironment && !options.maxProcessOutputBytes)
-        return build::runBuild(options, attempts);
-
     // Every launch site builds its own spec; applying the policy here keeps
     // them all covered, the runner a caller supplied included.
     std::atomic<bool> truncated { false }; // tools run on parallel threads
     auto policed = options;
-    policed.processRunner = [inner = options.processRunner,
-                                inherit = options.inheritEnvironment,
-                                maxOutput = options.maxProcessOutputBytes,
-                                &truncated](const ProcessLaunchSpec& spec) {
-        auto applied = spec;
-        applied.inheritEnvironment = applied.inheritEnvironment && inherit;
-        if (maxOutput)
-            applied.limits.maxOutputBytes = maxOutput;
-        auto result = inner ? inner(applied) : runSystemProcess(applied);
-        if (result.outputTruncated)
-            truncated = true;
-        return result;
-    };
+    policed.processRunner = build::runnerFor(options, &truncated);
     auto result = build::runBuild(policed, attempts);
     result.outputTruncated = truncated;
     return result;

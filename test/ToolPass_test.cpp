@@ -495,6 +495,7 @@ TEST_F(ToolPassTest, driverXdvipdfmxFailureMarksRuleFailedAndSkipsWhenXdvMissing
         EXPECT_FALSE(res.success);
         EXPECT_EQ(xdvCalls, 1);
         EXPECT_EQ(res.lastError, "xdvipdfmx exited with code 1");
+        EXPECT_EQ(res.failureKind, maketex::FailureKind::ToolFailed);
         ASSERT_FALSE(res.diagnostics.empty());
         auto rule = db.getRule("xelatex:main");
         ASSERT_TRUE(rule.has_value());
@@ -595,6 +596,7 @@ TEST_F(ToolPassTest, driverDiagnosticPolicyFailsToolOnlyUpToDatePath)
         auto res = driver.run();
         EXPECT_FALSE(res.success);
         EXPECT_EQ(res.lastError, "1 warning treated as error");
+        EXPECT_EQ(res.failureKind, maketex::FailureKind::DiagnosticPolicy);
         EXPECT_EQ(engine.calls(), 2); // no extra engine pass
     }
 }

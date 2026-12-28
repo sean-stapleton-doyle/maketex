@@ -1,14 +1,19 @@
 #pragma once
 
-#include "maketex/BuildDriver.h"
+// The interface for programs that use maketex as a library. Supported are
+// this header and those it includes, and "maketex/Process.h"; the others in
+// include/maketex are for maketex itself, and may change in any version.
+
 #include "maketex/BuildEvent.h"
+#include "maketex/DiagnosticPolicy.h"
 #include "maketex/DocumentProbe.h"
+#include "maketex/DriverResult.h"
 #include "maketex/EngineArguments.h"
 #include "maketex/ProcessRunner.h"
 #include "maketex/ReadGuard.h"
 #include "maketex/ToolFactory.h"
-#include "maketex/engines/EngineFactory.h"
-#include "maketex/tools/HashTriggeredTool.h"
+#include "maketex/engines/EngineKind.h"
+#include "maketex/tools/ToolRecipe.h"
 
 #include <chrono>
 #include <cstddef>
@@ -16,6 +21,8 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -81,7 +88,7 @@ struct BuildOptions {
 
     // User-defined auxiliary tools declared in maketex.toml ([[tool]]), run
     // after the built-in roster.
-    std::vector<HashTriggeredTool::Recipe> customTools;
+    std::vector<ToolRecipe> customTools;
 
     // Extra kpathsea search directories and arbitrary environment variables
     // passed to the engine and auxiliary tools.
@@ -124,7 +131,7 @@ struct BuildOptions {
     // skipping package loading on body-only edits. Falls back transparently to
     // normal compilation if the preamble cannot be dumped.
     bool preambleCache = false;
-    int maxPasses = BuildDriver::kDefaultMaxPasses;
+    int maxPasses = kDefaultMaxPasses;
     // Forget what earlier builds recorded, so that the engine and the tools
     // run even when everything is up to date.
     bool forceRebuild = false;

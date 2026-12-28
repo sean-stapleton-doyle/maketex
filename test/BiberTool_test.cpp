@@ -4,10 +4,12 @@
 #include "maketex/tools/InputLocator.h"
 
 #include "maketex/EngineInvocation.h"
+#include "maketex/ITool.h"
 #include "maketex/ReadGuard.h"
 #include "maketex/parsers/AuxParser.h"
 #include "maketex/parsers/FlsParser.h"
 #include "maketex/parsers/LogParser.h"
+#include "maketex/tools/ToolRecipe.h"
 
 #include "test_utils.h"
 
@@ -27,6 +29,7 @@ using maketex::LogRecord;
 using maketex::ToolContext;
 using maketex::ToolInvocation;
 using maketex::ToolKind;
+using maketex::ToolRecipe;
 using maketex::ToolWorkingDir;
 namespace fs = std::filesystem;
 
@@ -105,7 +108,7 @@ TEST_F(BiberToolTest, inputsTrackBcfAndParentRelativeBibFile)
 
 TEST(HashTriggeredToolPlaceholders, expandsJobOutdirAndSourcedir)
 {
-    HashTriggeredTool tool(HashTriggeredTool::Recipe {
+    HashTriggeredTool tool(ToolRecipe {
         .name = "custom",
         .argv = { "mytool", "--out=$outdir", "--src=$sourcedir", "$job.in" },
         .triggerExtensions = { ".in" },

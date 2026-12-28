@@ -4,6 +4,7 @@
 #include "Suggest.h"
 
 #include "maketex/diagnostics/Categories.h"
+#include "maketex/tools/ToolRecipe.h"
 
 #include <toml++/toml.hpp>
 
@@ -457,7 +458,7 @@ std::expected<Config, std::string> parseConfig(std::string_view toml,
                 }
 
                 if (name && !name->empty() && cmd && !cmd->empty() && triggers && !triggers->empty()) {
-                    HashTriggeredTool::Recipe recipe {
+                    ToolRecipe recipe {
                         .name = std::move(*name),
                         .kind = InvokerKind::Custom,
                         .argv = std::move(*cmd),

@@ -46,6 +46,7 @@ Prints one JSON object on stdout (notices go to stderr):
   "upToDate": false,
   "passes": 1,
   "error": "latex exited with code 1",
+  "errorKind": "engine-failed",
   "document": "/work/paper/main.tex",
   "engine": "pdflatex",
   "engineReason": null,
@@ -65,7 +66,17 @@ Prints one JSON object on stdout (notices go to stderr):
 }
 ```
 
-Match on the stable `category` field, not on `message`:
+`errorKind` says why the build failed. Match on it, not on `error`. It is `null` for a build that succeeded, or one of these:
+
+- `engine-failed`, `tool-failed`: the engine or a tool reported an error or crashed.
+- `missing-program`: the engine or a tool is not installed.
+- `timeout`, `cancelled`: a program ran longer than `timeout`, or the build was interrupted.
+- `not-converged`: the output still changed after `max-passes` passes.
+- `diagnostic-policy`: `fail-on` or `--warnings-as-errors` turned a warning into an error.
+- `unreadable-file`, `environment`: maketex could not read a file, or could not use its state database or the output directory.
+- `outside-project`, `invalid-options`: only programs that use maketex as a library get these.
+
+In a diagnostic, match on the stable `category` field, not on `message`:
 
 - **References and labels**: `undefined-citation`, `undefined-reference`, `duplicate-label`.
 - **Errors in the source**: `undefined-macro`, `undefined-environment`, `mismatched-environment`, `runaway-argument` (usually a `{` that is never closed), `extra-brace`, `math-mode`, `misplaced-alignment`, `option-clash`, `missing-begin-document`, `missing-end-document`, `lua`.

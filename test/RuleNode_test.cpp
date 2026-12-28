@@ -1,6 +1,7 @@
 #include "maketex/graph/RuleNode.h"
 
 #include "maketex/Blake3Hasher.h"
+#include "maketex/StateDatabase.h"
 #include "maketex/graph/FileNode.h"
 
 #include "test_utils.h"

@@ -97,6 +97,7 @@ int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
         // Database or filesystem trouble: still one report in the requested
         // format (JSON consumers rely on exactly one document on stdout).
         environmentError = true;
+        result.failureKind = FailureKind::Environment;
         result.lastError = e.what();
         result.diagnostics.push_back(Diagnostic {
             .severity = Diagnostic::Severity::Error,

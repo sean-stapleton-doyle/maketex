@@ -10,6 +10,7 @@
 #include "maketex/Process.h"
 #include "maketex/build/TexSystemRoots.h"
 #include "maketex/diagnostics/LogLines.h"
+#include "maketex/tools/HashTriggeredTool.h"
 
 #include <algorithm>
 #include <chrono>

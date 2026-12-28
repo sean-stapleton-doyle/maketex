@@ -9,7 +9,7 @@ namespace maketex {
 
 namespace fs = std::filesystem;
 
-HashTriggeredTool::HashTriggeredTool(Recipe recipe)
+HashTriggeredTool::HashTriggeredTool(ToolRecipe recipe)
     : m_recipe(std::move(recipe))
 {
 }

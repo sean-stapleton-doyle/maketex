@@ -3,6 +3,10 @@
 
 #include "maketex/Build.h"
 
+#ifdef SQLITECPP_VERSION
+#error "maketex/Build.h must not pull in the state database"
+#endif
+
 #include <filesystem>
 #include <iostream>
 
@@ -19,5 +23,5 @@ int main()
     const auto result = maketex::runBuild(options);
     std::cout << "maketex " << maketex::version() << ": " << result.lastError << "\n";
     std::filesystem::remove_all(dir);
-    return result.success ? 1 : 0;
+    return result.failureKind == maketex::FailureKind::EngineFailed ? 0 : 1;
 }

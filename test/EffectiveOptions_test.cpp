@@ -1,5 +1,7 @@
 #include "EffectiveOptions.h"
 
+#include "maketex/tools/ToolRecipe.h"
+
 #include "test_utils.h"
 
 #include <gtest/gtest.h>
@@ -51,7 +53,7 @@ TEST_F(EffectiveOptionsTest, defaultsHoldWithoutFlagsOrConfig)
     EXPECT_TRUE(options->build.haltOnError);
     EXPECT_FALSE(options->build.shellEscape);
     EXPECT_TRUE(options->build.synctex);
-    EXPECT_EQ(options->build.maxPasses, maketex::BuildDriver::kDefaultMaxPasses);
+    EXPECT_EQ(options->build.maxPasses, maketex::kDefaultMaxPasses);
     EXPECT_EQ(options->extras.watchIntervalMs, 300);
 }
 
@@ -447,7 +449,7 @@ TEST_F(EffectiveOptionsTest, powerConfigFieldsMergeWithCliPrecedence)
     config.searchPaths.texInputs = { "/shared/styles//" };
     config.extraEnv = { { "MY_VAR", "1" } };
     config.contentFilters = { { "aux", "^foo" } };
-    config.customTools.push_back(maketex::HashTriggeredTool::Recipe {
+    config.customTools.push_back(maketex::ToolRecipe {
         .name = "custom",
         .argv = { "tool", "$job" },
         .triggerExtensions = { ".raw" },

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "maketex/ITool.h"
+#include "maketex/tools/ToolRecipe.h"
 
 #include <string>
 #include <vector>
@@ -17,19 +18,7 @@ namespace maketex {
 // argv — it is replaced with the job name when buildArgs() is called.
 class HashTriggeredTool final : public ITool {
 public:
-    struct Recipe {
-        std::string name;
-        InvokerKind kind = InvokerKind::Makeindex;
-        std::vector<std::string> argv;
-        std::vector<std::string> triggerExtensions;
-        // Output extensions the engine reads back; empty when the outputs
-        // are not known (see ITool::outputs).
-        std::vector<std::string> outputExtensions;
-        ToolWorkingDir workingDir = ToolWorkingDir::Output;
-        std::string transcriptExtension; // see ITool::transcript
-    };
-
-    explicit HashTriggeredTool(Recipe recipe);
+    explicit HashTriggeredTool(ToolRecipe recipe);
 
     std::string_view name() const override { return m_recipe.name; }
     InvokerKind invokerKind() const override { return m_recipe.kind; }
@@ -42,7 +31,7 @@ public:
     std::filesystem::path transcript(const ToolContext& ctx) const override;
 
 private:
-    Recipe m_recipe;
+    ToolRecipe m_recipe;
 };
 
 } // namespace maketex

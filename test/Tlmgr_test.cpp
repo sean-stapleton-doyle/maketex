@@ -116,7 +116,7 @@ protected:
 TEST_F(TlmgrTest, aTimeoutIsReportedAsOne)
 {
     stub("tlmgr", "echo started; sleep 60");
-    auto run = runTlmgr({ "install", "a" }, { .timeout = 1s });
+    auto run = Tlmgr().run({ "install", "a" }, 1s);
     ASSERT_FALSE(run.has_value());
     EXPECT_EQ(run.error().kind, Kind::TimedOut);
     EXPECT_TRUE(run.error().interrupted);
