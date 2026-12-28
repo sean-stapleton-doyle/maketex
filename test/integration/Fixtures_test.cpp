@@ -49,13 +49,20 @@ std::string engineProgram(EngineKind kind)
     return { };
 }
 
+// epstopdf converts figures with it.
+#ifdef _WIN32
+constexpr const char* kGhostscript = "rungs"; // TeX Live brings its own
+#else
+constexpr const char* kGhostscript = "gs";
+#endif
+
 const std::vector<FixtureCase> kCases = {
     { .name = "pdflatex-simple" },
     { .name = "cross-references", .coldPasses = 2 },
     { .name = "toc", .coldPasses = 2 },
     { .name = "input-include", .coldPasses = 2 },
     { .name = "graphics-raster", .texFiles = { "graphicx.sty" } },
-    { .name = "graphics-eps", .texFiles = { "epstopdf.sty" } },
+    { .name = "graphics-eps", .programs = { "epstopdf", kGhostscript }, .texFiles = { "epstopdf.sty" } },
     { .name = "pgfplots", .texFiles = { "pgfplots.sty" } },
     { .name = "tikz-external",
         .texFiles = { "tikzlibraryexternal.code.tex" },
@@ -516,7 +523,9 @@ TEST_F(IncrementalTest, engineRequirementHiddenInAClassIsRetried)
 
 TEST_F(IncrementalTest, epsFigureInNonTexSubdirectoryBuilds)
 {
-    requirePrograms({ "pdflatex" });
+    requirePrograms({ "pdflatex", "epstopdf", kGhostscript });
+    if (IsSkipped() || HasFatalFailure())
+        return;
     if (!hasTexFile("epstopdf.sty") || !hasTexFile("graphicx.sty"))
         MAKETEX_SKIP_WITHOUT("epstopdf / graphicx");
     FixtureCopy fixture("graphics-eps");
