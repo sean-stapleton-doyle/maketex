@@ -281,6 +281,21 @@ TEST_F(CliTest, diagnosticPolicyIgnoresAndFailsOnWarnings)
     EXPECT_EQ(werror.exitCode, 1) << werror.out << werror.err;
 }
 
+// The config file can come with a document from someone else.
+TEST_F(CliTest, configTextCannotSendTerminalCodes)
+{
+    auto dir = project("escapes");
+    write(dir / "main.tex", kHello);
+    write(dir / "maketex.toml",
+        "[diagnostics]\n"
+        "ignore = [\"no-such\\u001b[2Jcategory\"]\n");
+
+    auto r = m_cli->run({ }, dir);
+    EXPECT_EQ(r.exitCode, 0) << r.err;
+    EXPECT_TRUE(contains(r.err, "no-such\\x1b[2Jcategory")) << r.err;
+    EXPECT_FALSE(contains(r.err, "\x1b")) << r.err;
+}
+
 TEST_F(CliTest, contentFiltersAllowVolatileAuxToConverge)
 {
     auto dir = project("filter");
