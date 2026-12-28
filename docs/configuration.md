@@ -73,10 +73,10 @@ ignore = ["overfull-hbox", "underfull-hbox"]
 
 # Custom auxiliary tools (repeatable). Placeholders: $job, $outdir, $sourcedir
 [[tool]]
-name = "asymptote"
-command = ["asy", "$job-*.asy"]
-triggers = [".asy"]
-outputs = [".pdf"]     # the build warns if the tool writes none of them
+name = "sort-items"
+command = ["sort", "-o", "$job.sorted", "$job.items"]
+triggers = [".items"]   # runs when the document writes <jobname>.items
+outputs = [".sorted"]   # the build warns if the tool writes none of them
 working-dir = "output"  # "output" (default) or "source"
 
 [watch]
@@ -86,6 +86,8 @@ extra-paths = ["figures"]
 [clean]
 extra-extensions = [".tikz-cache"]
 ```
+
+`maketex` runs a `[[tool]]` command without a shell, so wildcards such as `*` are passed to the program as they are. To use shell features, make the shell the command, as the [custom tool example](../examples/custom-tool/maketex.toml) does. `triggers` and `outputs` are added to the job name: `.items` means `<jobname>.items`, and does not match `<jobname>-1.items`.
 
 `fail-on` and `ignore` take the category names listed in [CI Integration](ci.md#json---formatjson).
 
