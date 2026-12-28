@@ -15,9 +15,11 @@ add_library(maketex_cli_core STATIC
     commands/DoctorCommand.cpp
     commands/UpdateCommand.cpp
     commands/VersionCommand.cpp
+    render/Condense.cpp
     render/InlineReport.cpp
     render/JsonReport.cpp
     render/GithubReport.cpp
+    render/ProgressLine.cpp
     render/SourceSnippet.cpp
     commands/BuildCommand.cpp
     commands/WatchCommand.cpp

@@ -198,11 +198,9 @@ Element renderWatch(const WatchState& state, const BuildOptions& build)
     for (const auto& p : state.lastChanged)
         changed.push_back(text(p.filename().string()) | dim);
 
-    Elements diagnosticRows;
-    for (const auto& diagnostic : state.lastResult.diagnostics)
-        diagnosticRows.push_back(diagnosticRow(diagnostic, state.verbose));
-    if (diagnosticRows.empty())
-        diagnosticRows.push_back(text("no diagnostics") | dim);
+    Elements rows = diagnosticRows(state.lastResult.diagnostics, state.verbose);
+    if (rows.empty())
+        rows.push_back(text("no diagnostics") | dim);
 
     return vbox({
                hbox(text("maketex watch ") | bold,
@@ -221,9 +219,9 @@ Element renderWatch(const WatchState& state, const BuildOptions& build)
                    ? text("")
                    : hbox(text("changed: ") | dim, hbox(std::move(changed))),
                separator(),
-               vbox(std::move(diagnosticRows)) | yframe | flex,
+               vbox(std::move(rows)) | yframe | flex,
                separator(),
-               text("q quit · r rebuild · v raw context") | dim,
+               text("q quit · r rebuild · v details") | dim,
            })
         | border;
 }

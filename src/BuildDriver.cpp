@@ -344,7 +344,8 @@ std::optional<DriverResult> BuildDriver::finishWithoutEnginePass(driver::FileDig
         return std::nullopt;
 
     persistFileStates();
-    result.diagnostics = std::move(tools.diagnostics);
+    result.diagnostics = m_db.getRuleDiagnostics(engineRuleName());
+    std::ranges::move(tools.diagnostics, std::back_inserter(result.diagnostics));
     if (auto policyError = applyDiagnosticPolicy(result.diagnostics, m_diagnosticPolicy)) {
         result.lastError = std::move(*policyError);
         result.success = false;
@@ -410,7 +411,7 @@ bool BuildDriver::finalizeXdv(RuleNode& latexRule,
         state.result.diagnostics = diagnostics::extract(xdvRes);
         return false;
     }
-    std::ranges::move(diagnostics::extract(xdvRes), std::back_inserter(state.toolWarnings));
+    state.xdvWarnings = diagnostics::extract(xdvRes);
     return true;
 }
 
@@ -431,6 +432,8 @@ void BuildDriver::finalizeConverged(const RunResult<EngineInvocation>& engineRes
         return;
 
     state.result.diagnostics = diagnostics::extract(engineResult, m_sourceResolver);
+    std::ranges::move(state.xdvWarnings, std::back_inserter(state.result.diagnostics));
+    const auto engineDiagnostics = state.result.diagnostics;
     std::ranges::move(state.toolWarnings, std::back_inserter(state.result.diagnostics));
     if (auto policyError = applyDiagnosticPolicy(state.result.diagnostics, m_diagnosticPolicy)) {
         // Failed by diagnostic policy: don't record as succeeded so the next
@@ -442,6 +445,8 @@ void BuildDriver::finalizeConverged(const RunResult<EngineInvocation>& engineRes
         return;
     }
     latexRule.markRan(m_db, true, command);
+    // As found, before the policy: another build may apply a different one.
+    m_db.setRuleDiagnostics(engineRuleName(), engineDiagnostics);
     persistFileStates();
     state.result.success = true;
 }
@@ -503,7 +508,7 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
         recordToolFailure(state.result, tools);
         return PassStep::Done;
     }
-    std::ranges::move(tools.diagnostics, std::back_inserter(state.toolWarnings));
+    state.toolWarnings = std::move(tools.diagnostics);
 
     auto reasons = driver::rerunReasons(driver::PassSignals {
         .pass = pass,

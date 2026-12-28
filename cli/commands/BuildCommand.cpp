@@ -6,9 +6,9 @@
 #include "render/GithubReport.h"
 #include "render/InlineReport.h"
 #include "render/JsonReport.h"
+#include "render/ProgressLine.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <exception>
 #include <iostream>
 
@@ -47,7 +47,7 @@ namespace {
             return stdinIsTerminal() && stderrIsTerminal();
         }
 
-        bool hasNoColor() const override { return std::getenv("NO_COLOR") != nullptr; }
+        bool hasNoColor() const override { return colorUnwanted(); }
 
         std::ostream& out() override { return std::cout; }
         std::ostream& err() override { return std::cerr; }
@@ -57,6 +57,13 @@ namespace {
 
 int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
 {
+    const bool styled = options.extras.format == OutputFormat::Human
+        && useStyledOutput(options.extras.plain, env.isStdoutTty(), env.hasNoColor());
+    ProgressLine progress(options.build.texFile.filename().string(), env.out());
+    BuildOptions build = options.build;
+    if (styled)
+        build.observer = [&progress](const BuildEvent& event) { progress.update(event); };
+
     BuildResult result;
     bool environmentError = false;
     try {
@@ -70,9 +77,9 @@ int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
                 .confirm = [&env](const std::string& q) { return env.confirm(q); },
                 .destination = options.extras.installDestination,
             };
-            result = env.buildInstallingMissing(options.build, policy, env.err());
+            result = env.buildInstallingMissing(build, policy, env.err());
         } else {
-            result = env.runBuild(options.build);
+            result = env.runBuild(build);
         }
     } catch (const std::exception& e) {
         // Database or filesystem trouble: still one report in the requested
@@ -85,6 +92,7 @@ int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
             .category = "environment",
         });
     }
+    progress.clear();
     env.addInstallHints(result.diagnostics, options.extras.installDestination);
     environmentError = environmentError
         || std::ranges::any_of(result.diagnostics,
@@ -99,13 +107,10 @@ int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
     case OutputFormat::Github:
         printGithubReport(result, env.out());
         break;
-    case OutputFormat::Human: {
-        bool styled = useStyledOutput(options.extras.plain,
-            env.isStdoutTty(), env.hasNoColor());
+    case OutputFormat::Human:
         printHumanReport(result, options.build, options.extras.verbose,
             styled, env.out(), env.err());
         break;
-    }
     }
 
     if (result.success)

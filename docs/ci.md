@@ -67,4 +67,6 @@ Prints one JSON object on stdout (notices go to stderr):
 
 Match on the stable `category` field (`undefined-citation`, `undefined-reference`, `duplicate-label`, `undefined-macro`, `missing-file`, `missing-tool`, `missing-font`, `missing-glyph`, `shell-escape-required`, `package`, `class`, `font`, `pdftex`, `overfull-hbox`, `overfull-vbox`, `underfull-hbox`, `underfull-vbox`, `timeout`, `cancelled`, `no-output`, `publish`, `environment`).
 
+A run that finds everything up to date repeats the warnings of the build that made the PDF, in every format, so `--warnings-as-errors` and `fail-on` give the same answer each time.
+
 Exit codes: `0` success, `1` build failed, `2` usage/config error, `3` environment error.

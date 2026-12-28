@@ -6,6 +6,7 @@
 
 #include <iosfwd>
 #include <string>
+#include <vector>
 
 namespace maketex::cli {
 
@@ -14,6 +15,10 @@ namespace maketex::cli {
 // watch TUI's diagnostics pane.
 ftxui::Element diagnosticRow(const Diagnostic& diagnostic, bool verbose);
 
+// The rows for a build's diagnostics. Unless verbose, repeats are merged and
+// box warnings past the first few are counted instead of listed.
+ftxui::Elements diagnosticRows(const std::vector<Diagnostic>& diagnostics, bool verbose);
+
 // "lualatex (loads fontspec)" — the engine and, when it was detected, why.
 std::string engineLabel(EngineKind engine, const std::string& reason);
 
@@ -21,7 +26,7 @@ std::string engineLabel(EngineKind engine, const std::string& reason);
 ftxui::Element buildReport(const BuildResult& result,
     const BuildOptions& options, bool verbose);
 
-// Renders doc at fitted size and writes it to `out` (or stdout).
+// Renders doc, as tall as it needs to be, and writes it to `out` (or stdout).
 void printInline(const ftxui::Element& doc, std::ostream& out);
 void printInline(const ftxui::Element& doc);
 

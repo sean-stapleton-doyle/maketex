@@ -130,7 +130,7 @@ namespace {
     void addCommonOptions(CLI::App& sub, CliArgs& out)
     {
         sub.add_flag("-v,--verbose", out.verbose,
-            "Show raw log context for each diagnostic");
+            "List every diagnostic, with its raw log context");
         sub.add_flag("--plain", out.plain,
             "Plain text output even on a terminal");
         auto* config = sub.add_option("--config", out.configPath,

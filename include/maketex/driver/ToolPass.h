@@ -37,8 +37,8 @@ struct ToolPassOutcome {
     std::optional<RunResult<ToolInvocation>> failure;
     std::string failedToolName;
     std::optional<std::error_code> snapshotError;
-    // Warnings from the tools that ran successfully (e.g. bibtex's
-    // "I didn't find a database entry").
+    // Warnings (e.g. bibtex's "I didn't find a database entry") from the
+    // latest successful run of every tool that applies, now or earlier.
     std::vector<Diagnostic> diagnostics;
 };
 
@@ -81,6 +81,9 @@ private:
         std::vector<std::string> args;
         ToolInvocation inv;
     };
+
+    // Runs the stale tools, stopping at the first wave that fails.
+    ToolPassOutcome runStale(std::span<ITool* const> tools, const ToolContext& ctx);
 
     std::expected<bool, std::error_code> isStale(const ITool& tool, const Digests& inputs);
     std::expected<std::vector<PendingTool>, std::error_code> planStale(

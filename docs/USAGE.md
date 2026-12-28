@@ -30,7 +30,7 @@ maketex thesis.tex --engine lualatex --synctex -o build
 
 By default, build files (`.aux`, `.log`, `.fls`, `.maketex.db`) go into `.maketex/` beside your document. `maketex` copies `<job>.pdf` and `<job>.synctex.gz` back next to the `.tex` file and creates `.maketex/.gitignore`. Set `-o <dir>` (or `output-dir` in config) to keep all outputs, including the PDF, in that directory.
 
-`maketex` records every input with `-recorder` and stores BLAKE3 hashes in `.maketex.db`. If nothing changed, the next build exits immediately (`✓ up to date`). Paths are stored relative to the document directory, so caches stay valid after moving the project or restoring a CI cache.
+`maketex` records every input with `-recorder` and stores BLAKE3 hashes in `.maketex.db`. If nothing changed, the next build exits immediately (`✓ up to date`). It still lists the warnings from the build that made the PDF. Paths are stored relative to the document directory, so caches stay valid after moving the project or restoring a CI cache.
 
 ### Engine detection
 
@@ -113,7 +113,7 @@ Documents that run external programs (`minted`, `svg`) require `--shell-escape`.
 | `--max-passes <n>` | Maximum engine passes (default: `8`) |
 | `--timeout <seconds>` | Kill any engine or tool run after `<seconds>` |
 | `--install-missing` / `--no-install-missing` | Auto-install missing TeX Live packages (default: on) |
-| `-v`, `--verbose` | Show raw log context under diagnostics |
+| `-v`, `--verbose` | List every diagnostic, repeats and all box warnings included, with raw log context |
 | `--plain` | Disable terminal colors and styling |
 | `--config <path>` / `--no-config` | Use a specific config file or ignore config files |
 

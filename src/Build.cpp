@@ -195,9 +195,8 @@ namespace {
             result.diagnostics.insert(result.diagnostics.begin(),
                 Diagnostic {
                     .severity = Diagnostic::Severity::Info,
-                    .message = "stored build state was incompatible "
-                               "(different maketex version or build options) — "
-                               "started from a full rebuild",
+                    .message = "build options or the maketex version changed — "
+                               "rebuilt from scratch",
                 });
 
         if (!result.success)

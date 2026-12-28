@@ -143,3 +143,34 @@ TEST_F(IncrementalCliTest, concurrentBuildsOfOneDocumentBothSucceed)
     EXPECT_EQ(second.exitCode, 0) << second.err;
     EXPECT_TRUE(contains(build(dir), "up to date"));
 }
+
+TEST_F(IncrementalCliTest, warningsAreRepeatedUntilTheyAreFixed)
+{
+    if (!maketex::integration::hasProgram("bibtex"))
+        GTEST_SKIP() << "not installed: bibtex";
+    auto dir = project("replay");
+    write(dir / "refs.bib", "@article{a, author={Ada}, title={Notes}, journal={J}}\n");
+    write(dir / "main.tex",
+        "\\documentclass{article}\n\\begin{document}\nSee \\cite{a} and \\ref{gone}.\n"
+        "\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n");
+
+    // The second run is up to date; the policy still sees what it skipped.
+    for (int run = 0; run < 2; ++run) {
+        auto r = m_cli->run({ }, dir);
+        EXPECT_EQ(r.exitCode, 0) << r.out << r.err;
+        EXPECT_TRUE(contains(r.err, "gone")) << run << r.err;
+        EXPECT_TRUE(contains(r.err, "empty year")) << run << r.err;
+    }
+    for (int run = 0; run < 2; ++run) {
+        auto r = m_cli->run({ "--warnings-as-errors" }, dir);
+        EXPECT_EQ(r.exitCode, 1) << run << r.out << r.err;
+        EXPECT_TRUE(contains(r.err, "empty year")) << run << r.err;
+    }
+
+    write(dir / "refs.bib",
+        "@article{a, author={Ada}, title={Notes}, journal={J}, year={1843}}\n");
+    auto fixed = m_cli->run({ }, dir);
+    EXPECT_EQ(fixed.exitCode, 0) << fixed.out << fixed.err;
+    EXPECT_FALSE(contains(fixed.err, "empty year")) << fixed.err;
+    EXPECT_TRUE(contains(fixed.err, "gone")) << fixed.err;
+}

@@ -245,7 +245,7 @@ std::expected<void, std::error_code> ToolPass::recordSuccess(PendingTool& item,
                 : std::string(item.tool->name()) + " rewrote "
                     + item.outputs.front().filename().string());
     }
-    std::ranges::move(diagnostics::extract(toolResult), std::back_inserter(outcome.diagnostics));
+    m_deps.db.setRuleDiagnostics(ruleName, diagnostics::extract(toolResult));
     return { };
 }
 
@@ -270,9 +270,22 @@ std::expected<void, std::error_code> ToolPass::recordWaveOutcomes(
 
 ToolPassOutcome ToolPass::run(std::span<ITool* const> tools, const ToolContext& ctx)
 {
+    const auto scheduled = scheduleTools(tools, ctx);
+    auto outcome = runStale(scheduled.tools, ctx);
+    if (outcome.failure || outcome.snapshotError)
+        return outcome;
+    for (const auto* tool : scheduled.tools)
+        if (tool->applies(ctx))
+            std::ranges::move(
+                m_deps.db.getRuleDiagnostics(toolRuleName(tool->name(), m_inv.resolvedJobName())),
+                std::back_inserter(outcome.diagnostics));
+    return outcome;
+}
+
+ToolPassOutcome ToolPass::runStale(std::span<ITool* const> tools, const ToolContext& ctx)
+{
     ToolPassOutcome outcome;
-    const auto scheduled = scheduleTools(tools, ctx); // outlives pending
-    auto pending = planStale(scheduled.tools, ctx);
+    auto pending = planStale(tools, ctx);
     if (!pending) {
         outcome.snapshotError = pending.error();
         return outcome;

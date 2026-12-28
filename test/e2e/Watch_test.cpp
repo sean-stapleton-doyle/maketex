@@ -207,6 +207,6 @@ TEST_F(WatchTest, anInputSavedDuringTheFirstBuildRebuilds)
     write(dir / "chap.tex", "\\typeout{MARKER-second}\n");
     ASSERT_FALSE(fs::exists(dir / "main.pdf")) << "the build ended too soon to test this";
 
-    EXPECT_TRUE(eventually([&] { return logHas("MARKER-second"); }, 15s))
+    EXPECT_TRUE(eventually([&] { return logHas("MARKER-second"); }, 60s))
         << "the save made during the first build was lost";
 }

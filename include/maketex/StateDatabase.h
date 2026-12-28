@@ -1,5 +1,6 @@
 #pragma once
 
+#include "maketex/Diagnostic.h"
 #include "maketex/PathCodec.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
@@ -126,6 +127,13 @@ public:
     // inputs.
     void recordRun(const RuleRecord& rule,
         const std::vector<std::pair<std::string, Hash>>& inputs);
+
+    // What a rule's latest run reported, so a build that skips the rule can
+    // report it again. The rule must be recorded; recording a new run of it
+    // drops them.
+    void setRuleDiagnostics(const std::string& ruleName,
+        const std::vector<Diagnostic>& diagnostics);
+    std::vector<Diagnostic> getRuleDiagnostics(const std::string& ruleName) const;
 
     // Jobs (documents) that have state here, from their fingerprints.
     std::vector<std::string> jobs() const;

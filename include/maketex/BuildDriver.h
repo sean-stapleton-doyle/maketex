@@ -142,7 +142,8 @@ private:
 
     struct ConvergenceState {
         DriverResult result;
-        std::vector<Diagnostic> toolWarnings;
+        std::vector<Diagnostic> toolWarnings; // as of the latest pass
+        std::vector<Diagnostic> xdvWarnings;
     };
 
     // Rule identity must include the job name: the state database lives

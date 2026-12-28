@@ -51,9 +51,19 @@ public:
     std::ostringstream outStream;
     std::ostringstream errStream;
 
-    BuildResult runBuild(const BuildOptions&) override
+    BuildResult runBuild(const BuildOptions& options) override
     {
         ++runBuildCalls;
+        if (options.observer) {
+            using Kind = maketex::BuildEvent::Kind;
+            options.observer({ .kind = Kind::PassStarted, .pass = 1 });
+            options.observer({ .kind = Kind::PassFinished, .pass = 1 });
+            options.observer({ .kind = Kind::ToolStarted, .toolName = "biber" });
+            options.observer({ .kind = Kind::ToolFinished, .toolName = "biber" });
+            options.observer({ .kind = Kind::RerunScheduled, .pass = 2, .detail = "main.toc changed" });
+            options.observer({ .kind = Kind::PassStarted, .pass = 2 });
+            options.observer({ .kind = Kind::PassFinished, .pass = 2 });
+        }
         if (throwError)
             throw std::runtime_error(*throwError);
         return nextResult;
@@ -252,4 +262,28 @@ TEST(BuildCommandTest, installMissingWiresPolicyInteractiveOnlyForHumanTty)
     EXPECT_EQ(runBuildCommand(jsonOpts, jsonEnv), kExitSuccess);
     ASSERT_TRUE(jsonEnv.capturedPolicy.has_value());
     EXPECT_FALSE(jsonEnv.capturedPolicy->interactive);
+}
+
+TEST(BuildCommandTest, aTerminalShowsProgressWhileTheBuildRuns)
+{
+    FakeBuildEnv env;
+    env.stdoutTty = true;
+    runBuildCommand(baseOptions(), env);
+    const auto shown = env.outStream.str();
+    EXPECT_NE(shown.find("pass 1"), std::string::npos) << shown;
+    EXPECT_NE(shown.find("main.toc changed"), std::string::npos) << shown;
+    EXPECT_NE(shown.find("biber"), std::string::npos) << shown;
+    // Erased before the report.
+    EXPECT_GT(shown.rfind("✓"), shown.rfind("\r\x1b[2K")) << shown;
+
+    FakeBuildEnv piped;
+    runBuildCommand(baseOptions(), piped);
+    EXPECT_EQ(piped.outStream.str(), "maketex: done in 1 pass\n");
+
+    FakeBuildEnv json;
+    json.stdoutTty = true;
+    auto options = baseOptions();
+    options.extras.format = OutputFormat::Json;
+    runBuildCommand(options, json);
+    EXPECT_EQ(json.outStream.str().front(), '{');
 }
