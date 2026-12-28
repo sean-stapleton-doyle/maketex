@@ -8,7 +8,7 @@ Built automatically on every release tag (`amd64`/`x86_64` and `arm64`/`aarch64`
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./maketex_<version>_amd64.deb
+sudo apt install ./maketex_<version>-1_amd64.deb
 
 # Fedora / RHEL
 sudo dnf install ./maketex-<version>-1.x86_64.rpm
