@@ -1,9 +1,12 @@
 #include "commands/DoctorCommand.h"
 
+#include "test_utils.h"
+
 #include <gtest/gtest.h>
 
 #include <expected>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -411,4 +414,113 @@ TEST(DoctorCommandTest, showsTheConfigFileAndWhereSettingsCameFrom)
     FakeDoctorEnv bare;
     runDoctorCommand(EffectiveOptions { }, bare);
     EXPECT_NE(bare.outStream.str().find("no config file in use"), std::string::npos) << bare.outStream.str();
+}
+
+TEST(DoctorCommandTest, checksTheConfiguredEngineProgramInsteadOfTheStockOne)
+{
+    EffectiveOptions opts;
+    opts.build.texFile = "/project/thesis.tex";
+    opts.build.engineArguments.program = "/opt/tex/mylatex";
+
+    // Missing: a problem, though pdflatex itself is there.
+    FakeDoctorEnv missing;
+    EXPECT_EQ(runDoctorCommand(opts, missing), kExitEnvironment);
+    auto out = missing.outStream.str();
+    EXPECT_NE(out.find("/opt/tex/mylatex  not found"), std::string::npos) << out;
+    EXPECT_NE(out.find("`engine-args.program`"), std::string::npos) << out;
+
+    // There: the build needs no pdflatex.
+    FakeDoctorEnv custom;
+    custom.programs["/opt/tex/mylatex"] = "/opt/tex/mylatex";
+    custom.versions["mylatex"] = "MyTeX 3";
+    custom.programs.erase("pdflatex");
+    EXPECT_EQ(runDoctorCommand(opts, custom), kExitSuccess) << custom.outStream.str();
+    EXPECT_NE(custom.outStream.str().find("MyTeX 3"), std::string::npos) << custom.outStream.str();
+
+    FakeDoctorEnv broken;
+    broken.programs["/opt/tex/mylatex"] = "/opt/tex/mylatex";
+    broken.broken["mylatex"] = "bad cpu type";
+    EXPECT_EQ(runDoctorCommand(opts, broken), kExitEnvironment);
+
+    // Checked without a document too.
+    opts.build.texFile.clear();
+    FakeDoctorEnv noDocument;
+    EXPECT_EQ(runDoctorCommand(opts, noDocument), kExitEnvironment);
+}
+
+TEST(DoctorCommandTest, aRelativeEngineProgramIsLookedUpFromTheDocument)
+{
+    EffectiveOptions opts;
+    opts.build.texFile = fs::path("/project") / "thesis.tex";
+    opts.build.engineArguments.program = "bin/mylatex";
+    const auto resolved = (fs::path("/project") / "bin/mylatex").string();
+
+    FakeDoctorEnv env;
+    env.programs[resolved] = resolved;
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitSuccess) << env.outStream.str();
+}
+
+TEST(DoctorCommandTest, aMissingCustomToolIsAProblemOnceTheDocumentTriggersIt)
+{
+    auto dir = maketex::test_utils::uniqueTempDir("maketex_doctor_tool");
+    fs::create_directories(dir / ".maketex");
+    EffectiveOptions opts;
+    opts.build.texFile = dir / "main.tex";
+    opts.build.customTools = { { .name = "asymptote",
+        .argv = { "asy", "$job.asy" },
+        .triggerExtensions = { ".asy" } } };
+
+    FakeDoctorEnv untriggered;
+    EXPECT_EQ(runDoctorCommand(opts, untriggered), kExitSuccess);
+    auto out = untriggered.outStream.str();
+    EXPECT_NE(out.find("! asymptote  cannot find asy"), std::string::npos) << out;
+    EXPECT_NE(out.find("everything needed is installed, 1 warning\n"), std::string::npos) << out;
+
+    std::ofstream(dir / ".maketex" / "main.asy") << "x";
+    FakeDoctorEnv triggered;
+    EXPECT_EQ(runDoctorCommand(opts, triggered), kExitEnvironment);
+    EXPECT_NE(triggered.outStream.str().find("1 problem found\n"), std::string::npos) << triggered.outStream.str();
+
+    FakeDoctorEnv installed;
+    installed.programs["asy"] = "/usr/bin/asy";
+    EXPECT_EQ(runDoctorCommand(opts, installed), kExitSuccess);
+    EXPECT_NE(installed.outStream.str().find("asymptote  a [[tool]]; runs asy"), std::string::npos)
+        << installed.outStream.str();
+    fs::remove_all(dir);
+}
+
+TEST(DoctorCommandTest, aBrokenKpsewhichIsAProblemAndBlamesNoPackage)
+{
+    FakeDoctorEnv env;
+    env.broken["kpsewhich"] = "dyld: library missing";
+    env.requirements = DocumentRequirements { .documentClass = "article", .packages = { "amsmath" } };
+    EffectiveOptions opts;
+    opts.build.texFile = "/project/thesis.tex";
+    opts.extras.installMissingRequested = true;
+    env.packageMap["amsmath.sty"] = "amsmath";
+
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitEnvironment);
+    auto out = env.outStream.str();
+    EXPECT_NE(out.find("kpsewhich  installed, but fails when run: dyld: library missing"), std::string::npos) << out;
+    EXPECT_EQ(out.find("amsmath.sty"), std::string::npos) << out;
+    EXPECT_NE(out.find("1 problem found"), std::string::npos) << out;
+    EXPECT_TRUE(env.installedBatches.empty());
+}
+
+TEST(DoctorCommandTest, theSummaryCountsWarnings)
+{
+    FakeDoctorEnv env;
+    env.selfUpdatePending = true;
+    env.broken["bib2gls"] = "no java";
+    EffectiveOptions opts;
+
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitSuccess);
+    EXPECT_NE(env.outStream.str().find("everything needed is installed, 2 warnings\n"), std::string::npos)
+        << env.outStream.str();
+
+    env.programs.erase("kpsewhich");
+    env.outStream.str({ });
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitEnvironment);
+    EXPECT_NE(env.outStream.str().find("1 problem found, 1 warning\n"), std::string::npos)
+        << env.outStream.str();
 }

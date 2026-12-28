@@ -210,6 +210,24 @@ TEST_F(IncrementalTest, proseEditInBibtexDocumentIsOnePassWithoutBibtex)
     EXPECT_FALSE(ran(run, "bibtex"));
 }
 
+TEST_F(IncrementalTest, aForcedRebuildRunsEverythingOnce)
+{
+    requirePrograms({ "pdflatex", "bibtex" });
+    FixtureCopy fixture("bibtex");
+    ASSERT_TRUE(fixture.build().result.success);
+    ASSERT_TRUE(fixture.build().upToDate);
+
+    auto options = fixture.options();
+    options.forceRebuild = true;
+    auto forced = fixture.build(options);
+
+    ASSERT_TRUE(forced.result.success) << forced.result.lastError;
+    EXPECT_FALSE(forced.upToDate);
+    EXPECT_GE(forced.result.passes, 1);
+    EXPECT_TRUE(ran(forced, "bibtex"));
+    EXPECT_TRUE(fixture.build().upToDate);
+}
+
 TEST_F(IncrementalTest, bibCommentEditRerunsBibtexButNotLatex)
 {
     requirePrograms({ "pdflatex", "bibtex" });

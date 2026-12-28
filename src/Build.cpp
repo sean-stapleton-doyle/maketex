@@ -262,6 +262,19 @@ namespace {
         }
     }
 
+    BuildResult cancelledResult(EngineKind engine)
+    {
+        BuildResult result;
+        result.engine = engine;
+        result.lastError = "cancelled";
+        result.diagnostics.push_back(Diagnostic {
+            .severity = Diagnostic::Severity::Error,
+            .message = "build cancelled",
+            .category = "cancelled",
+        });
+        return result;
+    }
+
     BuildResult buildWith(const BuildOptions& options, EngineKind engineKind,
         bool suppressResetNotice)
     {
@@ -279,7 +292,13 @@ namespace {
         // Held until the build returns: a second maketex building this
         // document (watch plus a manual run) waits instead of interleaving
         // writes to the same .aux and PDF.
-        build::BuildLock lock(buildLockPath(outDir, inv.resolvedJobName()));
+        build::BuildLock lock(buildLockPath(outDir, inv.resolvedJobName()), options.stopToken, [&options] {
+            if (options.observer)
+                options.observer({ .kind = BuildEvent::Kind::WaitingForLock });
+        });
+        // The wait may have ended without the lock: the files are not ours.
+        if (options.stopToken.stop_requested())
+            return cancelledResult(engineKind);
 
         std::vector<std::string_view> toolNames;
         std::vector<ITool*> toolPtrs;
@@ -299,6 +318,8 @@ namespace {
             },
             damagedState);
         StateDatabase& stateDb = *state;
+        if (options.forceRebuild)
+            stateDb.forgetJobRules(inv.resolvedJobName());
 
         maybeAttachPreambleFormat(
             options, engineKind, engineArguments, outDir, extraEnv, stateDb, hasher, inv);

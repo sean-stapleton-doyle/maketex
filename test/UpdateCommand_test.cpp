@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -15,6 +16,7 @@
 #include <sstream>
 #include <stop_token>
 #include <string>
+#include <thread>
 
 namespace fs = std::filesystem;
 using maketex::cli::checksumFor;
@@ -148,10 +150,15 @@ public:
     std::vector<std::string> downloaded;
     std::vector<fs::path> downloadedTo;
     bool newBinaryRuns = true;
+    bool curlInstalled = true;
+    bool terminal = false;
+    std::chrono::milliseconds downloadTime { 0 };
     std::ostringstream outStream;
     std::ostringstream errStream;
 
     std::optional<fs::path> currentExecutable() override { return exe; }
+    bool canDownload() override { return curlInstalled; }
+    bool showsProgress() const override { return terminal; }
     std::expected<std::string, std::string> latestReleaseTag() override
     {
         ++tagLookups;
@@ -166,6 +173,7 @@ public:
         if (it == files.end())
             return std::unexpected("404 " + url);
         fs::copy_file(it->second, dest);
+        std::this_thread::sleep_for(downloadTime);
         return { };
     }
 
@@ -391,6 +399,53 @@ TEST_F(UpdateCommandTest, tagLookupFailureIsReported)
 
     EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
     EXPECT_NE(env.errStream.str().find("could not resolve host"), std::string::npos);
+    EXPECT_NE(env.errStream.str().find("hint: check your network connection"), std::string::npos)
+        << env.errStream.str();
+    EXPECT_NE(env.errStream.str().find("https://github.com/sean-stapleton-doyle/maketex/releases"), std::string::npos)
+        << env.errStream.str();
+}
+
+TEST_F(UpdateCommandTest, aFailedDownloadNamesTheFileAndANextStep)
+{
+    FakeUpdateEnv env(exe); // no files published
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_NE(env.errStream.str().find("cannot download SHA256SUMS.txt: 404"), std::string::npos)
+        << env.errStream.str();
+    EXPECT_NE(env.errStream.str().find("hint: check your network connection"), std::string::npos)
+        << env.errStream.str();
+
+    // Ended by Ctrl-C: nothing went wrong, so nothing to advise.
+    FakeUpdateEnv stopped(exe);
+    std::stop_source stop;
+    stop.request_stop();
+    EXPECT_EQ(runUpdateCommand({ .stop = stop.get_token() }, stopped), kExitEnvironment);
+    EXPECT_EQ(stopped.errStream.str().find("hint:"), std::string::npos) << stopped.errStream.str();
+}
+
+TEST_F(UpdateCommandTest, withoutCurlItSaysToInstallIt)
+{
+    FakeUpdateEnv env(exe);
+    env.curlInstalled = false;
+
+    EXPECT_EQ(runUpdateCommand({ }, env), kExitEnvironment);
+    EXPECT_EQ(env.tagLookups, 0);
+    EXPECT_NE(env.errStream.str().find("hint: install curl"), std::string::npos) << env.errStream.str();
+}
+
+TEST_F(UpdateCommandTest, downloadsShowProgressOnATerminalOnly)
+{
+    for (bool terminal : { true, false }) {
+        FakeUpdateEnv env(exe);
+        publishRelease(env, "99.0.0", "new binary");
+        env.terminal = terminal;
+        env.downloadTime = std::chrono::milliseconds(700);
+
+        EXPECT_EQ(runUpdateCommand({ }, env), kExitSuccess) << env.errStream.str();
+        EXPECT_EQ(env.outStream.str().find("MB received") != std::string::npos, terminal)
+            << env.outStream.str();
+        EXPECT_EQ(env.outStream.str().find('\r') != std::string::npos, terminal);
+    }
 }
 
 TEST_F(UpdateCommandTest, nonVersionTagIsRejected)

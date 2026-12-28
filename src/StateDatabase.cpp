@@ -253,6 +253,13 @@ void StateDatabase::forgetJob(const std::string& jobName)
     tx.commit();
 }
 
+void StateDatabase::forgetJobRules(const std::string& jobName)
+{
+    SQLite::Transaction tx(*m_db);
+    deleteJobRules(jobName);
+    tx.commit();
+}
+
 std::optional<std::string> StateDatabase::getJobMeta(const std::string& jobName,
     const std::string& key) const
 {

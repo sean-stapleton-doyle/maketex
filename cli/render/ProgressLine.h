@@ -1,5 +1,6 @@
 #pragma once
 
+#include "maketex/Build.h"
 #include "maketex/BuildEvent.h"
 
 #include <iosfwd>
@@ -25,5 +26,9 @@ private:
     std::string m_rerunReason;
     bool m_drawn = false;
 };
+
+// For output without a progress line: an observer that writes to err when the
+// build has to wait for another one, which could otherwise look like a hang.
+BuildObserver announceWaiting(const BuildOptions& build, std::ostream& err);
 
 } // namespace maketex::cli

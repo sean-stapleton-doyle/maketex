@@ -90,6 +90,22 @@ TEST_F(WatchTest, creatingAMissingInputRebuilds)
         << "creating later.tex did not trigger a rebuild";
 }
 
+TEST_F(WatchTest, creatingAMissingLocalPackageRebuilds)
+{
+    auto dir = project("localsty");
+    write(dir / "main.tex",
+        "\\documentclass{article}\n\\usepackage{maketexlocaltest}\n"
+        "\\begin{document}\nText.\n\\end{document}\n");
+    auto watch = startWatch(dir, { "--no-install-missing" });
+    ASSERT_TRUE(eventually([&] { return fs::exists(dir / ".maketex" / "main.log"); }));
+    std::this_thread::sleep_for(2s);
+    ASSERT_FALSE(fs::exists(dir / "main.pdf"));
+
+    write(dir / "maketexlocaltest.sty", "\\ProvidesPackage{maketexlocaltest}\n");
+    EXPECT_TRUE(eventually([&] { return fs::exists(dir / "main.pdf"); }))
+        << "creating the .sty did not trigger a rebuild";
+}
+
 TEST_F(WatchTest, saveDuringABuildTriggersAnotherBuild)
 {
     // A deliberately slow document: the edit lands while pass 1 runs.

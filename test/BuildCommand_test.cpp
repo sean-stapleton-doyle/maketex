@@ -40,6 +40,7 @@ public:
     bool stdoutTty = false;
     bool interactiveTty = false;
     bool noColor = false;
+    bool waitsForLock = false;
     bool confirmAnswer = true;
     std::string hintToInject;
 
@@ -56,6 +57,8 @@ public:
         ++runBuildCalls;
         if (options.observer) {
             using Kind = maketex::BuildEvent::Kind;
+            if (waitsForLock)
+                options.observer({ .kind = Kind::WaitingForLock });
             options.observer({ .kind = Kind::PassStarted, .pass = 1 });
             options.observer({ .kind = Kind::PassFinished, .pass = 1 });
             options.observer({ .kind = Kind::ToolStarted, .toolName = "biber" });
@@ -286,4 +289,30 @@ TEST(BuildCommandTest, aTerminalShowsProgressWhileTheBuildRuns)
     options.extras.format = OutputFormat::Json;
     runBuildCommand(options, json);
     EXPECT_EQ(json.outStream.str().front(), '{');
+}
+
+TEST(BuildCommandTest, aWaitForAnotherBuildIsAnnouncedInEveryFormat)
+{
+    const std::string message = "maketex: waiting for another build of paper.tex to finish\n";
+    for (auto format : { OutputFormat::Human, OutputFormat::Json, OutputFormat::Github }) {
+        FakeBuildEnv quiet;
+        FakeBuildEnv waiting;
+        waiting.waitsForLock = true;
+        auto opts = baseOptions();
+        opts.extras.format = format;
+
+        runBuildCommand(opts, quiet);
+        runBuildCommand(opts, waiting);
+
+        EXPECT_EQ(waiting.errStream.str(), message + quiet.errStream.str());
+        EXPECT_EQ(waiting.outStream.str(), quiet.outStream.str());
+    }
+
+    // On a terminal, in the progress line.
+    FakeBuildEnv terminal;
+    terminal.stdoutTty = true;
+    terminal.waitsForLock = true;
+    runBuildCommand(baseOptions(), terminal);
+    EXPECT_NE(terminal.outStream.str().find("waiting for another build"), std::string::npos);
+    EXPECT_TRUE(terminal.errStream.str().empty()) << terminal.errStream.str();
 }

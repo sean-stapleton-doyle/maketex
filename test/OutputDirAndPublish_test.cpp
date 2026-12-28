@@ -215,6 +215,42 @@ TEST_F(OutputDirAndPublishTest, aStopEndsTheWaitForAHeldLock)
     EXPECT_EQ(waits, 1);
 }
 
+TEST_F(OutputDirAndPublishTest, aBuildStoppedWhileWaitingForAnotherIsCancelledAndTouchesNothing)
+{
+    const auto outDir = m_dir / ".maketex";
+    fs::create_directories(outDir);
+    writeFile("main.tex", "\\documentclass{article}\n");
+    BuildLock held(outDir / ".main.lock");
+
+    std::stop_source stop;
+    int waits = 0;
+    int programsRun = 0;
+    BuildOptions options;
+    options.texFile = m_dir / "main.tex";
+    options.engine = EngineKind::PdfLaTeX;
+    options.texSystemRoots.emplace();
+    options.stopToken = stop.get_token();
+    options.observer = [&](const maketex::BuildEvent& event) {
+        ASSERT_EQ(event.kind, maketex::BuildEvent::Kind::WaitingForLock);
+        ++waits;
+        stop.request_stop();
+    };
+    options.processRunner = [&](const maketex::ProcessLaunchSpec&) {
+        ++programsRun;
+        return maketex::ProcessResult { .exitCode = 0 };
+    };
+
+    auto result = maketex::runBuild(options);
+
+    EXPECT_EQ(waits, 1);
+    EXPECT_EQ(programsRun, 0);
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.lastError, "cancelled");
+    ASSERT_EQ(result.diagnostics.size(), 1u);
+    EXPECT_EQ(result.diagnostics[0].category, "cancelled");
+    EXPECT_FALSE(fs::exists(outDir / ".maketex.db"));
+}
+
 // `clean --all` deletes the lock file it holds: a build that was waiting on
 // it must end up on the file others will lock.
 TEST_F(OutputDirAndPublishTest, aLockWhoseFileWasDeletedIsTakenAfresh)

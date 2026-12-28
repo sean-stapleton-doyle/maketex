@@ -142,6 +142,9 @@ public:
     // `clean --all` for one document in a shared output directory.
     void forgetJob(const std::string& jobName);
 
+    // Drops only a job's rule records, so its next build runs everything.
+    void forgetJobRules(const std::string& jobName);
+
     // Per-job metadata (e.g. an auto-detected engine remembered across runs).
     std::optional<std::string> getJobMeta(const std::string& jobName,
         const std::string& key) const;

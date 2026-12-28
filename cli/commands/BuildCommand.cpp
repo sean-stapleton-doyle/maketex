@@ -63,6 +63,8 @@ int runBuildCommand(const EffectiveOptions& options, IBuildEnv& env)
     BuildOptions build = options.build;
     if (styled)
         build.observer = [&progress](const BuildEvent& event) { progress.update(event); };
+    else
+        build.observer = announceWaiting(options.build, env.err());
 
     BuildResult result;
     bool environmentError = false;

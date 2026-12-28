@@ -234,7 +234,7 @@ TEST(WatchSessionTest, applyBuildResultAndApplyRebuildCycleStateCleanly)
 
 // ── computeWatchSet & makeWatchExclusion ──────────────────────────────────────
 
-TEST(WatchSessionTest, computeWatchSetCombinesSourcesExtrasAndMissingTexInputsOnly)
+TEST(WatchSessionTest, computeWatchSetCombinesSourcesExtrasAndMissingFiles)
 {
     BuildOptions build { .texFile = "/project/main.tex" };
     BuildFileSets files { .sources = { "/project/chap1.tex", "/project/refs.bib" } };
@@ -259,8 +259,8 @@ TEST(WatchSessionTest, computeWatchSetCombinesSourcesExtrasAndMissingTexInputsOn
     EXPECT_TRUE(has("/project/figures"));
     EXPECT_TRUE(has("/project/later.tex"));
     EXPECT_TRUE(has("/project/appendix.tex"));
-    EXPECT_FALSE(has("/project/fancyhdr.sty"));
-    EXPECT_FALSE(has("/project/custom.cls"));
+    EXPECT_TRUE(has("/project/fancyhdr.sty"));
+    EXPECT_TRUE(has("/project/custom.cls"));
     EXPECT_FALSE(has("/project/ignored.tex"));
 }
 
@@ -424,9 +424,129 @@ TEST(WatchSessionTest, runWatchLoopHandlesStickyEngineRetryExceptionsAndInstallM
     EXPECT_FALSE(env.seenInstallPolicies[0].interactive);
     EXPECT_TRUE(env.seenInstallPolicies[0].requested);
 
+    EXPECT_FALSE(env.seenBuildOptions[1].forceRebuild);
+
     ASSERT_EQ(seenChanges.size(), 2u);
     EXPECT_EQ(seenChanges[0], std::vector<fs::path> { "/project/main.tex" });
     EXPECT_EQ(seenChanges[1], std::vector<fs::path> { "/project/chap.tex" });
+}
+
+TEST(WatchSessionTest, onlyABuildAskedForByKeyIsForced)
+{
+    std::stop_source stopSource;
+    FakeFileWatcher watcher(stopSource);
+    watcher.scriptedChanges.push_back({ }); // the r key: woken with nothing changed
+    watcher.scriptedChanges.push_back({ "/project/main.tex" });
+    FakeWatchEnv env;
+    EffectiveOptions opts;
+    opts.build.texFile = "/project/main.tex";
+    opts.extras.installMissing = false;
+    WatchLoopCallbacks callbacks {
+        .observer = { },
+        .onResult = [](const BuildResult&, std::chrono::milliseconds, std::size_t) { },
+        .onRebuild = [](const std::vector<fs::path>&) { },
+    };
+
+    runWatchLoop(opts, watcher, stopSource.get_token(), callbacks, env);
+
+    ASSERT_EQ(env.seenBuildOptions.size(), 3u);
+    EXPECT_FALSE(env.seenBuildOptions[0].forceRebuild);
+    EXPECT_TRUE(env.seenBuildOptions[1].forceRebuild);
+    EXPECT_FALSE(env.seenBuildOptions[2].forceRebuild);
+}
+
+TEST(WatchSessionTest, aWaitForAnotherBuildIsShown)
+{
+    WatchState state;
+    applyBuildEvent(state, { .kind = BuildEvent::Kind::WaitingForLock });
+    EXPECT_NE(renderToString(watchStatusLine(state)).find("waiting for another build"), std::string::npos);
+    applyBuildEvent(state, { .kind = BuildEvent::Kind::PassStarted, .pass = 1 });
+    EXPECT_NE(renderToString(watchStatusLine(state)).find("building · pass 1"), std::string::npos);
+
+    applyBuildEvent(state, { .kind = BuildEvent::Kind::WaitingForLock });
+    applyBuildResult(state, makeResult(DriverResult { .success = true }), 1ms, 1);
+    EXPECT_FALSE(state.waitingForLock);
+
+    // Without the screen, on stderr.
+    std::stop_source stopSource;
+    FakeFileWatcher watcher(stopSource);
+    FakeWatchEnv env;
+    EffectiveOptions opts;
+    opts.build.texFile = "/project/main.tex";
+    opts.build.stopToken = stopSource.get_token();
+    opts.extras.installMissing = false;
+    runWatchPlain(opts, watcher, env);
+    ASSERT_EQ(env.seenBuildOptions.size(), 1u);
+    env.seenBuildOptions[0].observer({ .kind = BuildEvent::Kind::WaitingForLock });
+    EXPECT_NE(env.errStream.str().find("maketex: waiting for another build of main.tex to finish\n"),
+        std::string::npos)
+        << env.errStream.str();
+}
+
+TEST(WatchSessionTest, changedFileNamesAreSeparated)
+{
+    WatchState state;
+    state.lastChanged = { "/project/ca.tex", "/project/cb.tex" };
+    EXPECT_NE(renderToString(renderWatch(state, { .texFile = "/project/main.tex" })).find("changed: ca.tex, cb.tex"),
+        std::string::npos);
+}
+
+TEST(WatchSessionTest, theDiagnosticsScrollToTheLastOne)
+{
+    using ftxui::Event;
+    using maketex::cli::scrollOnEvent;
+    WatchState state;
+    state.phase = WatchState::Phase::Watching;
+    state.buildCount = 1;
+    state.lastResult.success = true;
+    for (int i = 1; i <= 40; ++i)
+        state.lastResult.diagnostics.push_back({ .severity = Diagnostic::Severity::Warning,
+            .message = "problem <" + std::to_string(i) + ">" });
+
+    maketex::cli::WatchScroll scroll;
+    const auto draw = [&] {
+        auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(80), ftxui::Dimension::Fixed(16));
+        ftxui::Render(screen, renderWatch(state, { .texFile = "/project/main.tex" }, &scroll));
+        return screen.ToString();
+    };
+    const auto shows = [](const std::string& screen, int i) {
+        return screen.find("<" + std::to_string(i) + ">") != std::string::npos;
+    };
+
+    auto top = draw();
+    EXPECT_TRUE(shows(top, 1)) << top;
+    EXPECT_FALSE(shows(top, 40)) << top;
+    EXPECT_NE(top.find("40 warnings"), std::string::npos) << top;
+    EXPECT_FALSE(scrollOnEvent(scroll, Event::Character('x')));
+
+    EXPECT_TRUE(scrollOnEvent(scroll, Event::ArrowDown));
+    auto second = draw();
+    EXPECT_FALSE(shows(second, 1)) << second;
+    EXPECT_TRUE(shows(second, 2)) << second;
+
+    EXPECT_TRUE(scrollOnEvent(scroll, Event::End));
+    auto end = draw();
+    EXPECT_TRUE(shows(end, 40)) << end;
+    EXPECT_NE(end.find("q quit"), std::string::npos) << end;
+    EXPECT_TRUE(scrollOnEvent(scroll, Event::PageDown));
+    EXPECT_EQ(draw(), end);
+    EXPECT_TRUE(scrollOnEvent(scroll, Event::PageUp));
+    EXPECT_FALSE(shows(draw(), 40));
+
+    // An up-to-date build repeats the list: stay. A new one starts at its top.
+    const int offset = scroll.offset;
+    ++state.buildCount;
+    state.skippedUpToDate = true;
+    draw();
+    EXPECT_EQ(scroll.offset, offset);
+    ++state.buildCount;
+    state.skippedUpToDate = false;
+    EXPECT_TRUE(shows(draw(), 1));
+
+    // A shorter list pulls the view back.
+    scrollOnEvent(scroll, Event::End);
+    state.lastResult.diagnostics.resize(2);
+    EXPECT_TRUE(shows(draw(), 1));
 }
 
 TEST(WatchSessionTest, runWatchPlainFormatsPlainAndStyledReports)

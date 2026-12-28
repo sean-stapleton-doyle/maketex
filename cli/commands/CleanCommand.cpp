@@ -221,7 +221,7 @@ int runCleanCommand(const EffectiveOptions& options, ICleanEnv& env)
 
     env.out() << "maketex: removed " << removed << " file"
               << (removed == 1 ? "" : "s") << "\n";
-    return failures == 0 ? 0 : 1;
+    return failures == 0 ? kExitSuccess : kExitEnvironment;
 }
 
 int runCleanCommand(const EffectiveOptions& options)

@@ -3,7 +3,13 @@
 #include "PackageHints.h"
 #include "PackageInstaller.h"
 #include "PathUtil.h"
+#include "render/Condense.h"
 #include "render/InlineReport.h"
+#include "render/ProgressLine.h"
+
+#include <ftxui/component/mouse.hpp>
+#include <ftxui/dom/node.hpp>
+#include <ftxui/screen/screen.hpp>
 
 #include <algorithm>
 #include <exception>
@@ -62,10 +68,93 @@ namespace {
         std::ostream& err() override { return std::cerr; }
     };
 
+    // Shows the part of its child that scroll says, and keeps the offset
+    // within what there is. (ftxui's own frame follows a focused element
+    // instead of a line offset, and tells nobody how far it can go.)
+    class ScrollPane final : public Node {
+    public:
+        ScrollPane(Element child, WatchScroll& scroll)
+            : Node(Elements { std::move(child) })
+            , m_scroll(scroll)
+        {
+        }
+
+        void ComputeRequirement() override
+        {
+            Node::ComputeRequirement();
+            requirement_ = children_[0]->requirement();
+        }
+
+        void SetBox(Box box) override
+        {
+            Node::SetBox(box);
+            const int height = std::max(0, box.y_max - box.y_min + 1);
+            const int content = std::max(height, children_[0]->requirement().min_y);
+            m_scroll.page = height;
+            m_scroll.limit = content - height;
+            m_scroll.offset = std::clamp(m_scroll.offset, 0, m_scroll.limit);
+            box.y_min -= m_scroll.offset;
+            box.y_max = box.y_min + content - 1;
+            children_[0]->SetBox(box);
+        }
+
+        void Render(Screen& screen) override
+        {
+            const Box outer = screen.stencil;
+            screen.stencil = Box::Intersection(box_, outer);
+            children_[0]->Render(screen);
+            screen.stencil = outer;
+        }
+
+    private:
+        WatchScroll& m_scroll;
+    };
+
+    // "a.tex, b.tex"
+    std::string fileNames(const std::vector<fs::path>& paths)
+    {
+        std::string names;
+        for (const auto& p : paths) {
+            if (!names.empty())
+                names += ", ";
+            names += p.filename().string();
+        }
+        return names;
+    }
+
 } // namespace
+
+bool scrollOnEvent(WatchScroll& scroll, Event event)
+{
+    constexpr int kWheelLines = 3;
+    // One line of the last page stays visible, to keep the reader's place.
+    const int page = std::max(1, scroll.page - 1);
+    int target = scroll.offset;
+    if (event == Event::ArrowDown)
+        target += 1;
+    else if (event == Event::ArrowUp)
+        target -= 1;
+    else if (event == Event::PageDown)
+        target += page;
+    else if (event == Event::PageUp)
+        target -= page;
+    else if (event == Event::Home)
+        target = 0;
+    else if (event == Event::End)
+        target = scroll.limit;
+    else if (event.is_mouse() && event.mouse().button == Mouse::WheelDown)
+        target += kWheelLines;
+    else if (event.is_mouse() && event.mouse().button == Mouse::WheelUp)
+        target -= kWheelLines;
+    else
+        return false;
+    scroll.offset = std::clamp(target, 0, scroll.limit);
+    return true;
+}
 
 void applyBuildEvent(WatchState& state, const BuildEvent& event)
 {
+    state.waitingForLock = event.kind == BuildEvent::Kind::WaitingForLock;
     switch (event.kind) {
     case BuildEvent::Kind::PassStarted:
         state.currentPass = event.pass;
@@ -85,6 +174,8 @@ void applyBuildEvent(WatchState& state, const BuildEvent& event)
     case BuildEvent::Kind::RerunScheduled:
         state.rerunReason = event.detail;
         break;
+    case BuildEvent::Kind::WaitingForLock:
+        break;
     }
 }
 
@@ -92,6 +183,7 @@ void applyBuildResult(WatchState& state, BuildResult result,
     std::chrono::milliseconds duration, std::size_t watchedCount)
 {
     state.phase = WatchState::Phase::Watching;
+    state.waitingForLock = false;
     state.lastResult = std::move(result);
     state.lastDuration = duration;
     state.watchedCount = watchedCount;
@@ -119,14 +211,12 @@ std::vector<fs::path> computeWatchSet(const BuildOptions& build,
     }
     watchSet.insert(watchSet.end(), extraPaths.begin(), extraPaths.end());
 
-    // A missing \input file is not in the .fls; watch for it to appear so
-    // creating it triggers the rebuild.
+    // A missing file is not in the .fls; watch for it to appear beside the
+    // document, so creating it triggers the rebuild.
     for (const auto& d : result.diagnostics) {
         if (d.category != "missing-file" || d.missingFile.empty())
             continue;
         fs::path missing { d.missingFile };
-        if (missing.extension() == ".sty" || missing.extension() == ".cls")
-            continue;
         if (!missing.has_extension())
             missing += ".tex";
         watchSet.push_back(build.texFile.parent_path() / missing);
@@ -166,6 +256,9 @@ IFileWatcher::Exclusion makeWatchExclusion(const BuildOptions& build,
 
 Element watchStatusLine(const WatchState& state)
 {
+    if (state.waitingForLock)
+        return hbox(text("● ") | color(Color::Yellow),
+            text("waiting for another build of this document to finish") | color(Color::Yellow));
     if (state.phase == WatchState::Phase::Building) {
         std::string detail = "building";
         if (state.currentPass > 0)
@@ -180,6 +273,8 @@ Element watchStatusLine(const WatchState& state)
 
     std::string watching = " · watching "
         + std::to_string(state.watchedCount) + " paths";
+    if (auto warnings = warningCount(state.lastResult.diagnostics); !warnings.empty())
+        watching += " · " + warnings;
     if (state.skippedUpToDate)
         return hbox(text("✓ ") | color(Color::Green),
             text("up to date" + watching));
@@ -192,15 +287,21 @@ Element watchStatusLine(const WatchState& state)
         text(watching) | dim);
 }
 
-Element renderWatch(const WatchState& state, const BuildOptions& build)
+Element renderWatch(const WatchState& state, const BuildOptions& build, WatchScroll* scroll)
 {
-    Elements changed;
-    for (const auto& p : state.lastChanged)
-        changed.push_back(text(p.filename().string()) | dim);
+    // A new list starts at its top; an up-to-date build repeats the old one.
+    if (scroll && std::exchange(scroll->buildCount, state.buildCount) != state.buildCount
+        && !state.skippedUpToDate)
+        scroll->offset = 0;
 
     Elements rows = diagnosticRows(state.lastResult.diagnostics, state.verbose);
     if (rows.empty())
         rows.push_back(text("no diagnostics") | dim);
+    Element pane = vbox(std::move(rows));
+    if (scroll)
+        pane = std::make_shared<ScrollPane>(vscroll_indicator(std::move(pane)), *scroll);
+    else
+        pane = yframe(std::move(pane));
 
     return vbox({
                hbox(text("maketex watch ") | bold,
@@ -215,13 +316,11 @@ Element renderWatch(const WatchState& state, const BuildOptions& build)
                    text("build #" + std::to_string(state.buildCount)) | dim),
                separator(),
                watchStatusLine(state),
-               changed.empty()
-                   ? text("")
-                   : hbox(text("changed: ") | dim, hbox(std::move(changed))),
+               text(state.lastChanged.empty() ? "" : "changed: " + fileNames(state.lastChanged)) | dim,
                separator(),
-               vbox(std::move(rows)) | yframe | flex,
+               std::move(pane) | flex,
                separator(),
-               text("q quit · r rebuild · v details") | dim,
+               text("q quit · r rebuild · v details · ↑↓ scroll") | dim,
            })
         | border;
 }
@@ -287,6 +386,9 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
         auto changed = watcher.waitForChange(stopToken, preBuild);
         if (stopToken.stop_requested())
             return;
+        // Nothing changed: the user asked for this build, so it must run even
+        // though everything is up to date.
+        build.forceRebuild = changed.empty();
         callbacks.onRebuild(std::move(changed));
     }
 }
@@ -304,7 +406,7 @@ int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher,
     const bool styled = env.isStyled(options.extras.plain);
 
     WatchLoopCallbacks callbacks {
-        .observer = { },
+        .observer = announceWaiting(options.build, env.err()),
         .onResult =
             [&](const BuildResult& result,
                 std::chrono::milliseconds duration, std::size_t watched) {

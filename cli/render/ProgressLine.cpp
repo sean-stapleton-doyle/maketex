@@ -32,6 +32,9 @@ void ProgressLine::update(const BuildEvent& event)
     case BuildEvent::Kind::RerunScheduled:
         m_rerunReason = event.detail;
         break;
+    case BuildEvent::Kind::WaitingForLock:
+        draw("waiting for another build to finish");
+        break;
     case BuildEvent::Kind::PassFinished:
     case BuildEvent::Kind::ToolFinished:
     case BuildEvent::Kind::SkippedUpToDate:
@@ -61,6 +64,15 @@ void ProgressLine::draw(const std::string& activity)
     Render(screen, line);
     m_out << screen.ToString() << std::flush;
     m_drawn = true;
+}
+
+BuildObserver announceWaiting(const BuildOptions& build, std::ostream& err)
+{
+    return [document = build.texFile.filename().string(), &err](const BuildEvent& event) {
+        if (event.kind == BuildEvent::Kind::WaitingForLock)
+            err << "maketex: waiting for another build of " << document << " to finish\n"
+                << std::flush;
+    };
 }
 
 } // namespace maketex::cli

@@ -32,6 +32,8 @@ By default, build files (`.aux`, `.log`, `.fls`, `.maketex.db`) go into `.makete
 
 `maketex` records every input with `-recorder` and stores BLAKE3 hashes in `.maketex.db`. If nothing changed, the next build exits immediately (`✓ up to date`). It still lists the warnings from the build that made the PDF. Paths are stored relative to the document directory, so caches stay valid after moving the project or restoring a CI cache.
 
+Two builds of the same document take turns. The second one says that it is waiting; `Ctrl-C` ends the wait and leaves the first build alone.
+
 ### Engine detection
 
 Unless you pass `--engine`, `maketex` picks the engine automatically:
@@ -149,15 +151,16 @@ Documents that run external programs (`minted`, `svg`) require `--shell-escape`.
 maketex watch thesis.tex
 ```
 
-`maketex watch` builds once, then watches all recorded source files (`.tex`, `.bib`, figures, preamble inputs) with FSEvents on macOS, inotify on Linux, and directory change notifications on Windows. Generated files like `.aux` are ignored so builds never loop.
+`maketex watch` builds once, then watches all recorded source files (`.tex`, `.bib`, figures, preamble inputs) with FSEvents on macOS, inotify on Linux, and directory change notifications on Windows. Generated files like `.aux` are ignored so builds never loop. After a build fails because of a missing file, creating that file beside the document starts a new build. This includes local `.sty` and `.cls` files.
 
 TUI keys:
 
 | Key | Action |
 |---|---|
 | `q` / `Ctrl-C` | Quit and stop any running build |
-| `r` | Force a rebuild |
+| `r` | Run the engine and tools again, even when everything is up to date |
 | `v` | Toggle raw log context |
+| `↑` `↓`, `Page Up` / `Page Down`, `Home` / `End`, mouse wheel | Scroll the diagnostics |
 
 Pass `--no-tui` to print one report per build instead of the full-screen UI. Pass `--interval-ms <n>` to adjust the fallback poll interval (default: `300`).
 
@@ -169,7 +172,9 @@ maketex doctor thesis.tex
 maketex doctor thesis.tex --install-missing
 ```
 
-Lists the config file in use, the settings that are not at their defaults and what set them, and your TeX distribution, engines, and tools. With a `.tex` file, also checks its class, packages, required tools, and whether `--shell-escape` is needed. Exits `0` if everything needed is installed, or `3` otherwise.
+Lists the config file in use, the settings that are not at their defaults and what set them, and your TeX distribution, engines, and tools. With a `.tex` file, also checks its class, packages, required tools, and whether `--shell-escape` is needed. Also checks the engine program and the `[[tool]]` programs your configuration names. A missing `[[tool]]` program is a warning until the document has made a file that triggers the tool.
+
+Exits `0` if everything needed is installed, or `3` otherwise. Warnings are counted in the last line and don't change the exit code.
 
 ## Updating
 
@@ -181,7 +186,7 @@ maketex update --force   # reinstall the latest release even if up to date
 
 Downloads the release archive for your platform from [GitHub Releases](https://github.com/sean-stapleton-doyle/maketex/releases), checks it against the release's `SHA256SUMS.txt`, and atomically replaces the running `maketex` (symlinks are followed). Needs `curl`, `tar`, and `sha256sum` or `shasum`. If the binary's directory is not writable, run `sudo maketex update`.
 
-`maketex update` refuses to replace a binary that a package manager owns (Homebrew, Nix, or the `.deb`/`.rpm`/AUR packages in `/usr/bin`) and names the command to use instead. Exits `0` on success or when already up to date, and `3` if the update failed. On failure, the installed binary is unchanged.
+`maketex update` refuses to replace a binary that a package manager owns (Homebrew, Nix, or the `.deb`/`.rpm`/AUR packages in `/usr/bin`) and names the command to use instead. Exits `0` on success or when already up to date, and `3` if the update failed. On failure, the installed binary is unchanged. On a terminal, the download shows how much has arrived.
 
 ## Version
 
@@ -200,4 +205,4 @@ maketex clean thesis.tex --all      # also remove PDF, SyncTeX, and .maketex/
 maketex clean thesis.tex --dry-run  # preview files without deleting
 ```
 
-Never deletes `.tex` source files. If the document is being built, `clean` waits for the build to finish. Add extra extensions under `[clean] extra-extensions` in [`maketex.toml`](configuration.md).
+Never deletes `.tex` source files. If the document is being built, `clean` waits for the build to finish. Exits `3` if a file could not be removed. Add extra extensions under `[clean] extra-extensions` in [`maketex.toml`](configuration.md).

@@ -125,14 +125,18 @@ struct BuildOptions {
     // normal compilation if the preamble cannot be dumped.
     bool preambleCache = false;
     int maxPasses = BuildDriver::kDefaultMaxPasses;
+    // Forget what earlier builds recorded, so that the engine and the tools
+    // run even when everything is up to date.
+    bool forceRebuild = false;
 
     // Receives progress events (pass/tool start and finish) on the calling
     // thread when set. See BuildEvent.h.
     BuildObserver observer;
 
-    // Stops the build: the running engine or tool is terminated and
-    // runBuild returns a failed result ("cancelled"). Watch mode uses it to
-    // quit without waiting for the build to converge.
+    // Stops the build: the running engine or tool is terminated, or the wait
+    // for another build of the document ends, and runBuild returns a failed
+    // result ("cancelled"). Watch mode uses it to quit without waiting for
+    // the build to converge.
     std::stop_token stopToken;
     // Kill any single engine or tool run that takes longer than this (a
     // wedged shell-escape command, a tool waiting for input). Unset: no limit.

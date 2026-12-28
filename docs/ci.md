@@ -69,4 +69,4 @@ Match on the stable `category` field (`undefined-citation`, `undefined-reference
 
 A run that finds everything up to date repeats the warnings of the build that made the PDF, in every format, so `--warnings-as-errors` and `fail-on` give the same answer each time.
 
-Exit codes: `0` success, `1` build failed, `2` usage/config error, `3` environment error.
+Exit codes: `0` success, `1` build failed, `2` usage/config error, `3` environment error. `maketex clean` returns `3` when it cannot remove a file.

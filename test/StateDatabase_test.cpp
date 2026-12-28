@@ -271,6 +271,9 @@ TEST(StateDatabaseTest, jobMetaIsScopedPerJobAndClearedByForgetJob)
     EXPECT_EQ(db.getJobMeta("paper", "detected_engine"), "lualatex");
     EXPECT_EQ(db.getJobMeta("slides", "detected_engine"), "xelatex");
 
+    db.forgetJobRules("paper");
+    EXPECT_EQ(db.getJobMeta("paper", "detected_engine"), "lualatex");
+
     db.forgetJob("paper");
     EXPECT_FALSE(db.getJobMeta("paper", "detected_engine").has_value());
     EXPECT_EQ(db.getJobMeta("slides", "detected_engine"), "xelatex");
