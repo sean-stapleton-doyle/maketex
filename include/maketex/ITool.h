@@ -76,6 +76,10 @@ public:
     // run, the engine reruns only if one of them changed. Empty means
     // unknown: every run is assumed to change the document.
     virtual std::vector<std::filesystem::path> outputs(const ToolContext& ctx) const = 0;
+
+    // The transcript a successful run of makeindex leaves, where it names the
+    // entries it rejected (it prints only how many). Empty for other tools.
+    virtual std::filesystem::path transcript(const ToolContext& /*ctx*/) const { return { }; }
 };
 
 } // namespace maketex

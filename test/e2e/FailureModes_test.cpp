@@ -66,6 +66,30 @@ TEST_F(FailureModesTest, stoppedBuildExitsWithTheSignalAndLeavesNoEngine)
     EXPECT_FALSE(engineRunningIn(dir)) << "the engine outlived maketex";
 }
 
+TEST_F(FailureModesTest, aBuildWaitingForAnotherSaysSoAndCanBeStopped)
+{
+    auto dir = project("queued");
+    write(dir / "main.tex",
+        "\\documentclass{article}\n\\begin{document}\n\\def\\x{\\x}\\x\n\\end{document}\n");
+    std::vector<std::string> argv { CliRunner::binary().string() };
+    auto env = m_cli->environment();
+    maketex::Process first(argv, dir, env);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!fs::exists(dir / ".maketex" / "main.log") && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    maketex::Process second(argv, dir, env);
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+    stopMaketexAlone(second);
+    auto result = second.wait({ .timeout = std::chrono::seconds(10) });
+
+    EXPECT_FALSE(result.timedOut) << "the wait ignored the signal";
+    EXPECT_EQ(result.exitCode, stoppedExitCode());
+    EXPECT_TRUE(contains(result.stderrOutput, "waiting for another build of main.tex")) << result.stderrOutput;
+    stopMaketexAlone(first);
+    first.wait();
+}
+
 TEST_F(FailureModesTest, aDocumentThatLostItsPagesHasNoPdf)
 {
     for (const std::string engine : { "pdflatex", "xelatex", "lualatex" }) {

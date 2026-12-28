@@ -286,3 +286,73 @@ TEST(InlineReport, printHumanReportPlainAndStyledVariants)
 
     std::filesystem::remove_all(dir);
 }
+
+TEST(InlineReport, longMessagesWrapUnderAnIntactBadgeAndLocation)
+{
+    Diagnostic diagnostic {
+        .severity = Diagnostic::Severity::Error,
+        .file = "chapters/introduction.tex",
+        .line = 12,
+        .message = "Package fontspec Error: The font \"NoSuchFont\" cannot be found; this may be LASTWORD",
+    };
+    auto row = diagnosticRow(diagnostic, false);
+    auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(40), ftxui::Dimension::Fixed(8));
+    ftxui::Render(screen, row);
+
+    auto rendered = screen.ToString();
+    EXPECT_NE(rendered.find(" error "), std::string::npos) << rendered;
+    EXPECT_NE(rendered.find("LASTWORD"), std::string::npos) << rendered;
+}
+
+TEST(InlineReport, aReportTallerThanTheScreenIsPrintedWhole)
+{
+    BuildResult result;
+    result.success = true;
+    result.passes = 1;
+    for (int i = 0; i < 200; ++i)
+        result.diagnostics.push_back({ .severity = Diagnostic::Severity::Warning,
+            .message = "warning-" + std::to_string(i) });
+    std::ostringstream out;
+    printInline(buildReport(result, { .texFile = "/project/a.tex" }, false), out);
+
+    EXPECT_NE(out.str().find("warning-199"), std::string::npos);
+    EXPECT_NE(out.str().find("200 warnings"), std::string::npos);
+}
+
+TEST(InlineReport, repeatsAreMergedAndBoxWarningsCappedUnlessVerbose)
+{
+    BuildResult result;
+    result.success = true;
+    result.passes = 1;
+    result.published = { "/project/a.pdf" };
+    Diagnostic citation { .severity = Diagnostic::Severity::Warning,
+        .file = "a.tex",
+        .line = 3,
+        .message = "Citation `k' undefined",
+        .category = "undefined-citation" };
+    result.diagnostics = { citation, citation };
+    for (int i = 0; i < 8; ++i)
+        result.diagnostics.push_back({ .severity = Diagnostic::Severity::Warning,
+            .message = "Overfull box " + std::to_string(i),
+            .category = "overfull-hbox" });
+    auto report = [&](bool verbose) {
+        std::ostringstream out;
+        printHumanReport(result, { .texFile = "/project/a.tex" }, verbose, /*styled=*/false, out, out);
+        return out.str();
+    };
+
+    auto text = report(false);
+    EXPECT_NE(text.find("Citation `k' undefined (×2)"), std::string::npos) << text;
+    EXPECT_EQ(text.find("Overfull box 5"), std::string::npos) << text;
+    EXPECT_NE(text.find("maketex: 3 more box warnings"), std::string::npos) << text;
+    EXPECT_NE(text.find("maketex: done in 1 pass, a.pdf, 10 warnings\n"), std::string::npos) << text;
+
+    auto verbose = report(true);
+    EXPECT_NE(verbose.find("Overfull box 7"), std::string::npos) << verbose;
+    EXPECT_EQ(verbose.find("×2"), std::string::npos) << verbose;
+
+    // A policy that fails the build on boxes must show every one.
+    for (auto& d : result.diagnostics)
+        d.severity = Diagnostic::Severity::Error;
+    EXPECT_NE(report(false).find("Overfull box 7"), std::string::npos);
+}

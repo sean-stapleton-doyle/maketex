@@ -3,7 +3,13 @@
 #include "PackageHints.h"
 #include "PackageInstaller.h"
 #include "PathUtil.h"
+#include "render/Condense.h"
 #include "render/InlineReport.h"
+#include "render/ProgressLine.h"
+
+#include <ftxui/component/mouse.hpp>
+#include <ftxui/dom/node.hpp>
+#include <ftxui/screen/screen.hpp>
 
 #include <algorithm>
 #include <exception>
@@ -21,6 +27,11 @@ namespace {
 
     class SystemWatchEnv final : public IWatchEnv {
     public:
+        explicit SystemWatchEnv(std::stop_token stop)
+            : m_stop(std::move(stop))
+        {
+        }
+
         BuildResult runBuild(const BuildOptions& options) override
         {
             return maketex::runBuild(options);
@@ -40,7 +51,7 @@ namespace {
         void addInstallHints(std::vector<Diagnostic>& diagnostics,
             const InstallDestination& destination) override
         {
-            maketex::cli::addInstallHints(diagnostics, destination);
+            maketex::cli::addInstallHints(diagnostics, destination, m_stop);
         }
 
         std::vector<fs::path> publishedArtifactPaths(const BuildOptions& options) override
@@ -60,12 +71,98 @@ namespace {
 
         std::ostream& out() override { return std::cout; }
         std::ostream& err() override { return std::cerr; }
+
+    private:
+        std::stop_token m_stop; // ends a package lookup
     };
+
+    // Shows the part of its child that scroll says, and keeps the offset
+    // within what there is. (ftxui's own frame follows a focused element
+    // instead of a line offset, and tells nobody how far it can go.)
+    class ScrollPane final : public Node {
+    public:
+        ScrollPane(Element child, WatchScroll& scroll)
+            : Node(Elements { std::move(child) })
+            , m_scroll(scroll)
+        {
+        }
+
+        void ComputeRequirement() override
+        {
+            Node::ComputeRequirement();
+            requirement_ = children_[0]->requirement();
+        }
+
+        void SetBox(Box box) override
+        {
+            Node::SetBox(box);
+            const int height = std::max(0, box.y_max - box.y_min + 1);
+            const int content = std::max(height, children_[0]->requirement().min_y);
+            m_scroll.page = height;
+            m_scroll.limit = content - height;
+            m_scroll.offset = std::clamp(m_scroll.offset, 0, m_scroll.limit);
+            box.y_min -= m_scroll.offset;
+            box.y_max = box.y_min + content - 1;
+            children_[0]->SetBox(box);
+        }
+
+        void Render(Screen& screen) override
+        {
+            const Box outer = screen.stencil;
+            screen.stencil = Box::Intersection(box_, outer);
+            children_[0]->Render(screen);
+            screen.stencil = outer;
+        }
+
+    private:
+        WatchScroll& m_scroll;
+    };
+
+    // "a.tex, b.tex"
+    std::string fileNames(const std::vector<fs::path>& paths)
+    {
+        std::string names;
+        for (const auto& p : paths) {
+            if (!names.empty())
+                names += ", ";
+            names += p.filename().string();
+        }
+        return names;
+    }
 
 } // namespace
 
+bool scrollOnEvent(WatchScroll& scroll, Event event)
+{
+    constexpr int kWheelLines = 3;
+    // One line of the last page stays visible, to keep the reader's place.
+    const int page = std::max(1, scroll.page - 1);
+    int target = scroll.offset;
+    if (event == Event::ArrowDown)
+        target += 1;
+    else if (event == Event::ArrowUp)
+        target -= 1;
+    else if (event == Event::PageDown)
+        target += page;
+    else if (event == Event::PageUp)
+        target -= page;
+    else if (event == Event::Home)
+        target = 0;
+    else if (event == Event::End)
+        target = scroll.limit;
+    else if (event.is_mouse() && event.mouse().button == Mouse::WheelDown)
+        target += kWheelLines;
+    else if (event.is_mouse() && event.mouse().button == Mouse::WheelUp)
+        target -= kWheelLines;
+    else
+        return false;
+    scroll.offset = std::clamp(target, 0, scroll.limit);
+    return true;
+}
+
 void applyBuildEvent(WatchState& state, const BuildEvent& event)
 {
+    state.waitingForLock = event.kind == BuildEvent::Kind::WaitingForLock;
     switch (event.kind) {
     case BuildEvent::Kind::PassStarted:
         state.currentPass = event.pass;
@@ -85,6 +182,8 @@ void applyBuildEvent(WatchState& state, const BuildEvent& event)
     case BuildEvent::Kind::RerunScheduled:
         state.rerunReason = event.detail;
         break;
+    case BuildEvent::Kind::WaitingForLock:
+        break;
     }
 }
 
@@ -92,6 +191,7 @@ void applyBuildResult(WatchState& state, BuildResult result,
     std::chrono::milliseconds duration, std::size_t watchedCount)
 {
     state.phase = WatchState::Phase::Watching;
+    state.waitingForLock = false;
     state.lastResult = std::move(result);
     state.lastDuration = duration;
     state.watchedCount = watchedCount;
@@ -119,14 +219,12 @@ std::vector<fs::path> computeWatchSet(const BuildOptions& build,
     }
     watchSet.insert(watchSet.end(), extraPaths.begin(), extraPaths.end());
 
-    // A missing \input file is not in the .fls; watch for it to appear so
-    // creating it triggers the rebuild.
+    // A missing file is not in the .fls; watch for it to appear beside the
+    // document, so creating it triggers the rebuild.
     for (const auto& d : result.diagnostics) {
         if (d.category != "missing-file" || d.missingFile.empty())
             continue;
         fs::path missing { d.missingFile };
-        if (missing.extension() == ".sty" || missing.extension() == ".cls")
-            continue;
         if (!missing.has_extension())
             missing += ".tex";
         watchSet.push_back(build.texFile.parent_path() / missing);
@@ -166,6 +264,9 @@ IFileWatcher::Exclusion makeWatchExclusion(const BuildOptions& build,
 
 Element watchStatusLine(const WatchState& state)
 {
+    if (state.waitingForLock)
+        return hbox(text("● ") | color(Color::Yellow),
+            text("waiting for another build of this document to finish") | color(Color::Yellow));
     if (state.phase == WatchState::Phase::Building) {
         std::string detail = "building";
         if (state.currentPass > 0)
@@ -180,6 +281,8 @@ Element watchStatusLine(const WatchState& state)
 
     std::string watching = " · watching "
         + std::to_string(state.watchedCount) + " paths";
+    if (auto warnings = warningCount(state.lastResult.diagnostics); !warnings.empty())
+        watching += " · " + warnings;
     if (state.skippedUpToDate)
         return hbox(text("✓ ") | color(Color::Green),
             text("up to date" + watching));
@@ -192,17 +295,21 @@ Element watchStatusLine(const WatchState& state)
         text(watching) | dim);
 }
 
-Element renderWatch(const WatchState& state, const BuildOptions& build)
+Element renderWatch(const WatchState& state, const BuildOptions& build, WatchScroll* scroll)
 {
-    Elements changed;
-    for (const auto& p : state.lastChanged)
-        changed.push_back(text(p.filename().string()) | dim);
+    // A new list starts at its top; an up-to-date build repeats the old one.
+    if (scroll && std::exchange(scroll->buildCount, state.buildCount) != state.buildCount
+        && !state.skippedUpToDate)
+        scroll->offset = 0;
 
-    Elements diagnosticRows;
-    for (const auto& diagnostic : state.lastResult.diagnostics)
-        diagnosticRows.push_back(diagnosticRow(diagnostic, state.verbose));
-    if (diagnosticRows.empty())
-        diagnosticRows.push_back(text("no diagnostics") | dim);
+    Elements rows = diagnosticRows(state.lastResult.diagnostics, state.verbose);
+    if (rows.empty())
+        rows.push_back(text("no diagnostics") | dim);
+    Element pane = vbox(std::move(rows));
+    if (scroll)
+        pane = std::make_shared<ScrollPane>(vscroll_indicator(std::move(pane)), *scroll);
+    else
+        pane = yframe(std::move(pane));
 
     return vbox({
                hbox(text("maketex watch ") | bold,
@@ -217,13 +324,11 @@ Element renderWatch(const WatchState& state, const BuildOptions& build)
                    text("build #" + std::to_string(state.buildCount)) | dim),
                separator(),
                watchStatusLine(state),
-               changed.empty()
-                   ? text("")
-                   : hbox(text("changed: ") | dim, hbox(std::move(changed))),
+               text(state.lastChanged.empty() ? "" : "changed: " + fileNames(state.lastChanged)) | dim,
                separator(),
-               vbox(std::move(diagnosticRows)) | yframe | flex,
+               std::move(pane) | flex,
                separator(),
-               text("q quit · r rebuild · v raw context") | dim,
+               text("q quit · r rebuild · v details · ↑↓ scroll") | dim,
            })
         | border;
 }
@@ -237,6 +342,8 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
     // Quitting interrupts the running engine pass rather than waiting for the
     // build to converge.
     build.stopToken = stopToken;
+
+    InstallHistory installs;
 
     // What the last build read, if there was one, is watched from the start,
     // so an edit made during the very first build is not lost either.
@@ -255,11 +362,14 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
             // Never prompts: the TUI owns the terminal. Installs happen only
             // into a writable TeX tree, or where the configuration or
             // --install-missing allows; otherwise a hint says what to run.
+            // The log has no place on the screen: when an install fails, its
+            // note says why and holds the end of tlmgr's output.
             std::ostringstream installLog;
             result = options.extras.installMissing
                 ? env.buildInstallingMissing(build,
                       InstallPolicy { .requested = options.extras.installMissingRequested,
-                          .destination = options.extras.installDestination },
+                          .destination = options.extras.installDestination,
+                          .history = &installs },
                       installLog)
                 : env.runBuild(build);
             env.addInstallHints(result.diagnostics, options.extras.installDestination);
@@ -289,6 +399,14 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
         auto changed = watcher.waitForChange(stopToken, preBuild);
         if (stopToken.stop_requested())
             return;
+        // Nothing changed: the user asked for this build, so it must run even
+        // though everything is up to date.
+        build.forceRebuild = changed.empty();
+        if (changed.empty()) {
+            // Asked for by the user: they may have fixed what failed.
+            installs.clear();
+            forgetFailedLookups();
+        }
         callbacks.onRebuild(std::move(changed));
     }
 }
@@ -296,8 +414,19 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
 void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
     const std::stop_token& stopToken, const WatchLoopCallbacks& callbacks)
 {
-    SystemWatchEnv env;
+    SystemWatchEnv env(stopToken);
     runWatchLoop(options, watcher, stopToken, callbacks, env);
+}
+
+void printInterruptedInstalls(const BuildResult& result, std::ostream& err)
+{
+    for (const auto& d : result.diagnostics) {
+        if (d.category != "install" || d.severity != Diagnostic::Severity::Warning)
+            continue;
+        err << "maketex: warning: " << d.message << "\n";
+        if (!d.hint.empty())
+            err << "  hint: " << d.hint << "\n";
+    }
 }
 
 int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher,
@@ -306,7 +435,7 @@ int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher,
     const bool styled = env.isStyled(options.extras.plain);
 
     WatchLoopCallbacks callbacks {
-        .observer = { },
+        .observer = announceWaiting(options.build, env.err()),
         .onResult =
             [&](const BuildResult& result,
                 std::chrono::milliseconds duration, std::size_t watched) {
@@ -338,7 +467,7 @@ int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher,
 
 int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher)
 {
-    SystemWatchEnv env;
+    SystemWatchEnv env(options.build.stopToken);
     return runWatchPlain(options, watcher, env);
 }
 

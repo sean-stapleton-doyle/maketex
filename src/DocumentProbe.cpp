@@ -40,6 +40,15 @@ namespace {
         return s;
     }
 
+    // Drops the UTF-8 byte order mark some Windows editors start a file with.
+    std::string_view withoutByteOrderMark(std::string_view line)
+    {
+        constexpr std::string_view kMark = "\xEF\xBB\xBF";
+        if (line.starts_with(kMark))
+            line.remove_prefix(kMark.size());
+        return line;
+    }
+
     // The preamble of file (up to \begin{document}) with comments removed,
     // read through guard (see RegularFile); empty if it cannot be.
     std::string readPreamble(const fs::path& file, const ReadGuard& guard)
@@ -143,7 +152,7 @@ namespace {
         // header, \DocumentMetadata, or \RequirePackage{…} lines may precede it.
         // Files using the `subfiles` class are child chapters, not root documents.
         for (int i = 0; i < 200 && std::getline(in, line); ++i) {
-            auto code = trim(stripTexComment(line));
+            auto code = trim(stripTexComment(i == 0 ? withoutByteOrderMark(line) : line));
             if (code.starts_with("\\documentclass")) {
                 auto cls = argumentsOf(code, "\\documentclass");
                 if (!cls.empty() && trim(cls.front()) == "subfiles")
@@ -237,7 +246,7 @@ MagicComments readMagicComments(const fs::path& texFile)
     std::istream& in = opened ? opened->stream() : unreadable;
     std::string line;
     for (int i = 0; i < kMagicCommentLines && std::getline(in, line); ++i) {
-        auto text = trim(line);
+        auto text = trim(i == 0 ? withoutByteOrderMark(line) : line);
         auto body = text.find_first_not_of('%');
         if (!text.starts_with('%') || body == std::string_view::npos)
             continue;
@@ -251,10 +260,16 @@ MagicComments readMagicComments(const fs::path& texFile)
         auto value = trim(text.substr(eq + 1));
         if (keyText == "tex root" && !magic.root) {
             magic.root = (texFile.parent_path() / fs::path(value)).lexically_normal();
+            magic.rootText = value;
+            magic.rootLine = i + 1;
         } else if ((keyText == "tex program" || keyText == "tex ts-program") && !magic.program) {
             magic.program = parseEngineKind(lowercase(value));
-            if (magic.program)
+            if (magic.program) {
                 magic.programComment = "% !TeX program";
+            } else if (magic.unknownProgram.empty()) {
+                magic.unknownProgram = value;
+                magic.unknownProgramLine = i + 1;
+            }
         } else if ((keyText == "tex txs-program:compile" || keyText == "tex txs-program:quick")
             && !texstudio) {
             texstudio = texstudioEngine(lowercase(value));
@@ -264,25 +279,72 @@ MagicComments readMagicComments(const fs::path& texFile)
         magic.program = texstudio;
         magic.programComment = "% !TeX TXS-program";
     }
+    if (magic.program)
+        magic.unknownProgram.clear();
     return magic;
 }
 
+namespace {
+
+    struct RootDocument {
+        fs::path file;
+        std::optional<MagicCommentProblem> problem; // what ended the chain early
+    };
+
+    RootDocument followRoots(const fs::path& texFile, const std::optional<fs::path>& within)
+    {
+        fs::path current = texFile;
+        std::set<fs::path> seen { fs::weakly_canonical(current) };
+        for (int hop = 0; hop < kMaxRootHops; ++hop) {
+            auto magic = readMagicComments(current);
+            if (!magic.root)
+                break;
+            MagicCommentProblem problem {
+                .file = current,
+                .line = magic.rootLine,
+                .value = std::move(magic.rootText),
+            };
+            std::error_code ec;
+            if (!fs::is_regular_file(*magic.root, ec))
+                return { .file = std::move(current), .problem = std::move(problem) };
+            if (within && !build::isWithin(*magic.root, *within))
+                break; // never follow a root out of the project
+            auto canonical = fs::weakly_canonical(*magic.root);
+            if (canonical == fs::weakly_canonical(current))
+                break; // a root document that names itself
+            if (!seen.insert(std::move(canonical)).second) {
+                // A cycle names no real root.
+                problem.kind = MagicCommentProblem::Kind::RootCycle;
+                return { .file = texFile, .problem = std::move(problem) };
+            }
+            current = *magic.root;
+        }
+        return { .file = std::move(current), .problem = std::nullopt };
+    }
+
+} // namespace
+
 fs::path resolveRootDocument(const fs::path& texFile, const std::optional<fs::path>& within)
 {
-    fs::path current = texFile;
-    std::set<fs::path> seen { fs::weakly_canonical(current) };
-    for (int hop = 0; hop < kMaxRootHops; ++hop) {
-        auto root = readMagicComments(current).root;
-        std::error_code ec;
-        if (!root || !fs::is_regular_file(*root, ec))
-            return current;
-        if (within && !build::isWithin(*root, *within))
-            return current; // never follow a root out of the project
-        if (!seen.insert(fs::weakly_canonical(*root)).second)
-            return texFile; // a cycle names no real root
-        current = *root;
-    }
-    return current;
+    return followRoots(texFile, within).file;
+}
+
+std::vector<MagicCommentProblem> magicCommentProblems(
+    const fs::path& texFile, const std::optional<fs::path>& within)
+{
+    std::vector<MagicCommentProblem> problems;
+    auto root = followRoots(texFile, within);
+    if (root.problem)
+        problems.push_back(std::move(*root.problem));
+    auto magic = readMagicComments(root.file);
+    if (!magic.unknownProgram.empty())
+        problems.push_back({
+            .kind = MagicCommentProblem::Kind::UnknownProgram,
+            .file = std::move(root.file),
+            .line = magic.unknownProgramLine,
+            .value = std::move(magic.unknownProgram),
+        });
+    return problems;
 }
 
 std::vector<fs::path> findRootDocuments(const fs::path& dir)

@@ -37,6 +37,21 @@ namespace {
         PRIMARY KEY (rule_name, file_path)
     );
 
+    CREATE TABLE IF NOT EXISTS rule_diagnostics (
+        rule_name    TEXT    NOT NULL REFERENCES rules(name) ON DELETE CASCADE,
+        position     INTEGER NOT NULL,
+        severity     INTEGER NOT NULL,
+        file         TEXT    NOT NULL,
+        source_path  TEXT    NOT NULL,
+        line         INTEGER NOT NULL,
+        message      TEXT    NOT NULL,
+        category     TEXT    NOT NULL,
+        raw_context  TEXT    NOT NULL,
+        missing_file TEXT    NOT NULL,
+        hint         TEXT    NOT NULL,
+        PRIMARY KEY (rule_name, position)
+    );
+
     CREATE TABLE IF NOT EXISTS meta (
         key   TEXT PRIMARY KEY NOT NULL,
         value TEXT NOT NULL
@@ -238,6 +253,13 @@ void StateDatabase::forgetJob(const std::string& jobName)
     tx.commit();
 }
 
+void StateDatabase::forgetJobRules(const std::string& jobName)
+{
+    SQLite::Transaction tx(*m_db);
+    deleteJobRules(jobName);
+    tx.commit();
+}
+
 std::optional<std::string> StateDatabase::getJobMeta(const std::string& jobName,
     const std::string& key) const
 {
@@ -390,6 +412,64 @@ std::vector<std::pair<std::string, Hash>> StateDatabase::getRuleInputs(
         result.emplace_back(m_codec.decode(q.getColumn(0).getString()).string(),
             columnToHash(q.getColumn(1)));
 
+    return result;
+}
+
+// ── Rule diagnostics ──────────────────────────────────────────────────────────
+
+void StateDatabase::setRuleDiagnostics(const std::string& ruleName,
+    const std::vector<Diagnostic>& diagnostics)
+{
+    SQLite::Transaction tx(*m_db);
+    SQLite::Statement del(*m_db, "DELETE FROM rule_diagnostics WHERE rule_name = ?");
+    del.bind(1, ruleName);
+    del.exec();
+
+    SQLite::Statement ins(*m_db,
+        "INSERT INTO rule_diagnostics (rule_name, position, severity, file, source_path,"
+        " line, message, category, raw_context, missing_file, hint)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    int position = 0;
+    for (const auto& d : diagnostics) {
+        ins.bind(1, ruleName);
+        ins.bind(2, position++);
+        ins.bind(3, static_cast<int>(d.severity));
+        ins.bind(4, d.file);
+        ins.bind(5, d.sourcePath.empty() ? std::string { } : m_codec.encode(d.sourcePath));
+        ins.bind(6, d.line);
+        ins.bind(7, d.message);
+        ins.bind(8, d.category);
+        ins.bind(9, d.rawContext);
+        ins.bind(10, d.missingFile);
+        ins.bind(11, d.hint);
+        ins.exec();
+        ins.reset();
+    }
+    tx.commit();
+}
+
+std::vector<Diagnostic> StateDatabase::getRuleDiagnostics(const std::string& ruleName) const
+{
+    SQLite::Statement q(*m_db,
+        "SELECT severity, file, source_path, line, message, category, raw_context,"
+        " missing_file, hint FROM rule_diagnostics WHERE rule_name = ? ORDER BY position");
+    q.bind(1, ruleName);
+
+    std::vector<Diagnostic> result;
+    while (q.executeStep()) {
+        const auto sourcePath = q.getColumn(2).getString();
+        result.push_back(Diagnostic {
+            .severity = static_cast<Diagnostic::Severity>(q.getColumn(0).getInt()),
+            .file = q.getColumn(1).getString(),
+            .sourcePath = sourcePath.empty() ? fs::path { } : fs::path(m_codec.decode(sourcePath)),
+            .line = q.getColumn(3).getInt(),
+            .message = q.getColumn(4).getString(),
+            .category = q.getColumn(5).getString(),
+            .rawContext = q.getColumn(6).getString(),
+            .missingFile = q.getColumn(7).getString(),
+            .hint = q.getColumn(8).getString(),
+        });
+    }
     return result;
 }
 

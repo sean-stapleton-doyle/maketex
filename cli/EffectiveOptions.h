@@ -7,8 +7,11 @@
 #include "maketex/Build.h"
 
 #include <expected>
+#include <filesystem>
+#include <iosfwd>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace maketex::cli {
 
@@ -39,11 +42,32 @@ struct CliExtras {
     InstallDestination installDestination;
 };
 
+// An option that is not at its default, and what set it.
+struct Setting {
+    std::string name; // as in maketex.toml
+    std::string value;
+    std::string source; // "--engine" or "maketex.toml"
+};
+
 struct EffectiveOptions {
     Command command = Command::Build;
     BuildOptions build;
     CliExtras extras;
+    // For doctor and --verbose: the config file in use, if any, and where
+    // the settings came from.
+    std::optional<std::filesystem::path> configFile;
+    std::vector<Setting> settings;
+    // Reported, not fatal: magic comments that have no effect.
+    std::vector<std::string> warnings;
 };
+
+// The directory to search upwards from for maketex.toml: that of the
+// document to build. For a chapter with "% !TEX root" it is the root's, so
+// both builds use the same settings.
+std::filesystem::path configSearchDir(const CliArgs& args);
+
+// Lists the config file and settings, for --verbose.
+void printSettings(const EffectiveOptions& options, std::ostream& out);
 
 // Folds flags over config over library defaults and validates the result:
 // the tex file must resolve and exist, engine/tool names must parse, and the

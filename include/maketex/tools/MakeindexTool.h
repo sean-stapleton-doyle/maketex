@@ -37,8 +37,12 @@ public:
     bool applies(const ToolContext& ctx) const override;
     std::vector<ToolInput> inputs(const ToolContext& ctx) const override;
     std::vector<std::filesystem::path> outputs(const ToolContext& ctx) const override;
+    std::filesystem::path transcript(const ToolContext& ctx) const override;
 
 private:
+    // Whether the output has another name than makeindex would give it.
+    bool renamesOutput() const;
+
     // An empty input stands for the job's own index.
     Index m_index { .name = "makeindex" };
 };

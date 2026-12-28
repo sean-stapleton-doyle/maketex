@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <stop_token>
@@ -202,4 +203,30 @@ TEST_F(FileWatcherTest, nudgeAndStopWakeNativeWaiterImmediately)
 
     EXPECT_TRUE(changed.empty());
     EXPECT_LT(elapsedMs, 1000) << "nudge took " << elapsedMs << " ms";
+}
+
+TEST_F(FileWatcherTest, anEditUndoneAtOnceIsNoChange)
+{
+    // Only a nudge or a stop may return no paths: watch takes that for a
+    // rebuild the user asked for.
+    auto file = writeFile("main.tex", "v1");
+    const auto saved = fs::last_write_time(file);
+    FileWatcher watcher(std::chrono::milliseconds(20), std::chrono::milliseconds(300));
+    watcher.setWatchSet({ file });
+    const auto baseline = watcher.captureBaseline();
+    writeFile("main.tex", "version 2");
+
+    std::atomic<bool> nudged = false;
+    std::jthread editor([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        writeFile("main.tex", "v1");
+        fs::last_write_time(file, saved);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        nudged = true;
+        watcher.nudge();
+    });
+
+    std::stop_source stop;
+    EXPECT_TRUE(watcher.waitForChange(stop.get_token(), baseline).empty());
+    EXPECT_TRUE(nudged);
 }

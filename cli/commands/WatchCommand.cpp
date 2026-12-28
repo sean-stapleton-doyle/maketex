@@ -33,6 +33,7 @@ namespace {
         auto choice = chooseEngine(options.build);
         state.initialEngine = engineLabel(choice.kind, choice.reason);
         std::mutex stateMutex;
+        WatchScroll scroll;
 
         auto post = [&screen] { screen.PostEvent(Event::Custom); };
 
@@ -70,7 +71,7 @@ namespace {
 
         auto renderer = Renderer([&] {
             std::lock_guard lock(stateMutex);
-            return renderWatch(state, options.build);
+            return renderWatch(state, options.build, &scroll);
         });
 
         auto component = CatchEvent(renderer, [&](const Event& event) {
@@ -87,7 +88,7 @@ namespace {
                 state.verbose = !state.verbose;
                 return true;
             }
-            return false;
+            return scrollOnEvent(scroll, event);
         });
 
         // SIGTERM/SIGHUP from outside (Ctrl-C is a key event in the TUI)
@@ -100,6 +101,7 @@ namespace {
         // shutdown order (stop, wake the poll wait, join) readable.
         worker.request_stop();
         worker.join();
+        printInterruptedInstalls(state.lastResult, std::cerr);
         return 0;
     }
 

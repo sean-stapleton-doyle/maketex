@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,7 +19,7 @@ bool isCtanRedirector(std::string_view repository);
 
 // The address of a CTAN mirror that just answered, found by following the
 // redirector; nullopt when none did or curl is not installed.
-std::optional<std::string> findMirror();
+std::optional<std::string> findMirror(const std::stop_token& stop = { });
 
 // The `--repository <url>` arguments tlmgr should run with. tlmgr retries a
 // mirror that does not answer for ten minutes before it gives up, so when
@@ -28,6 +29,7 @@ std::optional<std::string> findMirror();
 //
 // forUserTree: the arguments are for a user-mode tree, which does not know
 // the repository chosen for the installation, so that one is named too.
-std::vector<std::string> repositoryArguments(bool forUserTree = false);
+std::vector<std::string> repositoryArguments(bool forUserTree = false,
+    const std::stop_token& stop = { });
 
 } // namespace maketex::cli

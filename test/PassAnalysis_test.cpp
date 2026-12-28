@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <csignal>
+
 #include <array>
 #include <string>
 #include <vector>
@@ -71,6 +73,10 @@ TEST(PassAnalysisTest, failureMessageCoversAllOutcomeKinds)
     r.timedOut = false;
     r.exitCode = 2;
     EXPECT_EQ(failureMessage("xdvipdfmx", r), "xdvipdfmx exited with code 2");
+
+    r.exitCode = -1;
+    r.termSignal = SIGSEGV;
+    EXPECT_EQ(failureMessage("latex", r), "latex crashed (segmentation fault)");
 }
 
 TEST(PassAnalysisTest, firstChangedReadBackIgnoresNonGeneratedAndNewlyCreatedFiles)

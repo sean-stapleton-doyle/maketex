@@ -15,6 +15,7 @@
 #include <csignal>
 #include <format>
 #include <iostream>
+#include <iterator>
 #include <set>
 
 #ifndef _WIN32
@@ -36,7 +37,7 @@ namespace {
     // a first-time build on BasicTeX installs all missing preamble packages in
     // one `tlmgr install` call instead of failing one package per round.
     std::vector<Diagnostic> preambleMissingDiagnostics(
-        const fs::path& texFile, const Environment& env)
+        const fs::path& texFile, const Environment& env, const std::stop_token& stop)
     {
         auto req = analyzeRequirements(texFile);
         std::vector<std::string> files;
@@ -51,7 +52,7 @@ namespace {
             std::vector<std::string> args { "kpsewhich" };
             args.insert(args.end(), files.begin(), files.end());
             try {
-                auto r = Process(args, docDir, env).wait({ .timeout = std::chrono::seconds(30) });
+                auto r = Process(args, docDir, env).wait({ .timeout = std::chrono::seconds(30), .stop = stop });
                 std::set<std::string> found;
                 // splitLines drops the \r of Windows' CRLF output.
                 for (const auto& line : diagnostics::splitLines(r.stdoutOutput))
@@ -104,6 +105,29 @@ namespace {
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
         return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif
+    }
+
+    // Runs tlmgr with args on the TeX installation, under sudo on the
+    // terminal if need be. What it printed goes to log if it fails.
+    std::optional<TlmgrFailure> changeInstallation(std::vector<std::string> args, bool sudo,
+        std::ostream& log, const std::stop_token& stop)
+    {
+        if (sudo && !stop.stop_requested()) {
+            args.insert(args.begin(), { "sudo", "tlmgr" });
+            if (runOnTerminal(args) == 0)
+                return std::nullopt;
+            // Ctrl-C reaches sudo and tlmgr as it does maketex.
+            if (stop.stop_requested())
+                return TlmgrFailure { .kind = TlmgrFailure::Kind::Stopped,
+                    .detail = "tlmgr was stopped before it finished",
+                    .interrupted = true };
+            return TlmgrFailure { };
+        }
+        auto run = runTlmgr(std::move(args), { .timeout = std::chrono::minutes(10), .stop = stop });
+        if (run)
+            return std::nullopt;
+        logFailure(run.error(), log);
+        return std::move(run.error());
     }
 
     std::optional<fs::path> texmfRoot()
@@ -204,7 +228,7 @@ InstallPlan planInstall(const std::vector<Diagnostic>& diagnostics, const Packag
 }
 
 TreeInstall installPackages(const std::vector<std::string>& packages,
-    const InstallCapability& capability, std::ostream& log)
+    const InstallCapability& capability, std::ostream& log, const std::stop_token& stop)
 {
     using Access = InstallCapability::Access;
     if (packages.empty() || capability.access == Access::Unavailable)
@@ -212,43 +236,30 @@ TreeInstall installPackages(const std::vector<std::string>& packages,
     if (capability.access == Access::Tree) {
         log << "maketex: installing " << joined(packages) << " into " << terminalSafe(capability.place) << "\n";
         log.flush();
-        return installIntoTree(packages, capability.tree, capability.env, log);
+        return installIntoTree(packages, capability.tree, capability.env, log, stop);
     }
-    std::vector<std::string> args;
-    if (capability.access == Access::Sudo)
-        args.emplace_back("sudo");
-    args.emplace_back("tlmgr");
-    const auto repository = repositoryArguments();
-    args.insert(args.end(), repository.begin(), repository.end());
+    const bool sudo = capability.access == Access::Sudo;
+    auto args = repositoryArguments(/*forUserTree=*/false, stop);
     args.emplace_back("install");
     args.insert(args.end(), packages.begin(), packages.end());
-    log << "maketex: installing " << joined(packages) << " ("
-        << (capability.access == Access::Sudo ? "sudo " : "") << "tlmgr install)\n";
+    log << "maketex: installing " << joined(packages) << " (" << (sudo ? "sudo " : "") << "tlmgr install)\n";
     log.flush();
-
-    if (capability.access == Access::Sudo)
-        return { .succeeded = runOnTerminal(args) == 0 };
-    try {
-        auto r = Process(args).wait({ .timeout = std::chrono::minutes(10) });
-        if (r.exitCode != 0) {
-            log << terminalSafe(r.stdoutOutput) << terminalSafe(r.stderrOutput);
-            return { };
-        }
-        return { .succeeded = true };
-    } catch (const std::system_error& e) {
-        log << "maketex: cannot run tlmgr: " << e.what() << "\n";
-        return { };
-    }
+    auto failure = changeInstallation(std::move(args), sudo, log, stop);
+    return { .succeeded = !failure, .failure = std::move(failure) };
 }
 
-std::string systemInstallCommand(const std::vector<std::string>& packages)
+std::string installationCommand(std::string_view command)
 {
-    auto command = "tlmgr install " + joined(packages);
     const bool direct = installCapability(TexDistribution::TexLive, false,
                             { .target = InstallTarget::System })
                             .access
         == InstallCapability::Access::Direct;
-    return direct ? command : asAdministrator(command);
+    return direct ? std::string(command) : asAdministrator(command);
+}
+
+std::string systemInstallCommand(const std::vector<std::string>& packages)
+{
+    return installationCommand("tlmgr install " + joined(packages));
 }
 
 std::optional<bool> parseSelfUpdateListing(std::string_view listing)
@@ -271,40 +282,27 @@ std::optional<bool> parseSelfUpdateListing(std::string_view listing)
     return body.find_first_not_of(" \t\r\n") != std::string_view::npos;
 }
 
-std::optional<bool> tlmgrSelfUpdatePending()
+std::expected<bool, TlmgrFailure> tlmgrSelfUpdatePending(const std::stop_token& stop)
 {
-    try {
-        auto r = Process(std::vector<std::string> { "tlmgr", "--machine-readable", "update", "--list", "--self" })
-                     .wait({ .timeout = std::chrono::minutes(1) });
-        if (r.exitCode != 0)
-            return std::nullopt;
-        return parseSelfUpdateListing(r.stdoutOutput);
-    } catch (const std::system_error&) {
-        return std::nullopt;
-    }
+    auto args = repositoryArguments(/*forUserTree=*/false, stop);
+    args.insert(args.end(), { "--machine-readable", "update", "--list", "--self" });
+    auto listing = runTlmgr(std::move(args), { .timeout = std::chrono::minutes(1), .stop = stop });
+    if (!listing)
+        return std::unexpected(std::move(listing.error()));
+    if (auto pending = parseSelfUpdateListing(*listing))
+        return *pending;
+    return std::unexpected(tlmgrFailure(*listing));
 }
 
 namespace {
 
-    bool updateTlmgr(InstallCapability::Access access, std::ostream& log)
+    std::optional<TlmgrFailure> updateTlmgr(bool sudo, std::ostream& log, const std::stop_token& stop)
     {
-        std::vector<std::string> args;
-        if (access == InstallCapability::Access::Sudo)
-            args.emplace_back("sudo");
-        args.insert(args.end(), { "tlmgr", "update", "--self" });
-        log << "maketex: updating tlmgr (" << joined(args) << ")\n";
+        auto args = repositoryArguments(/*forUserTree=*/false, stop);
+        args.insert(args.end(), { "update", "--self" });
+        log << "maketex: updating tlmgr (" << (sudo ? "sudo " : "") << "tlmgr " << joined(args) << ")\n";
         log.flush();
-        if (access == InstallCapability::Access::Sudo)
-            return runOnTerminal(args) == 0;
-        try {
-            auto r = Process(args).wait({ .timeout = std::chrono::minutes(10) });
-            if (r.exitCode != 0)
-                log << terminalSafe(r.stdoutOutput) << terminalSafe(r.stderrOutput);
-            return r.exitCode == 0;
-        } catch (const std::system_error& e) {
-            log << "maketex: cannot run tlmgr: " << e.what() << "\n";
-            return false;
-        }
+        return changeInstallation(std::move(args), sudo, log, stop);
     }
 
     Diagnostic installNote(std::string message)
@@ -316,29 +314,111 @@ namespace {
         };
     }
 
+    // The command that repairs packages whose install was cut short: tlmgr
+    // may have recorded them as installed before it finished.
+    std::string reinstallCommand(const std::vector<std::string>& packages, const InstallCapability& capability)
+    {
+        if (capability.access == InstallCapability::Access::Tree)
+            return std::format("tlmgr --usermode --usertree \"{}\" install --reinstall {}",
+                terminalSafe(capability.tree.generic_string()), joined(packages));
+        return installationCommand("tlmgr install --reinstall " + joined(packages));
+    }
+
+    // What to do after an install failed. Never the same command again.
+    std::string afterFailure(const TlmgrFailure& failure, const std::vector<std::string>& packages,
+        const InstallCapability& capability)
+    {
+        if (failure.interrupted) {
+            auto repair = "to finish or repair it: " + reinstallCommand(packages, capability);
+            if (failure.kind == TlmgrFailure::Kind::TimedOut)
+                repair += std::format("; if the download is slow, first choose another mirror: {}",
+                    installationCommand("tlmgr option repository <url>"));
+            return repair;
+        }
+        if (failure.kind == TlmgrFailure::Kind::Stopped)
+            return { };
+        if (auto hint = repositoryHint(failure); !hint.empty())
+            return hint;
+        std::string hint = "fix the problem tlmgr reported, then build again";
+        if (capability.access == InstallCapability::Access::Tree)
+            hint += "; or install into the TeX installation: " + systemInstallCommand(packages);
+        return hint;
+    }
+
+    Diagnostic failureNote(const TlmgrFailure& failure, const std::vector<std::string>& packages,
+        const InstallCapability& capability)
+    {
+        auto note = installNote(std::format("could not install {}: {}", joined(packages),
+            failure.detail.empty() ? "tlmgr failed (see its output above)" : failure.detail));
+        if (failure.interrupted) {
+            note.severity = Diagnostic::Severity::Warning;
+            note.message += std::format("; {} may be incomplete", joined(packages));
+        }
+        note.rawContext = lastLines(failure.output);
+        note.hint = afterFailure(failure, packages, capability);
+        return note;
+    }
+
 } // namespace
 
-InstallRecovery recoverFailedInstall(const std::vector<std::string>& packages,
-    const InstallCapability& capability, const InstallPolicy& policy, std::ostream& log)
+void InstallHistory::add(const std::string& package, Entry entry, Clock::time_point now)
 {
-    // In user mode tlmgr does not insist on updating itself first.
-    if (capability.access == InstallCapability::Access::Tree || tlmgrSelfUpdatePending() != true)
-        return { .note = installNote(std::format(
-                     "tlmgr install {} failed (see its output above)", joined(packages))) };
+    m_entries.insert_or_assign(package, std::pair { std::move(entry), now });
+}
 
-    const std::string update = capability.access == InstallCapability::Access::Sudo
-        ? "sudo tlmgr update --self"
-        : "tlmgr update --self";
+const InstallHistory::Entry* InstallHistory::recent(const std::string& package, Clock::time_point now) const
+{
+    auto it = m_entries.find(package);
+    return it != m_entries.end() && now - it->second.second < kTlmgrRetryAfter ? &it->second.first : nullptr;
+}
+
+InstallRecovery recoverFailedInstall(const std::vector<std::string>& packages,
+    const InstallCapability& capability, const InstallPolicy& policy, TlmgrFailure failure,
+    std::ostream& log)
+{
+    using Access = InstallCapability::Access;
+    // In user mode tlmgr does not insist on updating itself first, and a
+    // reason already known needs no second question to the repository.
+    bool mustUpdate = false;
+    if (capability.access != Access::Tree && failure.kind == TlmgrFailure::Kind::Failed) {
+        auto pending = tlmgrSelfUpdatePending(policy.stop);
+        mustUpdate = pending == true;
+        // Under sudo tlmgr's output went to the terminal: this is where a
+        // repository for another year shows.
+        if (!pending && failure.detail.empty() && pending.error().kind != TlmgrFailure::Kind::Stopped)
+            failure = std::move(pending.error());
+    }
+    if (!mustUpdate)
+        return { .note = failureNote(failure, packages, capability) };
+
+    const bool sudo = capability.access == Access::Sudo;
+    const std::string update = sudo ? "sudo tlmgr update --self" : "tlmgr update --self";
     if (policy.interactive && policy.confirm
         && policy.confirm(std::format("maketex: tlmgr must update itself before it can install "
                                       "packages. Run `{}` now?",
-            update))
-        && updateTlmgr(capability.access, log) && installPackages(packages, capability, log).succeeded)
+            update))) {
+        if (auto failed = updateTlmgr(sudo, log, policy.stop)) {
+            auto note = installNote(std::format("could not install {}: `{}` failed{}", joined(packages), update,
+                failed->detail.empty() ? " (see its output above)" : ": " + failed->detail));
+            if (failed->interrupted) {
+                note.severity = Diagnostic::Severity::Warning;
+                note.message += "; tlmgr itself may be incomplete";
+            }
+            note.rawContext = lastLines(failed->output);
+            note.hint = repositoryHint(*failed);
+            if (note.hint.empty())
+                note.hint = "update tlmgr by hand: https://tug.org/texlive/tlmgr.html";
+            return { .note = std::move(note) };
+        }
+        auto again = installPackages(packages, capability, log, policy.stop);
+        if (again.failure)
+            return { .note = failureNote(*again.failure, packages, capability) };
         return { .installed = true,
             .note = installNote(std::format("updated tlmgr ({}), then installed {}", update, joined(packages))) };
-    return { .note = installNote(std::format(
-                 "tlmgr must update itself before it can install {}: run `{}`, then build again",
-                 joined(packages), update)) };
+    }
+    auto note = installNote(std::format("tlmgr must update itself before it can install {}", joined(packages)));
+    note.hint = std::format("run `{}`, then build again", update);
+    return { .note = std::move(note) };
 }
 
 bool askOnTerminal(const std::string& question)
@@ -361,8 +441,11 @@ namespace {
             , m_distro(distro)
             , m_log(log)
             , m_capability(installCapability(distro, policy.interactive, policy.destination))
+            , m_history(policy.history ? policy.history : &m_ownHistory)
         {
         }
+        InstallSession(const InstallSession&) = delete;
+        InstallSession& operator=(const InstallSession&) = delete;
 
         // Installs what it can of packages. False when nothing was
         // installed, so building again cannot help.
@@ -372,17 +455,16 @@ namespace {
             if (m_capability.access == Access::Unavailable) {
                 if (m_policy.requested || m_policy.destination.target)
                     note(std::format("could not install {}: {}", joined(packages), m_capability.reason));
+                if (m_distro == TexDistribution::TexLive)
+                    m_unavailable.insert(packages.begin(), packages.end());
                 return false;
             }
             if (!mayInstall(packages))
                 return false;
 
-            auto outcome = installPackages(packages, m_capability, m_log);
-            if (!outcome.succeeded) {
-                auto recovery = recoverFailedInstall(packages, m_capability, m_policy, m_log);
-                m_notes.push_back(std::move(recovery.note));
-                return recovery.installed;
-            }
+            auto outcome = installPackages(packages, m_capability, m_log, m_policy.stop);
+            if (outcome.failure)
+                return recover(packages, m_capability, std::move(*outcome.failure));
             auto installed = packages;
             std::erase_if(installed, [&](const std::string& p) {
                 return std::ranges::contains(outcome.refused, p);
@@ -394,13 +476,59 @@ namespace {
             return !installed.empty() || rest;
         }
 
+        // Takes out the packages that failed a moment ago in this watch
+        // session, noting that once more.
+        void dropRecentFailures(std::vector<std::string>& packages)
+        {
+            std::erase_if(packages, [this](const std::string& package) {
+                const auto* failed = m_history->recent(package);
+                if (!failed)
+                    return false;
+                auto repeated = failed->note;
+                repeated.message += std::format("; not tried again yet (maketex waits {} minutes)", kTlmgrRetryAfter.count());
+                if (!failed->note.message.empty()
+                    && !std::ranges::contains(m_notes, repeated.message, &Diagnostic::message))
+                    m_notes.push_back(std::move(repeated));
+                return true;
+            });
+        }
+
+        // package was installed, yet TeX still misses a file it provides.
+        void installedInVain(const std::string& package, const std::string& file)
+        {
+            m_history->add(package,
+                { .note = installNote(std::format("{} is installed, but TeX still does not find {}", package, file)),
+                    .hint = std::format("{} is installed, but TeX does not find this file; to repair it: {}", package,
+                        reinstallCommand({ package }, m_capability)) });
+        }
+
         const std::vector<Diagnostic>& notes() const { return m_notes; }
-        // Packages that only the TeX installation can hold and that were
-        // not installed there.
-        const std::vector<std::string>& left() const { return m_left; }
+
+        // What to do about a package this session could not install; empty
+        // when it was installed, or never tried.
+        std::string hintFor(const std::string& package) const
+        {
+            if (m_unavailable.contains(package))
+                return "install it: " + systemInstallCommand({ package });
+            const auto* failed = m_history->recent(package);
+            return failed ? failed->hint : std::string { };
+        }
 
     private:
         void note(std::string message) { m_notes.push_back(installNote(std::move(message))); }
+
+        // A failed install of packages; true when it worked in the end.
+        bool recover(const std::vector<std::string>& packages, const InstallCapability& capability,
+            TlmgrFailure failure)
+        {
+            auto recovery = recoverFailedInstall(packages, capability, m_policy, std::move(failure), m_log);
+            m_notes.push_back(recovery.note);
+            if (recovery.installed)
+                return true;
+            for (const auto& package : packages)
+                m_history->add(package, { .note = recovery.note, .hint = recovery.note.hint });
+            return false;
+        }
 
         bool ask(const std::string& question) const
         {
@@ -442,13 +570,18 @@ namespace {
                     || ask(std::format("maketex: tlmgr can install {} only into the TeX installation. "
                                        "Install with `{}`?",
                         joined(packages), command)));
-            if (may && installPackages(packages, system, m_log).succeeded) {
+            if (may) {
+                auto outcome = installPackages(packages, system, m_log, m_policy.stop);
+                if (outcome.failure)
+                    return recover(packages, system, std::move(*outcome.failure));
                 note(std::format("installed {} with tlmgr into the TeX installation", joined(packages)));
                 return true;
             }
             note(std::format("tlmgr can install {} only into the TeX installation: run `{}`",
                 joined(packages), command));
-            m_left.insert(m_left.end(), packages.begin(), packages.end());
+            for (const auto& package : packages)
+                m_history->add(package,
+                    { .note = m_notes.back(), .hint = "install it: " + systemInstallCommand({ package }) });
             return false;
         }
 
@@ -458,15 +591,32 @@ namespace {
         InstallCapability m_capability;
         bool m_confirmed = false;
         std::vector<Diagnostic> m_notes;
-        std::vector<std::string> m_left;
+        InstallHistory m_ownHistory;
+        InstallHistory* m_history;
+        std::set<std::string> m_unavailable;
     };
 
 } // namespace
 
-BuildResult buildInstallingMissing(const BuildOptions& options, const InstallPolicy& policy,
+InstallReport installMissingPackages(const std::vector<std::string>& packages,
+    TexDistribution distro, const InstallPolicy& policy, std::ostream& log)
+{
+    InstallSession session(policy, distro, log);
+    session.install(packages);
+    InstallReport report { .notes = session.notes() };
+    for (const auto& package : packages)
+        if (auto hint = session.hintFor(package); !hint.empty())
+            report.hints.emplace(package, std::move(hint));
+    return report;
+}
+
+BuildResult buildInstallingMissing(const BuildOptions& options, const InstallPolicy& requestedPolicy,
     std::ostream& log)
 {
+    auto policy = requestedPolicy;
+    policy.stop = options.stopToken;
     std::set<std::string> attempted;
+    std::set<std::string> installed;
     std::optional<TexDistribution> distro;
     std::optional<InstallSession> session;
     PackageLookup lookup;
@@ -475,7 +625,7 @@ BuildResult buildInstallingMissing(const BuildOptions& options, const InstallPol
     bool checkedPreamble = false;
     for (int round = 0; round <= kMaxInstallRounds; ++round) {
         result = runBuild(options);
-        if (result.success || round == kMaxInstallRounds)
+        if (result.success || round == kMaxInstallRounds || policy.stop.stop_requested())
             break;
 
         // Only pay for kpsewhich / tlmgr when the build actually failed for
@@ -487,7 +637,7 @@ BuildResult buildInstallingMissing(const BuildOptions& options, const InstallPol
         if (!distro) {
             distro = detectDistribution();
             if (*distro == TexDistribution::TexLive)
-                lookup = tlmgrLookup(build::defaultCacheDir());
+                lookup = tlmgrLookup(build::defaultCacheDir(), { .stop = policy.stop });
         }
 
         // On the first missing-package failure, also scan the preamble so all
@@ -495,7 +645,7 @@ BuildResult buildInstallingMissing(const BuildOptions& options, const InstallPol
         std::vector<Diagnostic> toPlan = result.diagnostics;
         if (!checkedPreamble && *distro == TexDistribution::TexLive) {
             checkedPreamble = true;
-            auto extra = preambleMissingDiagnostics(options.texFile, policy.destination.env);
+            auto extra = preambleMissingDiagnostics(options.texFile, policy.destination.env, policy.stop);
             toPlan.insert(toPlan.end(), extra.begin(), extra.end());
         }
 
@@ -503,26 +653,42 @@ BuildResult buildInstallingMissing(const BuildOptions& options, const InstallPol
         std::erase_if(plan.packages, [&](const std::string& p) { return attempted.contains(p); });
         if (plan.packages.empty())
             break;
-        attempted.insert(plan.packages.begin(), plan.packages.end());
-
         if (!session)
             session.emplace(policy, *distro, log);
+        session->dropRecentFailures(plan.packages);
+        if (plan.packages.empty() || policy.stop.stop_requested())
+            break;
+        attempted.insert(plan.packages.begin(), plan.packages.end());
         if (!session->install(plan.packages))
             break;
+        std::ranges::copy_if(plan.packages, std::inserter(installed, installed.end()),
+            [&](const std::string& p) { return session->hintFor(p).empty(); });
     }
     if (!session)
         return result;
 
-    // The usual hint would suggest the install that tlmgr just refused.
+    // The usual hint would suggest the install that was just tried.
+    std::set<std::string> hinted;
     for (auto& d : result.diagnostics) {
         if (!d.hint.empty() || !isInstallable(d))
             continue;
         auto package = packageProviding(d.missingFile, lookup);
-        if (package && std::ranges::contains(session->left(), *package))
-            d.hint = "install it: " + systemInstallCommand({ *package });
+        if (!package)
+            continue;
+        d.hint = session->hintFor(*package);
+        if (d.hint.empty() && installed.contains(*package) && !policy.stop.stop_requested()) {
+            session->installedInVain(*package, d.missingFile);
+            d.hint = session->hintFor(*package);
+        }
+        hinted.insert(d.hint);
     }
-    result.diagnostics.insert(result.diagnostics.begin(),
-        session->notes().begin(), session->notes().end());
+    auto notes = session->notes();
+    for (auto& note : notes)
+        // Said once, on the error itself; an interrupted install keeps its
+        // own, as watch repeats that note alone when it quits.
+        if (hinted.contains(note.hint) && note.severity != Diagnostic::Severity::Warning)
+            note.hint.clear();
+    result.diagnostics.insert(result.diagnostics.begin(), notes.begin(), notes.end());
     return result;
 }
 

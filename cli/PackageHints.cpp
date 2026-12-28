@@ -1,10 +1,12 @@
 #include "PackageHints.h"
 
 #include "CtanMirror.h"
+#include "PackageInstaller.h"
 
 #include "maketex/Process.h"
 #include "maketex/build/TexSystemRoots.h"
 #include "maketex/diagnostics/LogLines.h"
+#include "maketex/engines/EngineFactory.h"
 
 #include <nlohmann/json.hpp>
 
@@ -14,8 +16,8 @@
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <map>
 #include <mutex>
-#include <set>
 #include <string_view>
 #include <utility>
 
@@ -94,6 +96,44 @@ namespace {
         { "bibtex", "bibtex" },
         { "latexmk", "latexmk" },
     } };
+
+    // Lookups tlmgr could not answer. Kept for a while, so that one build
+    // does not wait for an unreachable repository once per use of a file,
+    // and never written to the cache on disk.
+    class FailedLookups {
+    public:
+        using Clock = std::chrono::steady_clock;
+
+        std::optional<TlmgrFailure> recent(const fs::path& cache, const std::string& file,
+            std::chrono::milliseconds retryAfter)
+        {
+            std::lock_guard lock(m_mutex);
+            auto it = m_failures.find({ cache, file });
+            if (it == m_failures.end() || Clock::now() - it->second.second >= retryAfter)
+                return std::nullopt;
+            return it->second.first;
+        }
+        void add(const fs::path& cache, const std::string& file, const TlmgrFailure& failure)
+        {
+            std::lock_guard lock(m_mutex);
+            m_failures.insert_or_assign({ cache, file }, std::pair { failure, Clock::now() });
+        }
+        void clear()
+        {
+            std::lock_guard lock(m_mutex);
+            m_failures.clear();
+        }
+
+    private:
+        std::mutex m_mutex;
+        std::map<std::pair<fs::path, std::string>, std::pair<TlmgrFailure, Clock::time_point>> m_failures;
+    };
+
+    FailedLookups& failedLookups()
+    {
+        static FailedLookups failures;
+        return failures;
+    }
 
     // Not TeX packages at all.
     std::optional<std::string> nonTexHint(std::string_view missing)
@@ -187,6 +227,12 @@ std::string installHint(const std::string& missing, TexDistribution distro,
     }
     if (auto package = packageProviding(missing, { }))
         return std::format("install the TeX package `{}`", *package);
+    // Usually no TeX at all. Saying again that it is missing helps nobody.
+    if (parseEngineKind(missing))
+        return "install TeX Live (MacTeX or BasicTeX on macOS), or add its bin directory to PATH; "
+               "`maketex doctor` checks the installation";
+    if (!isFile)
+        return std::format("install {}, or add its folder to PATH", missing);
     return std::format("{} is not installed", missing);
 }
 
@@ -232,9 +278,40 @@ std::optional<std::string> packageFromSearch(std::string_view output)
     return listsFiles ? std::nullopt : std::optional { package };
 }
 
-PackageLookup tlmgrLookup(fs::path cacheDir)
+void forgetFailedLookups()
 {
-    return [cacheDir = std::move(cacheDir)](const std::string& file) -> std::optional<std::string> {
+    failedLookups().clear();
+}
+
+std::string repositoryHint(const TlmgrFailure& failure)
+{
+    using Kind = TlmgrFailure::Kind;
+    switch (failure.kind) {
+    case Kind::OtherRelease:
+        if (failure.localYear > failure.repositoryYear)
+            return "use a current repository: " + installationCommand("tlmgr option repository ctan");
+        // The historic archive keeps each year's last state (tug.org/historic).
+        return std::format("upgrade TeX Live (https://tug.org/texlive/upgrade.html), or use the packages "
+                           "frozen for {0}: {1}/{0}/tlnet-final",
+            failure.localYear,
+            installationCommand("tlmgr option repository "
+                                "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive"));
+    case Kind::Unreachable:
+        return "check your internet connection, or choose another mirror: "
+            + installationCommand("tlmgr option repository <url>");
+    case Kind::CannotRun:
+        return "tlmgr comes with TeX Live: check that TeX Live's bin directory is on PATH";
+    case Kind::Failed:
+    case Kind::Stopped:
+    case Kind::TimedOut:
+        break;
+    }
+    return { };
+}
+
+PackageLookup tlmgrLookup(fs::path cacheDir, LookupOptions options)
+{
+    return [cacheDir = std::move(cacheDir), options = std::move(options)](const std::string& file) -> std::optional<std::string> {
         using namespace std::chrono_literals;
         auto cacheFile = cacheDir.empty() ? fs::path { } : cacheDir / kLookupCacheName;
         nlohmann::json cache = nlohmann::json::object();
@@ -251,15 +328,13 @@ PackageLookup tlmgrLookup(fs::path cacheDir)
             }
         }
 
-        // Avoid repeating an unreachable/timed-out tlmgr search for the same
-        // file within one process (e.g. buildInstallingMissing followed by
-        // addInstallHints when offline), without poisoning the on-disk cache.
-        static std::mutex failedMutex;
-        static std::set<std::pair<fs::path, std::string>> failedThisProcess;
-        {
-            std::lock_guard lock(failedMutex);
-            if (failedThisProcess.contains({ cacheFile, file }))
-                return std::nullopt;
+        auto report = [&options](const TlmgrFailure& failure) {
+            if (options.onFailure)
+                options.onFailure(failure);
+        };
+        if (auto failure = failedLookups().recent(cacheFile, file, options.retryAfter)) {
+            report(*failure);
+            return std::nullopt;
         }
 
         // Anchor with '$' because --file takes a Perl regex: without it,
@@ -267,14 +342,14 @@ PackageLookup tlmgrLookup(fs::path cacheDir)
         // tlmgr downloads the repository's package database on every search:
         // ~2s usually, but a slow mirror can take 15s+.
         // Answers are cached on disk, so the wait is paid once per file.
-        std::vector<std::string> search { "tlmgr" };
-        const auto repository = repositoryArguments();
-        search.insert(search.end(), repository.begin(), repository.end());
+        auto search = repositoryArguments(/*forUserTree=*/false, options.stop);
         search.insert(search.end(), { "search", "--global", "--file", "/" + file + "$" });
-        auto out = run(std::move(search), 30s);
+        auto out = runTlmgr(std::move(search), { .timeout = 30s, .stop = options.stop });
         if (!out) {
-            std::lock_guard lock(failedMutex);
-            failedThisProcess.emplace(cacheFile, file);
+            if (out.error().kind == TlmgrFailure::Kind::Stopped)
+                return std::nullopt;
+            failedLookups().add(cacheFile, file, out.error());
+            report(out.error());
             return std::nullopt;
         }
         auto package = packageFromSearch(*out);
@@ -311,8 +386,24 @@ bool isInstallable(const Diagnostic& d)
     return std::ranges::find(kInstallableExts, ext) != kInstallableExts.end();
 }
 
-void addInstallHints(std::vector<Diagnostic>& diagnostics, const InstallDestination& destination)
+namespace {
+
+    // The hint when tlmgr could not say which package provides file.
+    std::string failedLookupHint(const std::string& file, const TlmgrFailure& failure)
+    {
+        auto next = repositoryHint(failure);
+        if (next.empty())
+            next = std::format("to try again: tlmgr search --global --file /{}", file);
+        return std::format("could not look up its package: {}; {}",
+            failure.detail.empty() ? "tlmgr failed" : failure.detail, next);
+    }
+
+} // namespace
+
+void addInstallHints(std::vector<Diagnostic>& diagnostics, const InstallDestination& destination,
+    const std::stop_token& stop)
 {
+    std::optional<TlmgrFailure> lookupFailure;
     // Detected on the first diagnostic that needs it: both cost a subprocess.
     std::optional<std::pair<TexDistribution, PackageLookup>> tex;
     for (auto& d : diagnostics) {
@@ -322,9 +413,16 @@ void addInstallHints(std::vector<Diagnostic>& diagnostics, const InstallDestinat
         if (!tex) {
             auto distro = detectDistribution();
             tex.emplace(distro,
-                distro == TexDistribution::TexLive ? tlmgrLookup(build::defaultCacheDir()) : PackageLookup { });
+                distro == TexDistribution::TexLive
+                    ? tlmgrLookup(build::defaultCacheDir(),
+                          { .stop = stop,
+                              .onFailure = [&lookupFailure](const TlmgrFailure& failure) { lookupFailure = failure; } })
+                    : PackageLookup { });
         }
+        lookupFailure.reset();
         d.hint = installHint(d.missingFile, tex->first, tex->second, destination);
+        if (lookupFailure)
+            d.hint = failedLookupHint(d.missingFile, *lookupFailure);
     }
 }
 

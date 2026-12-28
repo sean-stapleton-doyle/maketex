@@ -17,8 +17,9 @@
 #include <thread>
 #include <vector>
 
-#ifndef _WIN32
 #include <csignal>
+
+#ifndef _WIN32
 #include <sys/types.h>
 #endif
 
@@ -108,6 +109,20 @@ TEST(Process, startsInTheWorkingDirectory)
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
         out.pop_back();
     EXPECT_EQ(fs::canonical(out), dir);
+}
+
+TEST(Process, describesHowAProcessEnded)
+{
+    using maketex::describeExit;
+    EXPECT_EQ(describeExit(1, { }), "exited with code 1");
+    EXPECT_EQ(describeExit(-1, { }), "exited with code -1");
+    EXPECT_EQ(describeExit(-1, SIGSEGV), "crashed (segmentation fault)");
+    EXPECT_EQ(describeExit(-1, 63), "was stopped by signal 63");
+    // What Windows reports for a crash.
+    EXPECT_EQ(describeExit(static_cast<int>(0xC0000005U), { }), "crashed (access violation, 0xC0000005)");
+    EXPECT_EQ(describeExit(static_cast<int>(0xC0000001U), { }), "crashed (0xC0000001)");
+    EXPECT_FALSE(maketex::endedAbnormally(255, { }));
+    EXPECT_FALSE(maketex::endedAbnormally(-1, { }));
 }
 
 TEST(Process, killTerminatesProcess)
@@ -228,6 +243,16 @@ bool processStopped(pid_t pid)
 }
 
 } // namespace
+
+TEST(ProcessTest, reportsTheSignalThatEndedTheProcess)
+{
+    std::vector<std::string> args { "/bin/sh", "-c", "kill -KILL $$" };
+    auto r = Process(args).wait();
+    EXPECT_EQ(r.exitCode, -1);
+    EXPECT_EQ(r.termSignal, SIGKILL);
+    EXPECT_TRUE(maketex::describeExit(r.exitCode, r.termSignal).contains("memory"));
+    EXPECT_FALSE(Process(child({ "exit", "3" })).wait().termSignal.has_value());
+}
 
 TEST(ProcessTest, timeoutAlsoStopsWhatTheProcessStarted)
 {

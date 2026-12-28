@@ -274,7 +274,7 @@ TEST_F(CleanCommandTest, reportsSkippedOutsideAndPartialRemovalFailures)
 
     int code = runCleanCommand(makeOptions(), env);
 
-    EXPECT_EQ(code, 1);
+    EXPECT_EQ(code, maketex::cli::kExitEnvironment);
     EXPECT_NE(env.errStream.str().find("skipping " + outside.string()), std::string::npos);
     EXPECT_NE(env.errStream.str().find("cannot remove " + aux.string()), std::string::npos);
     EXPECT_TRUE(fs::exists(aux));

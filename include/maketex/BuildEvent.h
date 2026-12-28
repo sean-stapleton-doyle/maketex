@@ -16,6 +16,7 @@ struct BuildEvent {
         ToolFinished, // the tool exited; toolName and success are set
         SkippedUpToDate, // incremental check passed — the build is a no-op
         RerunScheduled, // another pass follows; pass is its number, detail why
+        WaitingForLock, // another maketex is building this document; ours starts after it
     };
 
     Kind kind = Kind::PassStarted;

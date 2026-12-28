@@ -312,6 +312,7 @@ if(MAKETEX_BUILD_TESTS)
     target_link_libraries(maketex_process_child PRIVATE maketex_build_settings)
     add_dependencies(maketex_tests maketex_process_child)
     target_compile_definitions(maketex_tests PRIVATE
+        MAKETEX_DOCS_DIR="${CMAKE_SOURCE_DIR}/docs"
         MAKETEX_PROCESS_CHILD="$<TARGET_FILE:maketex_process_child>"
     )
 

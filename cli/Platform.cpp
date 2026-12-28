@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <string_view>
 
 #ifdef _WIN32
 #include <io.h> // _isatty
@@ -54,6 +55,13 @@ namespace {
         const char* value = std::getenv(name);
         return value && *value ? fs::path(value) : fs::path { };
     }
+}
+
+bool colorUnwanted()
+{
+    const char* term = std::getenv("TERM");
+    return std::getenv("NO_COLOR") != nullptr
+        || (term && std::string_view(term) == "dumb");
 }
 
 fs::path homeDirectory()

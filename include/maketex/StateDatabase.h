@@ -1,5 +1,6 @@
 #pragma once
 
+#include "maketex/Diagnostic.h"
 #include "maketex/PathCodec.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
@@ -127,12 +128,22 @@ public:
     void recordRun(const RuleRecord& rule,
         const std::vector<std::pair<std::string, Hash>>& inputs);
 
+    // What a rule's latest run reported, so a build that skips the rule can
+    // report it again. The rule must be recorded; recording a new run of it
+    // drops them.
+    void setRuleDiagnostics(const std::string& ruleName,
+        const std::vector<Diagnostic>& diagnostics);
+    std::vector<Diagnostic> getRuleDiagnostics(const std::string& ruleName) const;
+
     // Jobs (documents) that have state here, from their fingerprints.
     std::vector<std::string> jobs() const;
 
     // Drops a job's rule records, fingerprint, and job-scoped metadata —
     // `clean --all` for one document in a shared output directory.
     void forgetJob(const std::string& jobName);
+
+    // Drops only a job's rule records, so its next build runs everything.
+    void forgetJobRules(const std::string& jobName);
 
     // Per-job metadata (e.g. an auto-detected engine remembered across runs).
     std::optional<std::string> getJobMeta(const std::string& jobName,

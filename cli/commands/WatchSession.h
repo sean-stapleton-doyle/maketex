@@ -4,6 +4,7 @@
 #include "FileWatcher.h"
 #include "PackageInstaller.h"
 
+#include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
 
 #include <chrono>
@@ -29,6 +30,7 @@ struct WatchState {
     int currentPass = 0;
     std::string currentTool;
     std::string rerunReason; // why the current pass runs (passes 2+)
+    bool waitingForLock = false; // another maketex is building the document
     bool skippedUpToDate = false;
     BuildResult lastResult;
     std::chrono::milliseconds lastDuration { };
@@ -40,6 +42,19 @@ struct WatchState {
     // once, as detection reads the document.
     std::string initialEngine;
 };
+
+// Which part of the diagnostics the screen shows. Used by the thread that
+// draws and handles keys only, so it needs no lock.
+struct WatchScroll {
+    int offset = 0; // lines scrolled past
+    int page = 0; // lines on screen, and
+    int limit = 0; // the largest useful offset, both as last drawn
+    int buildCount = 0; // the build whose diagnostics were last drawn
+};
+
+// Scrolls for an arrow, Page Up/Down, Home, End or mouse wheel event;
+// returns false for any other.
+bool scrollOnEvent(WatchScroll& scroll, ftxui::Event event);
 
 // Pure state-machine reducers for WatchState.
 void applyBuildEvent(WatchState& state, const BuildEvent& event);
@@ -62,9 +77,11 @@ void markEditedSince(std::filesystem::file_time_type start,
 IFileWatcher::Exclusion makeWatchExclusion(const BuildOptions& build,
     const std::vector<std::filesystem::path>& publishedArtifacts);
 
-// Pure FTXUI view builders for the watch TUI.
+// FTXUI view builders for the watch TUI. Drawing the element updates scroll,
+// which must outlive it; without one the diagnostics stay at the top.
 ftxui::Element watchStatusLine(const WatchState& state);
-ftxui::Element renderWatch(const WatchState& state, const BuildOptions& build);
+ftxui::Element renderWatch(const WatchState& state, const BuildOptions& build,
+    WatchScroll* scroll = nullptr);
 
 struct WatchLoopCallbacks {
     BuildObserver observer; // forwarded into BuildOptions; may be empty
@@ -102,6 +119,10 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
     IWatchEnv& env);
 void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
     const std::stop_token& stopToken, const WatchLoopCallbacks& callbacks);
+
+// Says on err which installs were cut short, and how to repair them: quitting
+// the full-screen UI takes its last report off the screen.
+void printInterruptedInstalls(const BuildResult& result, std::ostream& err);
 
 // Plain (non-TUI) watch mode, used with --no-tui or when stdout is not a tty.
 int runWatchPlain(const EffectiveOptions& options, IFileWatcher& watcher,

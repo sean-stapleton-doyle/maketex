@@ -86,8 +86,12 @@ public:
     bool applies(const ToolContext&) const override { return m_applies; }
     std::vector<ToolInput> inputs(const ToolContext&) const override { return m_inputs; }
     std::vector<fs::path> outputs(const ToolContext&) const override { return m_outputs; }
+    fs::path transcript(const ToolContext&) const override { return m_transcript; }
+
+    void setTranscript(fs::path path) { m_transcript = std::move(path); }
 
 private:
+    fs::path m_transcript;
     std::string m_name;
     std::vector<ToolInput> m_inputs;
     std::vector<fs::path> m_outputs;
@@ -420,7 +424,10 @@ TEST_F(ToolPassTest, snapshotErrorsPropagateDuringPlanningAndRecording)
 
         auto outcome = ToolPass({ db, digests, runner, limits, observer, { } }, inv).run(tools, ctx);
         ASSERT_TRUE(outcome.snapshotError.has_value());
-        EXPECT_EQ(*outcome.snapshotError, std::make_error_code(std::errc::permission_denied));
+        EXPECT_EQ(outcome.snapshotError->code, std::make_error_code(std::errc::permission_denied));
+        EXPECT_EQ(outcome.snapshotError->path.filename(), "bad.in");
+        EXPECT_TRUE(maketex::driver::describe(*outcome.snapshotError, m_dir)
+                .starts_with("cannot read out/bad.in: "));
     }
 
     // 2. Error while hashing produced output after tool succeeds.
@@ -444,7 +451,7 @@ TEST_F(ToolPassTest, snapshotErrorsPropagateDuringPlanningAndRecording)
 
         auto outcome = ToolPass({ db, digests, runner, limits, observer, { } }, inv).run(tools, ctx);
         ASSERT_TRUE(outcome.snapshotError.has_value());
-        EXPECT_EQ(*outcome.snapshotError, std::make_error_code(std::errc::permission_denied));
+        EXPECT_EQ(outcome.snapshotError->code, std::make_error_code(std::errc::permission_denied));
         EXPECT_FALSE(outcome.ranAny);
         (void)badOutput;
     }
@@ -617,4 +624,103 @@ TEST_F(ToolPassTest, aToolThatCannotStartInAParallelWaveThrowsToTheCaller)
     ToolPass pass({ db, digests, runner, limits, observer, { } }, inv);
 
     EXPECT_THROW(pass.run(tools, ctx), std::system_error);
+}
+
+TEST_F(ToolPassTest, rejectedIndexEntriesAreRepeatedWhileTheIndexIsUnchanged)
+{
+    fs::create_directories(m_dir / "out");
+    auto idx = writeFile("out/main.idx", "\\indexentry{a!b!c!d}{1}\n");
+    auto ilg = m_dir / "out" / "main.ilg";
+    StateDatabase db(maketex::test_utils::makeMemoryDb());
+    Blake3Hasher hasher;
+    FileStateTracker tracker(db, hasher);
+    BuildGraph graph;
+    FileDigests digests(graph, tracker, hasher);
+    StubTool tool("makeindex", { { .path = idx } }, { m_dir / "out" / "main.ind" }, InvokerKind::Makeindex);
+    tool.setTranscript(ilg);
+    std::vector<ITool*> tools { &tool };
+    auto inv = makeInv();
+    auto ctx = makeEmptyCtx(inv);
+    int runs = 0;
+    ProcessRunner runner = [&](const ProcessLaunchSpec&) {
+        ++runs;
+        std::ofstream(ilg) << "!! Input index error (file = main.idx, line = 1):\n"
+                              "   -- Extra `!' at position 6 of first argument.\n";
+        return ProcessResult { .exitCode = 0,
+            .stderrOutput = "Scanning input file main.idx...done (0 entries accepted, 1 rejected).\n" };
+    };
+    WaitLimits limits;
+    BuildObserver observer;
+    ToolPass pass({ db, digests, runner, limits, observer, { } }, inv);
+
+    for (int i = 0; i < 2; ++i) {
+        auto outcome = pass.run(tools, ctx);
+        // An index with no entries writes no .ind: that alone is no warning.
+        ASSERT_EQ(outcome.diagnostics.size(), 1u) << i;
+        EXPECT_EQ(outcome.diagnostics[0].category, "index-entry");
+        EXPECT_TRUE(outcome.diagnostics[0].message.contains("a!b!c!d")) << outcome.diagnostics[0].message;
+    }
+    EXPECT_EQ(runs, 1);
+}
+
+TEST_F(ToolPassTest, aTranscriptOutsideTheReadGuardIsNotRead)
+{
+    fs::create_directories(m_dir / "out");
+    auto idx = writeFile("out/main.idx", "\\indexentry{a}{1}\n");
+    auto outside = writeFile("secret.ilg", "!! Input index error (file = main.idx, line = 1):\n   -- Secret.\n");
+    StateDatabase db(maketex::test_utils::makeMemoryDb());
+    Blake3Hasher hasher;
+    FileStateTracker tracker(db, hasher);
+    BuildGraph graph;
+    FileDigests digests(graph, tracker, hasher);
+    StubTool tool("makeindex", { { .path = idx } }, { m_dir / "out" / "main.ind" }, InvokerKind::Makeindex);
+    tool.setTranscript(outside);
+    std::vector<ITool*> tools { &tool };
+    auto inv = makeInv();
+    ToolContext ctx(
+        inv, [] { return LogRecord { }; }, [] { return AuxRecord { }; }, [] { return FlsRecord { }; }, { },
+        maketex::ReadGuard({ m_dir / "out" }));
+    ProcessRunner runner = [](const ProcessLaunchSpec&) { return ProcessResult { .exitCode = 0 }; };
+    WaitLimits limits;
+    BuildObserver observer;
+
+    EXPECT_TRUE(ToolPass({ db, digests, runner, limits, observer, { } }, inv).run(tools, ctx).diagnostics.empty());
+}
+
+TEST_F(ToolPassTest, aCustomToolThatWritesNoDeclaredOutputIsReported)
+{
+    fs::create_directories(m_dir / "out");
+    auto trigger = writeFile("out/main.foo", "x");
+    auto first = m_dir / "out" / "main.bar";
+    auto second = m_dir / "out" / "main.baz";
+    StateDatabase db(maketex::test_utils::makeMemoryDb());
+    Blake3Hasher hasher;
+    FileStateTracker tracker(db, hasher);
+    BuildGraph graph;
+    FileDigests digests(graph, tracker, hasher);
+    StubTool tool("gen", { { .path = trigger } }, { first, second }, InvokerKind::Custom);
+    std::vector<ITool*> tools { &tool };
+    auto inv = makeInv();
+    auto ctx = makeEmptyCtx(inv);
+    bool writes = false;
+    ProcessRunner runner = [&](const ProcessLaunchSpec&) {
+        if (writes)
+            std::ofstream(second) << "y";
+        return ProcessResult { .exitCode = 0 };
+    };
+    WaitLimits limits;
+    BuildObserver observer;
+    ToolPass pass({ db, digests, runner, limits, observer, { } }, inv);
+
+    auto silent = pass.run(tools, ctx);
+    ASSERT_EQ(silent.diagnostics.size(), 1u);
+    EXPECT_EQ(silent.diagnostics[0].severity, maketex::Diagnostic::Severity::Warning);
+    EXPECT_EQ(silent.diagnostics[0].category, "missing-output");
+    EXPECT_EQ(silent.diagnostics[0].message,
+        "gen succeeded but wrote none of its declared outputs: main.bar, main.baz");
+
+    // One of them is enough: a tool may have nothing to put in the others.
+    writes = true;
+    writeFile("out/main.foo", "changed");
+    EXPECT_TRUE(pass.run(tools, ctx).diagnostics.empty());
 }

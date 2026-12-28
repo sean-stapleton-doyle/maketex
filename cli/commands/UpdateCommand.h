@@ -72,6 +72,10 @@ public:
 
     // The running binary, symlinks resolved.
     virtual std::optional<std::filesystem::path> currentExecutable() = 0;
+    // Whether the program that fetches releases (curl) is installed.
+    virtual bool canDownload() = 0;
+    // Whether out() is a terminal, where a running download can report itself.
+    virtual bool showsProgress() const = 0;
     // The tag GitHub's /releases/latest points to, e.g. "v0.2.3".
     virtual std::expected<std::string, std::string> latestReleaseTag() = 0;
     virtual std::expected<void, std::string> download(

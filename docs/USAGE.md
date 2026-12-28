@@ -19,7 +19,7 @@ maketex version                        # print the version and platform
 2. `main` in [`maketex.toml`](configuration.md).
 3. The `.tex` file in the current directory that starts with `\documentclass` (ignoring `subfiles` chapters). If several match, `main.tex` or `<dirname>.tex` wins.
 
-If a file contains `% !TEX root = ../thesis.tex`, `maketex` builds that root file instead.
+If a file contains `% !TEX root = ../thesis.tex`, `maketex` builds that root file instead, with the root's `maketex.toml`. If the comment names a file that does not exist, `maketex` warns and builds the file you passed.
 
 ## Building
 
@@ -30,13 +30,15 @@ maketex thesis.tex --engine lualatex --synctex -o build
 
 By default, build files (`.aux`, `.log`, `.fls`, `.maketex.db`) go into `.maketex/` beside your document. `maketex` copies `<job>.pdf` and `<job>.synctex.gz` back next to the `.tex` file and creates `.maketex/.gitignore`. Set `-o <dir>` (or `output-dir` in config) to keep all outputs, including the PDF, in that directory.
 
-`maketex` records every input with `-recorder` and stores BLAKE3 hashes in `.maketex.db`. If nothing changed, the next build exits immediately (`✓ up to date`). Paths are stored relative to the document directory, so caches stay valid after moving the project or restoring a CI cache.
+`maketex` records every input with `-recorder` and stores BLAKE3 hashes in `.maketex.db`. If nothing changed, the next build exits immediately (`✓ up to date`). It still lists the warnings from the build that made the PDF. Paths are stored relative to the document directory, so caches stay valid after moving the project or restoring a CI cache.
+
+Two builds of the same document take turns. The second one says that it is waiting; `Ctrl-C` ends the wait and leaves the first build alone.
 
 ### Engine detection
 
 Unless you pass `--engine`, `maketex` picks the engine automatically:
 
-1. `% !TeX program = xelatex` near the top of the file.
+1. `% !TeX program = xelatex` near the top of the file. `maketex` warns about a name it does not know and goes on to the next step.
 2. TeXstudio's `% !TeX TXS-program:compile = txs:///xelatex` (or a `txs:///latexmk/...` command with `-xelatex`, `-lualatex`, `-pdfxe`, or `-pdflua`).
 3. Preamble packages: `luacode` / `\directlua` / TikZ `graphdrawing` → `lualatex`; `xeCJK` / `mathspec` → `xelatex`; `fontspec` / `unicode-math` / `polyglossia` → `lualatex`. Packages inside an engine test (`\ifxetex`, `\ifluatex`, `\ifxetexorluatex`, `\iftutex`, `\ifPDFTeX`, ... up to its `\fi`) don't count: a document that tests the engine already supports each one.
 4. Otherwise, `pdflatex`.
@@ -47,7 +49,7 @@ If a custom class requires XeLaTeX or LuaLaTeX, `maketex` detects the failure me
 
 Default roster: `biber`, `makeindex`, `nomencl`, `makeglossaries`, `bib2gls`, `pythontex`, `bibtex`.
 
-`makeindex` runs once for each index the document makes, with the options and file names declared by `imakeidx`'s `\makeindex[...]` or the `index` package's `\newindex`.
+`makeindex` runs once for each index the document makes, with the options and file names declared by `imakeidx`'s `\makeindex[...]` or the `index` package's `\newindex`. If `makeindex` leaves an entry out, such as one with more than three levels, the build shows a warning with the entry and the reason.
 
 A tool runs only when the last pass wrote its trigger file and its inputs changed. Independent tools run in parallel. Use `--tools a,b` to override the roster, or add custom tools with `[[tool]]` in [`maketex.toml`](configuration.md).
 
@@ -59,6 +61,16 @@ When a TeX Live package is missing, `maketex` points at the `\usepackage` line a
 - **Installation owned by root** (the default for MacTeX and BasicTeX): asks, then installs into your own tree, `TEXMFHOME`. This needs no `sudo`.
 
 Pass `--install-missing` to skip the question, or `--no-install-missing` to turn installs off. Where `maketex` can't ask (watch mode, CI, JSON or GitHub output), it prints the install command instead.
+
+If an install fails, the report says why and what to try next. In watch mode, `maketex` waits two minutes before it tries a failed install or package lookup again. Press `r` to try at once.
+
+`Ctrl-C`, or `q` in watch mode, stops a running `tlmgr`. The package may then be incomplete, so `maketex` prints the command that repairs it.
+
+After a new TeX Live release, `tlmgr` can't install packages into last year's TeX Live from the current repository. Either [upgrade TeX Live](https://tug.org/texlive/upgrade.html), or use the packages frozen for your year. For example, for 2025:
+
+```sh
+sudo tlmgr option repository https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2025/tlnet-final
+```
 
 #### Choose where packages go
 
@@ -113,9 +125,25 @@ Documents that run external programs (`minted`, `svg`) require `--shell-escape`.
 | `--max-passes <n>` | Maximum engine passes (default: `8`) |
 | `--timeout <seconds>` | Kill any engine or tool run after `<seconds>` |
 | `--install-missing` / `--no-install-missing` | Auto-install missing TeX Live packages (default: on) |
-| `-v`, `--verbose` | Show raw log context under diagnostics |
+| `-v`, `--verbose` | List every diagnostic, repeats and all box warnings included, with raw log context. Also print the config file in use and where each setting came from (on stderr) |
 | `--plain` | Disable terminal colors and styling |
 | `--config <path>` / `--no-config` | Use a specific config file or ignore config files |
+
+### Coming from latexmk
+
+`maketex` does not accept `latexmk`'s options. If you pass a common one, it names the equivalent and exits with code `2`:
+
+| latexmk | maketex |
+|---|---|
+| `-pdf` | Not needed |
+| `-xelatex`, `-lualatex` | `--engine xelatex`, `--engine lualatex` |
+| `-pvc` | `maketex watch` |
+| `-c`, `-C` | `maketex clean`, `maketex clean --all` |
+| `-outdir=build` | `-o build` |
+| `-shell-escape` | `--shell-escape` |
+| `-f` | `--no-halt-on-error` |
+| `-g` | `maketex clean`, then `maketex` |
+| `-interaction=...` | Not needed: `maketex` never stops to ask |
 
 ### Exit codes
 
@@ -133,15 +161,16 @@ Documents that run external programs (`minted`, `svg`) require `--shell-escape`.
 maketex watch thesis.tex
 ```
 
-`maketex watch` builds once, then watches all recorded source files (`.tex`, `.bib`, figures, preamble inputs) with FSEvents on macOS, inotify on Linux, and directory change notifications on Windows. Generated files like `.aux` are ignored so builds never loop.
+`maketex watch` builds once, then watches all recorded source files (`.tex`, `.bib`, figures, preamble inputs) with FSEvents on macOS, inotify on Linux, and directory change notifications on Windows. Generated files like `.aux` are ignored so builds never loop. After a build fails because of a missing file, creating that file beside the document starts a new build. This includes local `.sty` and `.cls` files.
 
 TUI keys:
 
 | Key | Action |
 |---|---|
 | `q` / `Ctrl-C` | Quit and stop any running build |
-| `r` | Force a rebuild |
+| `r` | Run the engine and tools again, even when everything is up to date |
 | `v` | Toggle raw log context |
+| `↑` `↓`, `Page Up` / `Page Down`, `Home` / `End`, mouse wheel | Scroll the diagnostics |
 
 Pass `--no-tui` to print one report per build instead of the full-screen UI. Pass `--interval-ms <n>` to adjust the fallback poll interval (default: `300`).
 
@@ -153,7 +182,11 @@ maketex doctor thesis.tex
 maketex doctor thesis.tex --install-missing
 ```
 
-Lists your TeX distribution, engines, and tools. With a `.tex` file, also checks its class, packages, required tools, and whether `--shell-escape` is needed. Exits `0` if everything needed is installed, or `3` otherwise.
+Lists the config file in use, the settings that are not at their defaults and what set them, and your TeX distribution, engines, and tools. With a `.tex` file, also checks its class, packages, required tools, and whether `--shell-escape` is needed. Also checks the engine program and the `[[tool]]` programs your configuration names. A missing `[[tool]]` program is a warning until the document has made a file that triggers the tool.
+
+Exits `0` if everything needed is installed, or `3` otherwise. Warnings are counted in the last line and don't change the exit code.
+
+With `--install-missing`, it first installs what the document lacks, the same way a build does, and says why if it can't. This needs a document.
 
 ## Updating
 
@@ -165,7 +198,7 @@ maketex update --force   # reinstall the latest release even if up to date
 
 Downloads the release archive for your platform from [GitHub Releases](https://github.com/sean-stapleton-doyle/maketex/releases), checks it against the release's `SHA256SUMS.txt`, and atomically replaces the running `maketex` (symlinks are followed). Needs `curl`, `tar`, and `sha256sum` or `shasum`. If the binary's directory is not writable, run `sudo maketex update`.
 
-`maketex update` refuses to replace a binary that a package manager owns (Homebrew, Nix, or the `.deb`/`.rpm`/AUR packages in `/usr/bin`) and names the command to use instead. Exits `0` on success or when already up to date, and `3` if the update failed. On failure, the installed binary is unchanged.
+`maketex update` refuses to replace a binary that a package manager owns (Homebrew, Nix, or the `.deb`/`.rpm`/AUR packages in `/usr/bin`) and names the command to use instead. Exits `0` on success or when already up to date, and `3` if the update failed. On failure, the installed binary is unchanged. On a terminal, the download shows how much has arrived.
 
 ## Version
 
@@ -184,4 +217,4 @@ maketex clean thesis.tex --all      # also remove PDF, SyncTeX, and .maketex/
 maketex clean thesis.tex --dry-run  # preview files without deleting
 ```
 
-Never deletes `.tex` source files. If the document is being built, `clean` waits for the build to finish. Add extra extensions under `[clean] extra-extensions` in [`maketex.toml`](configuration.md).
+Never deletes `.tex` source files. If the document is being built, `clean` waits for the build to finish. Exits `3` if a file could not be removed. Add extra extensions under `[clean] extra-extensions` in [`maketex.toml`](configuration.md).

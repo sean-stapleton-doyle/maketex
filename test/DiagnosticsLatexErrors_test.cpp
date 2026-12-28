@@ -252,3 +252,250 @@ TEST(DiagnosticsLatexErrors, extractOverloadUsesInjectedSourceResolver)
     EXPECT_EQ(diags[1].missingFile, "nope.sty");
     EXPECT_EQ(diags[1].line, 2);
 }
+
+// ── Output captured from TeX Live 2026, with the environment maketex sets ────
+
+namespace {
+
+std::vector<Diagnostic> errorsOf(const std::string& log, const FakeSourceResolver& resolver)
+{
+    return extractLatexErrors(log, "/project/main.tex", resolver);
+}
+
+} // namespace
+
+TEST(DiagnosticsLatexErrors, undefinedCommandCases)
+{
+    EXPECT_EQ(undefinedCommand("l.4 Hello \\foobar"), "\\foobar");
+    EXPECT_EQ(undefinedCommand("\\myouter #1->a \\innerbad "), "\\innerbad");
+    EXPECT_EQ(undefinedCommand("<recently read> \\badtwo "), "\\badtwo");
+    EXPECT_EQ(undefinedCommand("<argument> A \\my@cmd "), "\\my@cmd");
+    EXPECT_EQ(undefinedCommand("l.4 a\\,"), "\\,");
+    EXPECT_EQ(undefinedCommand("l.4 \\emph {x} ~"), "");
+    EXPECT_EQ(undefinedCommand("l.4 no command"), "");
+    EXPECT_EQ(undefinedCommand(""), "");
+}
+
+TEST(DiagnosticsLatexErrors, undefinedControlSequenceNamesTheCommand)
+{
+    FakeSourceResolver resolver;
+    resolver.addFile("/project/main.tex");
+    auto diags = errorsOf(R"((./main.tex
+./main.tex:5: Undefined control sequence.
+\myouter #1->a \innerbad 
+                         {#1} b
+l.5 \wrap{x}
+            
+./main.tex:7: Undefined control sequence.
+l.7 Text $x + \mathbad
+                       y$
+)",
+        resolver);
+    ASSERT_EQ(diags.size(), 2u);
+    EXPECT_EQ(diags[0].message, "Undefined control sequence \\innerbad");
+    EXPECT_EQ(diags[0].category, "undefined-macro");
+    EXPECT_FALSE(diags[0].hint.empty());
+    EXPECT_EQ(diags[1].message, "Undefined control sequence \\mathbad");
+}
+
+TEST(DiagnosticsLatexErrors, unclosedBraceIsFoundInTheFileThatHasIt)
+{
+    FakeSourceResolver resolver;
+    resolver.addFile("/project/main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{part}\n\\end{document}\n");
+    resolver.addFile("/project/part.tex", "First \\textbf{ok} line\n\n\\textbf{oops\n\nmore\n");
+    auto diags = errorsOf(R"((./main.tex
+(./part.tex)
+Runaway argument?
+{oops \par more 
+./main.tex:3: File ended while scanning use of \textbf .
+<inserted text> 
+                \par 
+l.3 \input{part}
+                
+)",
+        resolver);
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_EQ(diags[0].message, "File ended while scanning use of \\textbf");
+    EXPECT_EQ(diags[0].category, "runaway-argument");
+    EXPECT_EQ(diags[0].hint, "a { is never closed; the argument starts \"{oops ...\"");
+    EXPECT_EQ(diags[0].file, "part.tex");
+    EXPECT_EQ(diags[0].sourcePath, fs::path("/project/part.tex"));
+    EXPECT_EQ(diags[0].line, 3);
+}
+
+TEST(DiagnosticsLatexErrors, unclosedBraceWithoutALineOrWithoutASinglePlace)
+{
+    // \makebox reads its argument with \mbox, and TeX has no line to give.
+    const std::string log = R"((./main.tex
+)
+Runaway argument?
+{never closed \par more text \end {document} 
+! File ended while scanning use of \mbox .
+<inserted text> 
+                \par 
+<*> main
+        
+! Emergency stop.
+<*> main
+        
+!  ==> Fatal error occurred, no output PDF file produced!
+)";
+    FakeSourceResolver once;
+    once.addFile("/project/main.tex", "a\n\n\\makebox{never\nclosed\n\nmore text\n");
+    auto found = errorsOf(log, once);
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_EQ(found[0].line, 3);
+
+    FakeSourceResolver twice;
+    twice.addFile("/project/main.tex", "\\makebox{never closed} \\makebox{never closed\n");
+    auto unsure = errorsOf(log, twice);
+    ASSERT_EQ(unsure.size(), 1u);
+    EXPECT_EQ(unsure[0].line, -1);
+    EXPECT_TRUE(unsure[0].hint.contains("{never closed ...")) << unsure[0].hint;
+}
+
+TEST(DiagnosticsLatexErrors, aLongArgumentIsNotCutInsideACharacter)
+{
+    FakeSourceResolver resolver;
+    resolver.addFile("/project/main.tex");
+    std::string word; // 3 bytes each, so 30 falls inside one after "{"
+    for (int i = 0; i < 20; ++i)
+        word += "\xe4\xbd\xa0";
+    auto diags = errorsOf("(./main.tex\nRunaway argument?\n{" + word + " \n! Paragraph ended before \\x was complete.\n", resolver);
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_TRUE(diags[0].hint.contains("\"{" + word.substr(0, 27) + " ...\"")) << diags[0].hint;
+}
+
+TEST(DiagnosticsLatexErrors, runawayTextOpensNoFiles)
+{
+    FakeSourceResolver resolver;
+    resolver.addFile("/project/main.tex");
+    resolver.addFile("/project/ch1.tex");
+    auto diags = errorsOf("(./main.tex (./ch1.tex\nRunaway argument?\n{see figure 2) \n"
+                          "! Paragraph ended before \\textbf was complete.\nl.3 \n",
+        resolver);
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_EQ(diags[0].file, "ch1.tex");
+    EXPECT_EQ(diags[0].line, 3);
+}
+
+TEST(DiagnosticsLatexErrors, fileThatEndsTooEarlyIsNotAnEmergencyStop)
+{
+    FakeSourceResolver resolver;
+    resolver.addFile("/project/main.tex");
+    auto diags = errorsOf("(./main.tex\n)\n! Emergency stop.\n<*> main\n         \n"
+                          "!  ==> Fatal error occurred, no output PDF file produced!\n",
+        resolver);
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_EQ(diags[0].message, "the file ended before \\end{document}");
+    EXPECT_EQ(diags[0].category, "missing-end-document");
+}
+
+TEST(DiagnosticsLatexErrors, luaErrorsPointAtTheDocument)
+{
+    FakeSourceResolver resolver;
+    resolver.addFile("/project/main.tex");
+    resolver.addFile("/project/my.lua");
+    auto diags = errorsOf("(./main.tex\n"
+                          "[\\directlua]:1: attempt to index a nil value (local 'x')\n"
+                          "stack traceback:\n"
+                          "\t[\\directlua]:1: in main chunk.\n"
+                          "l.3 x \\directlua{local x = nil; tex.print(x.y)}\n"
+                          "                                                y\n"
+                          "my.lua:3: attempt to index a nil value (local 't')\n"
+                          "stack traceback:\n"
+                          "\tmy.lua:3: in main chunk\n"
+                          "\t[C]: in function 'dofile'\n"
+                          "\t[\\directlua]:1: in main chunk.\n"
+                          "l.4 \\directlua{dofile(\"my.lua\")}\n"
+                          "                                \n"
+                          "/usr/tree/pkg.lua:9: boom\n"
+                          "l.5 \\pkg\n"
+                          "./main.tex:5:  ==> Fatal error occurred, no output PDF file produced!\n",
+        resolver);
+    ASSERT_EQ(diags.size(), 3u);
+    EXPECT_EQ(diags[0].message, "Lua error: attempt to index a nil value (local 'x')");
+    EXPECT_EQ(diags[0].category, "lua");
+    EXPECT_EQ(diags[0].file, "main.tex");
+    EXPECT_EQ(diags[0].line, 3);
+    // A script of the project is the place to look.
+    EXPECT_EQ(diags[1].file, "my.lua");
+    EXPECT_EQ(diags[1].line, 3);
+    EXPECT_EQ(diags[1].hint, "reached from main.tex, line 4");
+    EXPECT_EQ(diags[2].file, "main.tex");
+    EXPECT_EQ(diags[2].line, 5);
+    EXPECT_EQ(diags[2].hint, "raised in pkg.lua, line 9");
+
+    for (const char* other : { "luaotfload | db : x.lua:3: note", "\tmy.lua:3: in main chunk",
+             "my.lua:x: no number", "see my.lua: it", "[\\directlua]: no line" })
+        EXPECT_FALSE(parseLuaError(other).has_value()) << other;
+}
+
+TEST(DiagnosticsLatexErrors, unicodeErrorsKeepTheirExplanation)
+{
+    FakeSourceResolver resolver;
+    resolver.addFile("/project/main.tex");
+    auto diags = errorsOf("(./main.tex\n\n"
+                          "./main.tex:3: LaTeX Error: Unicode character \xe4\xbd\xa0 (U+4F60)\n"
+                          "               not set up for use with LaTeX.\n\n"
+                          "See the LaTeX manual or LaTeX Companion for explanation.\n"
+                          "./main.tex:4: LaTeX Error: Invalid UTF-8 byte sequence (\xe9x\\end).\n\n"
+                          "./main.tex:5: LaTeX Error: Command \\outer already defined.\n"
+                          "               Or name \\end... illegal, see p.192 of the manual.\n\n",
+        resolver);
+    ASSERT_EQ(diags.size(), 3u);
+    EXPECT_EQ(diags[0].message, "Unicode character \xe4\xbd\xa0 (U+4F60) not set up for use with LaTeX");
+    EXPECT_EQ(diags[0].category, "unsupported-character");
+    EXPECT_TRUE(diags[0].hint.contains("lualatex"));
+    EXPECT_EQ(diags[1].message, "Invalid UTF-8 byte sequence");
+    EXPECT_TRUE(diags[1].hint.contains("UTF-8"));
+    // A message that is complete takes no more.
+    EXPECT_EQ(diags[2].message, "Command \\outer already defined");
+}
+
+TEST(DiagnosticsLatexErrors, packageErrorsPointAtTheLineThatLoadsThePackage)
+{
+    FakeSourceResolver resolver;
+    const std::string babel = "/usr/local/texlive/texmf-dist/tex/generic/babel/babel.sty";
+    const std::string outer = "/usr/local/texlive/texmf-dist/tex/latex/outer/outer.sty";
+    resolver.addFile(babel);
+    resolver.addFile(outer);
+    resolver.addFile("/project/main.tex",
+        "\\documentclass{article}\n\\usepackage[klingon]{babel}\n\\usepackage{outer}\n");
+    const std::string error = babel + ":4333: Package babel Error: Unknown option 'klingon'.\n"
+                                      "(babel)                Suggested actions:\n\n"
+                                      "l.4333 \\bbl@exp\n               {%\n";
+
+    auto direct = errorsOf("(./main.tex\n(" + babel + "\n\n" + error, resolver);
+    ASSERT_EQ(direct.size(), 1u);
+    EXPECT_EQ(direct[0].file, "main.tex");
+    EXPECT_EQ(direct[0].sourcePath, fs::path("/project/main.tex"));
+    EXPECT_EQ(direct[0].line, 2);
+    EXPECT_EQ(direct[0].category, "package");
+    EXPECT_EQ(direct[0].hint, "raised in babel.sty, line 4333");
+    EXPECT_TRUE(direct[0].rawContext.contains(babel + ":4333"));
+
+    // Loaded by another package: the line that loads that one.
+    auto nested = errorsOf("(./main.tex\n(" + outer + " (" + babel + "\n\n" + error, resolver);
+    ASSERT_EQ(nested.size(), 1u);
+    EXPECT_EQ(nested[0].line, 3);
+    EXPECT_EQ(nested[0].hint, "raised in babel.sty, line 4333, while loading outer.sty");
+
+    // No line loads it: the location TeX gave stays.
+    resolver.addFile("/project/main.tex", "\\documentclass{article}\n");
+    auto unknown = errorsOf("(./main.tex\n(" + babel + "\n\n" + error, resolver);
+    ASSERT_EQ(unknown.size(), 1u);
+    EXPECT_EQ(unknown[0].file, babel);
+    EXPECT_EQ(unknown[0].line, 4333);
+}
+
+TEST(DiagnosticsLatexErrors, aProjectsOwnPackageKeepsItsLocation)
+{
+    FakeSourceResolver resolver;
+    resolver.addFile("/project/main.tex", "\\usepackage{mine}\n");
+    resolver.addFile("/project/mine.sty");
+    auto diags = errorsOf("(./main.tex (./mine.sty\n./mine.sty:7: Undefined control sequence.\nl.7 \\oops\n", resolver);
+    ASSERT_EQ(diags.size(), 1u);
+    EXPECT_EQ(diags[0].file, "mine.sty");
+    EXPECT_EQ(diags[0].line, 7);
+}

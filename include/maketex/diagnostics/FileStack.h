@@ -40,6 +40,10 @@ SourceRef makeRootRef(const std::filesystem::path& texFile,
 SourceRef refForToken(std::string_view token,
     const std::filesystem::path& workingDir, const ISourceResolver& resolver);
 
+// Whether a file belongs to the project rather than to a TeX tree, which the
+// engine names in full; packages maketex installs into .maketex do not.
+bool isProjectFile(const SourceRef& ref);
+
 // Lines where TeX echoes the user's source after an error: "l.42 \\foo{(}"
 // and the indented remainder on the next line.
 bool isSourceEcho(std::span<const std::string> lines, std::size_t index);
@@ -58,11 +62,25 @@ public:
     const SourceRef& current() const;
     const SourceRef& root() const { return m_root; }
 
+    // The innermost open file of the project, and what it was loading when
+    // the current file was reached (empty when that is not known).
+    struct Loading {
+        SourceRef from;
+        SourceRef file;
+    };
+    Loading loading() const;
+
+    // The root and every other source of the project opened so far.
+    const std::vector<SourceRef>& projectSources() const { return m_projectSources; }
+
 private:
+    void push(std::string_view token);
+
     std::filesystem::path m_workingDir;
     const ISourceResolver& m_resolver;
     SourceRef m_root;
     std::vector<std::optional<SourceRef>> m_stack;
+    std::vector<SourceRef> m_projectSources;
 };
 
 } // namespace maketex::diagnostics

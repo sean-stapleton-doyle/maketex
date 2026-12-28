@@ -5,6 +5,10 @@
 
 #include "E2eSupport.h"
 
+#include <algorithm>
+#include <chrono>
+#include <thread>
+
 using namespace maketex::e2e;
 namespace fs = std::filesystem;
 
@@ -247,6 +251,96 @@ TEST_F(InstallMissingTest, aPackageAProjectCannotHoldIsLeftToTheUser)
         << r.err;
     EXPECT_TRUE(contains(r.err, "hint: install it: tlmgr install maketexsystempkg")) << r.err;
 }
+
+TEST_F(InstallMissingTest, aFailedInstallIsNotSuggestedAgain)
+{
+    m_tools->add("tlmgr",
+        "case \"$1\" in\n"
+        "  search) echo 'maketexfakepkg:' ;;\n"
+        "  install) echo 'cannot write to the disk' >&2; exit 1 ;;\n"
+        "  --machine-readable) printf 'end-of-header\\nend-of-updates\\n' ;;\n"
+        "esac");
+    auto failed = m_cli->run({ "--install-missing" }, m_doc);
+    EXPECT_EQ(failed.exitCode, 1);
+    EXPECT_TRUE(contains(failed.err, "could not install maketexfakepkg: cannot write to the disk")) << failed.err;
+    EXPECT_TRUE(contains(failed.err, "hint: fix the problem tlmgr reported")) << failed.err;
+    EXPECT_FALSE(contains(failed.err, "maketex --install-missing")) << failed.err;
+
+    // Installed, says tlmgr, yet nothing TeX can find.
+    m_tools->add("tlmgr", "case \"$1\" in search) echo 'maketexfakepkg:' ;; esac");
+    auto vain = m_cli->run({ "--install-missing" }, m_doc);
+    EXPECT_EQ(vain.exitCode, 1);
+    EXPECT_TRUE(contains(vain.err, "tlmgr install --reinstall maketexfakepkg")) << vain.err;
+    EXPECT_FALSE(contains(vain.err, "maketex --install-missing")) << vain.err;
+}
+
+TEST_F(InstallMissingTest, aRepositoryForALaterYearIsExplainedInEveryCommand)
+{
+    m_tools->add("tlmgr", "echo 'tlmgr: Local TeX Live (2025) is older than remote repository (2026).' >&2; exit 1");
+    // The package cannot even be looked up.
+    auto build = m_cli->run({ "--install-missing" }, m_doc);
+    EXPECT_EQ(build.exitCode, 1);
+    EXPECT_TRUE(contains(build.err, "this TeX Live (2025) is older than its package repository (2026)")) << build.err;
+    EXPECT_TRUE(contains(build.err, "texlive/2025/tlnet-final")) << build.err;
+
+    auto doctor = m_cli->run({ "doctor" }, m_sandbox);
+    EXPECT_TRUE(contains(doctor.out, "this TeX Live (2025) is older")) << doctor.out;
+    EXPECT_FALSE(contains(doctor.out, "could not reach")) << doctor.out;
+}
+
+#ifndef _WIN32
+TEST_F(InstallMissingTest, stoppingWatchStopsARunningInstall)
+{
+    m_tools->add("tlmgr",
+        "case \"$1\" in\n"
+        "  search) echo 'maketexfakepkg:' ;;\n"
+        "  install) sleep 60 ;;\n"
+        "esac");
+    maketex::Process watch(std::vector<std::string> { CliRunner::binary().string(), "watch", "--no-tui", "main.tex" },
+        m_doc, m_cli->environment());
+    for (int i = 0; i < 600 && !tlmgrInstalled(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    ASSERT_TRUE(tlmgrInstalled());
+
+    const auto start = std::chrono::steady_clock::now();
+    stopMaketexAlone(watch);
+    auto result = watch.wait();
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(30));
+    EXPECT_EQ(result.exitCode, stoppedExitCode());
+    EXPECT_TRUE(contains(result.stderrOutput, "maketexfakepkg may be incomplete")) << result.stderrOutput;
+    EXPECT_TRUE(contains(result.stderrOutput, "tlmgr install --reinstall maketexfakepkg")) << result.stderrOutput;
+}
+
+TEST_F(InstallMissingTest, watchShowsWhyAnInstallFailedAndDoesNotRepeatIt)
+{
+    m_tools->add("tlmgr",
+        "case \"$1\" in\n"
+        "  search) echo 'maketexfakepkg:' ;;\n"
+        "  install) echo 'cannot write to the disk' >&2; exit 1 ;;\n"
+        "  --machine-readable) printf 'end-of-header\\nend-of-updates\\n' ;;\n"
+        "esac");
+    maketex::Process watch(std::vector<std::string> { CliRunner::binary().string(), "watch", "--no-tui", "--interval-ms",
+                               "100", "main.tex" },
+        m_doc, m_cli->environment());
+    for (int i = 0; i < 600 && !tlmgrInstalled(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    std::this_thread::sleep_for(std::chrono::seconds(3)); // the report, then the watcher
+    write(m_doc / "main.tex",
+        "\\documentclass{article}\n\\usepackage{maketexfakepkg}\n"
+        "\\begin{document}\nEdited.\n\\end{document}\n");
+    std::this_thread::sleep_for(std::chrono::seconds(6));
+    stopMaketexAlone(watch);
+    auto result = watch.wait();
+
+    EXPECT_TRUE(contains(result.stdoutOutput, "changed: main.tex")) << result.stdoutOutput;
+    EXPECT_TRUE(contains(result.stderrOutput, "could not install maketexfakepkg: cannot write to the disk"))
+        << result.stderrOutput;
+    EXPECT_TRUE(contains(result.stderrOutput, "not tried again yet")) << result.stderrOutput;
+    EXPECT_FALSE(contains(result.stderrOutput, "output above")) << result.stderrOutput;
+    const auto calls = m_tools->calls();
+    EXPECT_EQ(std::ranges::count(calls, "tlmgr install maketexfakepkg"), 1);
+}
+#endif
 
 TEST_F(InstallMissingTest, anUnknownDestinationIsAUsageError)
 {

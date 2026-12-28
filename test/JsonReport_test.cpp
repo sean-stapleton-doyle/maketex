@@ -129,6 +129,14 @@ TEST(JsonReport, diagnosticFieldsRoundTrip)
     EXPECT_TRUE(diags[1]["line"].is_null());
 }
 
+TEST(JsonReport, bytesThatAreNotUtf8DoNotLoseTheReport)
+{
+    // The log of a Latin-1 document quotes its bytes.
+    auto result = makeResult(DriverResult { .success = false, .passes = 1 });
+    result.diagnostics.push_back(Diagnostic { .message = "bad", .rawContext = "l.3 caf\xe9 x" });
+    EXPECT_EQ(report(result)["diagnostics"][0]["context"], "l.3 caf\xef\xbf\xbd x");
+}
+
 TEST(JsonReport, messageWithQuotesAndNewlinesStaysValidJson)
 {
     auto result = makeResult(DriverResult { .success = false, .passes = 1 });

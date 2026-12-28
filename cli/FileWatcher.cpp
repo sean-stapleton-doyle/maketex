@@ -259,12 +259,14 @@ std::vector<fs::path> FileWatcher::waitForChange(std::stop_token stopToken,
         return stopToken.stop_requested();
     };
 
-    auto settle = [&](std::vector<Entry> current) -> std::vector<fs::path> {
+    // The changed paths; empty when the files ended up as they were (an edit
+    // undone at once), nullopt when a stop or nudge cut the wait short.
+    auto settle = [&](std::vector<Entry> current) -> std::optional<std::vector<fs::path>> {
         // Quiet period: wait until two consecutive snapshots agree, so a burst
         // of editor writes (write temp + rename) triggers one rebuild.
         while (true) {
             if (!sleepFor(m_quietPeriod, stopToken))
-                return { };
+                return std::nullopt;
             auto settled = snapshot(expandedWatchSet());
             if (settled == current)
                 break;
@@ -276,8 +278,11 @@ std::vector<fs::path> FileWatcher::waitForChange(std::stop_token stopToken,
     // Fast check: a save that landed while the build ran is already visible.
     {
         auto current = snapshot(watched);
-        if (!diff(baseline, current).empty())
-            return settle(std::move(current));
+        if (!diff(baseline, current).empty()) {
+            auto changed = settle(std::move(current));
+            if (!changed || !changed->empty())
+                return std::move(changed).value_or(std::vector<fs::path> { });
+        }
     }
 
     std::vector<fs::path> roots;
@@ -331,7 +336,9 @@ std::vector<fs::path> FileWatcher::waitForChange(std::stop_token stopToken,
         if (diff(baseline, current).empty())
             continue;
 
-        return settle(std::move(current));
+        auto changed = settle(std::move(current));
+        if (!changed || !changed->empty())
+            return std::move(changed).value_or(std::vector<fs::path> { });
     }
 }
 

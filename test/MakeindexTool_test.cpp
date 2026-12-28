@@ -119,6 +119,9 @@ TEST_F(MakeindexToolTest, indexPackageFilesAreNamedInFull)
     EXPECT_EQ(argsOf(*runs[1]),
         (Strings { "makeindex", "-o", "main.and", "-t", "main.and.ilg", "main.adx" }));
     EXPECT_EQ(runs[1]->outputs(ctx), (std::vector { m_inv.outputDir / "main.and" }));
+    // The transcript is where the command puts it.
+    EXPECT_EQ(runs[0]->transcript(ctx), m_inv.outputDir / "main.ilg");
+    EXPECT_EQ(runs[1]->transcript(ctx), m_inv.outputDir / "main.and.ilg");
 }
 
 TEST_F(MakeindexToolTest, changedOptionsChangeTheInputs)

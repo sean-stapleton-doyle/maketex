@@ -5,6 +5,17 @@
 
 namespace maketex::diagnostics {
 
+// What is known about a kind of LaTeX error: its category, and the next step
+// to suggest (empty when there is none to give).
+struct ErrorKind {
+    std::string_view category;
+    std::string_view hint;
+};
+
+// Looks a message up, as cleanErrorMessage leaves it; both fields are empty
+// for a kind that is not known.
+ErrorKind classifyError(std::string_view msg);
+
 std::string categorizeError(std::string_view msg);
 std::string categorizeWarning(std::string_view msg);
 

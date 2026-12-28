@@ -22,6 +22,7 @@
 #include "maketex/engines/EngineFactory.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
+#include <sqlite3.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -49,10 +50,19 @@ std::string_view version()
 
 namespace {
 
+    std::runtime_error cannotWriteTo(const fs::path& dir, const std::string& reason)
+    {
+        return std::runtime_error("cannot write to " + dir.string() + ": " + reason
+            + " (make the folder writable, or choose another output folder with -o)");
+    }
+
     fs::path prepareOutputDir(const BuildOptions& options, const ReadGuard& readGuard)
     {
         fs::path outDir = options.resolvedOutputDir();
-        fs::create_directories(outDir);
+        std::error_code ec;
+        fs::create_directories(outDir, ec);
+        if (ec)
+            throw cannotWriteTo(outDir, ec.message());
         if (options.usesDefaultOutputDir())
             build::ignoreInVersionControl(outDir, readGuard);
         build::mirrorSourceDirectories(options.texFile.parent_path(), outDir);
@@ -195,9 +205,8 @@ namespace {
             result.diagnostics.insert(result.diagnostics.begin(),
                 Diagnostic {
                     .severity = Diagnostic::Severity::Info,
-                    .message = "stored build state was incompatible "
-                               "(different maketex version or build options) — "
-                               "started from a full rebuild",
+                    .message = "build options or the maketex version changed — "
+                               "rebuilt from scratch",
                 });
 
         if (!result.success)
@@ -244,9 +253,26 @@ namespace {
             }
             return open();
         } catch (const SQLite::Exception& e) {
+            // The database is the first file a build creates here.
+            std::error_code ec;
+            if (e.getErrorCode() == SQLITE_CANTOPEN && !fs::exists(fs::symlink_status(path, ec)))
+                throw cannotWriteTo(path.parent_path(), "no file can be created there");
             throw std::runtime_error(
                 "cannot use the build state in " + path.string() + ": " + e.what());
         }
+    }
+
+    BuildResult cancelledResult(EngineKind engine)
+    {
+        BuildResult result;
+        result.engine = engine;
+        result.lastError = "cancelled";
+        result.diagnostics.push_back(Diagnostic {
+            .severity = Diagnostic::Severity::Error,
+            .message = "build cancelled",
+            .category = "cancelled",
+        });
+        return result;
     }
 
     BuildResult buildWith(const BuildOptions& options, EngineKind engineKind,
@@ -266,7 +292,13 @@ namespace {
         // Held until the build returns: a second maketex building this
         // document (watch plus a manual run) waits instead of interleaving
         // writes to the same .aux and PDF.
-        build::BuildLock lock(buildLockPath(outDir, inv.resolvedJobName()));
+        build::BuildLock lock(buildLockPath(outDir, inv.resolvedJobName()), options.stopToken, [&options] {
+            if (options.observer)
+                options.observer({ .kind = BuildEvent::Kind::WaitingForLock });
+        });
+        // The wait may have ended without the lock: the files are not ours.
+        if (options.stopToken.stop_requested())
+            return cancelledResult(engineKind);
 
         std::vector<std::string_view> toolNames;
         std::vector<ITool*> toolPtrs;
@@ -286,6 +318,8 @@ namespace {
             },
             damagedState);
         StateDatabase& stateDb = *state;
+        if (options.forceRebuild)
+            stateDb.forgetJobRules(inv.resolvedJobName());
 
         maybeAttachPreambleFormat(
             options, engineKind, engineArguments, outDir, extraEnv, stateDb, hasher, inv);

@@ -59,6 +59,12 @@ SourceRef refForToken(std::string_view token, const fs::path& workingDir,
     return SourceRef { displayFor(fs::path(std::string(token)), workingDir, resolver), { } };
 }
 
+bool isProjectFile(const SourceRef& ref)
+{
+    const fs::path shown { ref.display };
+    return !shown.empty() && !shown.has_root_directory() && std::ranges::find(shown, fs::path(".maketex")) == shown.end();
+}
+
 bool isSourceEcho(std::span<const std::string> lines, std::size_t index)
 {
     if (index >= lines.size())
@@ -77,7 +83,33 @@ FileStack::FileStack(fs::path workingDir, const fs::path& texFile,
     : m_workingDir(std::move(workingDir))
     , m_resolver(resolver)
     , m_root(makeRootRef(texFile, resolver))
+    , m_projectSources { m_root }
 {
+}
+
+void FileStack::push(std::string_view token)
+{
+    static constexpr std::string_view kWritten[] = { ".tex", ".ltx", ".sty", ".cls", ".tikz" };
+    m_stack.push_back(resolveToken(token, m_workingDir, m_resolver));
+    const auto& ref = m_stack.back();
+    if (ref && isProjectFile(*ref) && std::ranges::contains(kWritten, fs::path(ref->display).extension().string())
+        && !std::ranges::contains(m_projectSources, ref->abs, &SourceRef::abs))
+        m_projectSources.push_back(*ref);
+}
+
+FileStack::Loading FileStack::loading() const
+{
+    Loading result { m_root, { } };
+    for (const auto& entry : m_stack | std::views::reverse) {
+        if (!entry.has_value())
+            continue;
+        if (isProjectFile(*entry)) {
+            result.from = *entry;
+            break;
+        }
+        result.file = *entry;
+    }
+    return result;
 }
 
 void FileStack::scan(std::string_view line)
@@ -95,7 +127,7 @@ void FileStack::scan(std::string_view line)
             auto close = line.find('"', i + 2);
             if (close != std::string_view::npos) {
                 auto token = line.substr(i + 2, close - (i + 2));
-                m_stack.push_back(resolveToken(token, m_workingDir, m_resolver));
+                push(token);
                 i = close;
                 continue;
             }
@@ -104,7 +136,7 @@ void FileStack::scan(std::string_view line)
         while (j < line.size() && line[j] != ' ' && line[j] != '(' && line[j] != ')')
             ++j;
         auto token = line.substr(i + 1, j - (i + 1));
-        m_stack.push_back(resolveToken(token, m_workingDir, m_resolver));
+        push(token);
         i = j - 1; // resume at the token's terminator
     }
 }

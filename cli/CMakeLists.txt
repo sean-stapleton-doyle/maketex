@@ -5,19 +5,24 @@ add_library(maketex_cli_core STATIC
     EffectiveOptions.cpp
     CleanPlan.cpp
     FileWatcher.cpp
+    LatexmkFlags.cpp
     CtanMirror.cpp
     PackageHints.cpp
     PackageInstaller.cpp
     PackageTree.cpp
     Platform.cpp
     SignalStop.cpp
+    Suggest.cpp
     TerminalText.cpp
+    Tlmgr.cpp
     commands/DoctorCommand.cpp
     commands/UpdateCommand.cpp
     commands/VersionCommand.cpp
+    render/Condense.cpp
     render/InlineReport.cpp
     render/JsonReport.cpp
     render/GithubReport.cpp
+    render/ProgressLine.cpp
     render/SourceSnippet.cpp
     commands/BuildCommand.cpp
     commands/WatchCommand.cpp

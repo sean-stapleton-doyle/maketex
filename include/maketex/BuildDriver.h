@@ -35,6 +35,7 @@ class IFileHasher;
 namespace driver {
     class FileDigests;
     class ToolPass;
+    struct FileError;
     struct ToolPassOutcome;
 } // namespace driver
 
@@ -142,7 +143,11 @@ private:
 
     struct ConvergenceState {
         DriverResult result;
-        std::vector<Diagnostic> toolWarnings;
+        std::vector<Diagnostic> toolWarnings; // as of the latest pass
+        std::vector<Diagnostic> xdvWarnings;
+        // Why the latest pass was not enough, and what its engine reported.
+        std::string pending;
+        std::vector<Diagnostic> engineDiagnostics;
     };
 
     // Rule identity must include the job name: the state database lives
@@ -189,7 +194,7 @@ private:
         ConvergenceState& state);
 
     // Updates the graph from the pass's .fls and refreshes every engine input.
-    std::expected<void, std::string> refreshEngineInputs(
+    std::expected<void, driver::FileError> refreshEngineInputs(
         RuleNode& latexRule, FileStateTracker& tracker);
 
     // Under XeLaTeX -no-pdf split, invokes xdvipdfmx once on the converged .xdv.
@@ -204,7 +209,14 @@ private:
         const std::string& command,
         ConvergenceState& state);
 
-    static void recordToolFailure(DriverResult& result, driver::ToolPassOutcome& outcome);
+    void recordToolFailure(DriverResult& result, driver::ToolPassOutcome& outcome) const;
+
+    // Fails the build over a file maketex could not read.
+    void recordUnreadable(DriverResult& result, const driver::FileError& error) const;
+
+    // Fails a build that ran out of passes: names what still changed and
+    // keeps what the last pass reported.
+    void recordNotConverged(ConvergenceState& state) const;
 
     // A file the pass reported missing ("No file main.toc.") that now
     // exists, so the next pass would read it; nullopt when there is none.

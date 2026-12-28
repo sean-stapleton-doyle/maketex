@@ -1,9 +1,12 @@
 #include "commands/DoctorCommand.h"
 
+#include "test_utils.h"
+
 #include <gtest/gtest.h>
 
 #include <expected>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -20,11 +23,13 @@ using maketex::EngineKind;
 using maketex::cli::EffectiveOptions;
 using maketex::cli::IDoctorEnv;
 using maketex::cli::InstallCapability;
+using maketex::cli::InstallReport;
 using maketex::cli::kExitEnvironment;
 using maketex::cli::kExitSuccess;
 using maketex::cli::PackageLookup;
 using maketex::cli::runDoctorCommand;
 using maketex::cli::TexDistribution;
+using maketex::cli::TlmgrFailure;
 
 namespace {
 
@@ -52,9 +57,8 @@ public:
     EngineChoice engineChoice { .kind = EngineKind::PdfLaTeX };
     std::set<std::string> texFiles;
     bool interactive = false;
-    std::optional<bool> selfUpdatePending = false;
-    bool installSucceeds = true;
-    std::vector<std::string> refused;
+    std::expected<bool, TlmgrFailure> selfUpdatePending = false;
+    InstallReport installReport;
     // When true, installPackages adds installed `<pkg>.sty` to texFiles.
     bool installPopulatesTexFiles = false;
 
@@ -94,7 +98,7 @@ public:
         };
     }
 
-    std::optional<bool> tlmgrSelfUpdatePending() override { return selfUpdatePending; }
+    std::expected<bool, TlmgrFailure> tlmgrSelfUpdatePending() override { return selfUpdatePending; }
 
     DocumentRequirements analyzeRequirements(const fs::path&) override
     {
@@ -113,15 +117,15 @@ public:
         return found;
     }
 
-    maketex::cli::TreeInstall installPackages(const std::vector<std::string>& packages,
-        const InstallCapability&, std::ostream& log) override
+    InstallReport installMissingPackages(const std::vector<std::string>& packages,
+        TexDistribution, bool, const maketex::cli::InstallDestination&, std::ostream& log) override
     {
         installedBatches.push_back(packages);
         log << "installing packages\n";
         if (installPopulatesTexFiles)
             for (const auto& p : packages)
                 texFiles.insert(p + ".sty");
-        return { .succeeded = installSucceeds, .refused = refused };
+        return installReport;
     }
 
     bool isInteractive() const override { return interactive; }
@@ -299,7 +303,7 @@ TEST(DoctorCommandTest, warnsAboutShellEscapeAndHandlesSingularPluralPackages)
     }
 }
 
-TEST(DoctorCommandTest, installMissingInstallsWhenAvailableAndSkipsWhenUnavailable)
+TEST(DoctorCommandTest, installMissingInstallsBeforeItReports)
 {
     EffectiveOptions opts;
     opts.build.texFile = "/project/paper.tex";
@@ -318,33 +322,71 @@ TEST(DoctorCommandTest, installMissingInstallsWhenAvailableAndSkipsWhenUnavailab
         EXPECT_NE(env.errStream.str().find("installing packages"), std::string::npos);
     }
 
-    // Unavailable access: never invokes installPackages → reports 1 problem.
+    // Nothing installed: says so, with what to do in place of the same
+    // install again.
     {
         FakeDoctorEnv env;
-        env.capability = { .access = InstallCapability::Access::Unavailable, .reason = "no tlmgr" };
-        env.requirements = DocumentRequirements { .packages = { "fancyhdr" } };
+        env.requirements = DocumentRequirements {
+            .packages = { "fancyhdr" },
+            .programs = { { "biber", "uses biblatex" }, { "pygmentize", "uses minted" } },
+        };
+        env.programs.erase("biber");
+        env.programs.erase("pygmentize");
         env.packageMap["fancyhdr.sty"] = "fancyhdr";
+        env.installReport = {
+            .notes = { { .message = "could not install fancyhdr biber: no tlmgr", .hint = "get tlmgr" } },
+            .hints = { { "fancyhdr", "get tlmgr" }, { "biber", "get tlmgr" } },
+        };
 
         EXPECT_EQ(runDoctorCommand(opts, env), kExitEnvironment);
-        EXPECT_TRUE(env.installedBatches.empty());
-        EXPECT_NE(env.outStream.str().find("1 problem found"), std::string::npos);
+        const auto err = env.errStream.str();
+        EXPECT_NE(err.find("maketex: could not install fancyhdr biber: no tlmgr\n  hint: get tlmgr"), std::string::npos) << err;
+        EXPECT_NE(err.find("found no package to install for pygmentize"), std::string::npos) << err;
+        const auto out = env.outStream.str();
+        EXPECT_NE(out.find("fancyhdr.sty  not installed\n      hint: get tlmgr"), std::string::npos) << out;
+        EXPECT_NE(out.find("this document uses biblatex\n      hint: get tlmgr"), std::string::npos) << out;
+        EXPECT_EQ(out.find("--install-missing"), std::string::npos) << out;
+        EXPECT_NE(out.find("3 problems found"), std::string::npos) << out;
     }
 }
 
-TEST(DoctorCommandTest, reportsTheTreeInstallsGoToAndWhatItCannotHold)
+TEST(DoctorCommandTest, installMissingWithoutADocumentSaysNothingWasInstalled)
+{
+    FakeDoctorEnv env;
+    EffectiveOptions opts;
+    opts.extras.installMissingRequested = true;
+
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitSuccess);
+    EXPECT_TRUE(env.installedBatches.empty());
+    EXPECT_NE(env.outStream.str().find("nothing was installed, because there is no document to check"), std::string::npos)
+        << env.outStream.str();
+}
+
+TEST(DoctorCommandTest, reportsTheTreeInstallsGoTo)
 {
     FakeDoctorEnv env;
     env.capability = { .access = InstallCapability::Access::Tree, .reason = "into this project only" };
-    env.requirements = DocumentRequirements { .packages = { "minted" } };
-    env.refused = { "minted" };
-    EffectiveOptions opts;
-    opts.build.texFile = "/project/paper.tex";
-    opts.extras.installMissingRequested = true;
-
-    EXPECT_EQ(runDoctorCommand(opts, env), kExitEnvironment);
+    EXPECT_EQ(runDoctorCommand({ }, env), kExitSuccess);
     EXPECT_NE(env.outStream.str().find("into this project only"), std::string::npos) << env.outStream.str();
-    EXPECT_NE(env.errStream.str().find("can install minted only into the TeX installation"), std::string::npos)
-        << env.errStream.str();
+}
+
+TEST(DoctorCommandTest, aRepositoryForAnotherYearIsNotANetworkProblem)
+{
+    FakeDoctorEnv env;
+    env.selfUpdatePending = std::unexpected(
+        maketex::cli::tlmgrFailure("Local TeX Live (2025) is older than remote repository (2026).\n"));
+    EXPECT_EQ(runDoctorCommand({ }, env), kExitSuccess);
+    const auto out = env.outStream.str();
+    EXPECT_NE(out.find("! tlmgr cannot install packages  this TeX Live (2025) is older"), std::string::npos) << out;
+    EXPECT_NE(out.find("/2025/tlnet-final"), std::string::npos) << out;
+    EXPECT_EQ(out.find("could not reach"), std::string::npos) << out;
+
+    FakeDoctorEnv slow;
+    slow.selfUpdatePending = std::unexpected(
+        TlmgrFailure { .kind = TlmgrFailure::Kind::TimedOut, .detail = "tlmgr did not finish within 1 minute" });
+    runDoctorCommand({ }, slow);
+    EXPECT_NE(slow.outStream.str().find("- tlmgr updates  could not check: tlmgr did not finish"), std::string::npos)
+        << slow.outStream.str();
 }
 
 TEST(DoctorCommandTest, warnsWhenTlmgrMustUpdateItself)
@@ -378,7 +420,7 @@ TEST(DoctorCommandTest, reportsTlmgrCurrentOrUncheckable)
         << current.outStream.str();
 
     FakeDoctorEnv offline;
-    offline.selfUpdatePending = std::nullopt;
+    offline.selfUpdatePending = std::unexpected(TlmgrFailure { .kind = TlmgrFailure::Kind::Unreachable });
     runDoctorCommand(opts, offline);
     EXPECT_NE(offline.outStream.str().find("- tlmgr updates  could not reach"), std::string::npos)
         << offline.outStream.str();
@@ -395,4 +437,129 @@ TEST(DoctorCommandTest, reportsTlmgrCurrentOrUncheckable)
     runDoctorCommand(opts, miktex);
     EXPECT_EQ(miktex.outStream.str().find("tlmgr needs updating"), std::string::npos)
         << miktex.outStream.str();
+}
+
+TEST(DoctorCommandTest, showsTheConfigFileAndWhereSettingsCameFrom)
+{
+    FakeDoctorEnv env;
+    EffectiveOptions opts;
+    opts.configFile = "/project/maketex.toml";
+    opts.settings = { { "engine", "xelatex", "--engine" } };
+    runDoctorCommand(opts, env);
+    auto out = env.outStream.str();
+    EXPECT_NE(out.find("- config file  " + opts.configFile->string()), std::string::npos) << out;
+    EXPECT_NE(out.find("- engine  xelatex (--engine)"), std::string::npos) << out;
+
+    FakeDoctorEnv bare;
+    runDoctorCommand(EffectiveOptions { }, bare);
+    EXPECT_NE(bare.outStream.str().find("no config file in use"), std::string::npos) << bare.outStream.str();
+}
+
+TEST(DoctorCommandTest, checksTheConfiguredEngineProgramInsteadOfTheStockOne)
+{
+    EffectiveOptions opts;
+    opts.build.texFile = "/project/thesis.tex";
+    opts.build.engineArguments.program = "/opt/tex/mylatex";
+
+    // Missing: a problem, though pdflatex itself is there.
+    FakeDoctorEnv missing;
+    EXPECT_EQ(runDoctorCommand(opts, missing), kExitEnvironment);
+    auto out = missing.outStream.str();
+    EXPECT_NE(out.find("/opt/tex/mylatex  not found"), std::string::npos) << out;
+    EXPECT_NE(out.find("`engine-args.program`"), std::string::npos) << out;
+
+    // There: the build needs no pdflatex.
+    FakeDoctorEnv custom;
+    custom.programs["/opt/tex/mylatex"] = "/opt/tex/mylatex";
+    custom.versions["mylatex"] = "MyTeX 3";
+    custom.programs.erase("pdflatex");
+    EXPECT_EQ(runDoctorCommand(opts, custom), kExitSuccess) << custom.outStream.str();
+    EXPECT_NE(custom.outStream.str().find("MyTeX 3"), std::string::npos) << custom.outStream.str();
+
+    FakeDoctorEnv broken;
+    broken.programs["/opt/tex/mylatex"] = "/opt/tex/mylatex";
+    broken.broken["mylatex"] = "bad cpu type";
+    EXPECT_EQ(runDoctorCommand(opts, broken), kExitEnvironment);
+
+    // Checked without a document too.
+    opts.build.texFile.clear();
+    FakeDoctorEnv noDocument;
+    EXPECT_EQ(runDoctorCommand(opts, noDocument), kExitEnvironment);
+}
+
+TEST(DoctorCommandTest, aRelativeEngineProgramIsLookedUpFromTheDocument)
+{
+    EffectiveOptions opts;
+    opts.build.texFile = fs::path("/project") / "thesis.tex";
+    opts.build.engineArguments.program = "bin/mylatex";
+    const auto resolved = (fs::path("/project") / "bin/mylatex").string();
+
+    FakeDoctorEnv env;
+    env.programs[resolved] = resolved;
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitSuccess) << env.outStream.str();
+}
+
+TEST(DoctorCommandTest, aMissingCustomToolIsAProblemOnceTheDocumentTriggersIt)
+{
+    auto dir = maketex::test_utils::uniqueTempDir("maketex_doctor_tool");
+    fs::create_directories(dir / ".maketex");
+    EffectiveOptions opts;
+    opts.build.texFile = dir / "main.tex";
+    opts.build.customTools = { { .name = "asymptote",
+        .argv = { "asy", "$job.asy" },
+        .triggerExtensions = { ".asy" } } };
+
+    FakeDoctorEnv untriggered;
+    EXPECT_EQ(runDoctorCommand(opts, untriggered), kExitSuccess);
+    auto out = untriggered.outStream.str();
+    EXPECT_NE(out.find("! asymptote  cannot find asy"), std::string::npos) << out;
+    EXPECT_NE(out.find("everything needed is installed, 1 warning\n"), std::string::npos) << out;
+
+    std::ofstream(dir / ".maketex" / "main.asy") << "x";
+    FakeDoctorEnv triggered;
+    EXPECT_EQ(runDoctorCommand(opts, triggered), kExitEnvironment);
+    EXPECT_NE(triggered.outStream.str().find("1 problem found\n"), std::string::npos) << triggered.outStream.str();
+
+    FakeDoctorEnv installed;
+    installed.programs["asy"] = "/usr/bin/asy";
+    EXPECT_EQ(runDoctorCommand(opts, installed), kExitSuccess);
+    EXPECT_NE(installed.outStream.str().find("asymptote  a [[tool]]; runs asy"), std::string::npos)
+        << installed.outStream.str();
+    fs::remove_all(dir);
+}
+
+TEST(DoctorCommandTest, aBrokenKpsewhichIsAProblemAndBlamesNoPackage)
+{
+    FakeDoctorEnv env;
+    env.broken["kpsewhich"] = "dyld: library missing";
+    env.requirements = DocumentRequirements { .documentClass = "article", .packages = { "amsmath" } };
+    EffectiveOptions opts;
+    opts.build.texFile = "/project/thesis.tex";
+    opts.extras.installMissingRequested = true;
+    env.packageMap["amsmath.sty"] = "amsmath";
+
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitEnvironment);
+    auto out = env.outStream.str();
+    EXPECT_NE(out.find("kpsewhich  installed, but fails when run: dyld: library missing"), std::string::npos) << out;
+    EXPECT_EQ(out.find("amsmath.sty"), std::string::npos) << out;
+    EXPECT_NE(out.find("1 problem found"), std::string::npos) << out;
+    EXPECT_TRUE(env.installedBatches.empty());
+}
+
+TEST(DoctorCommandTest, theSummaryCountsWarnings)
+{
+    FakeDoctorEnv env;
+    env.selfUpdatePending = true;
+    env.broken["bib2gls"] = "no java";
+    EffectiveOptions opts;
+
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitSuccess);
+    EXPECT_NE(env.outStream.str().find("everything needed is installed, 2 warnings\n"), std::string::npos)
+        << env.outStream.str();
+
+    env.programs.erase("kpsewhich");
+    env.outStream.str({ });
+    EXPECT_EQ(runDoctorCommand(opts, env), kExitEnvironment);
+    EXPECT_NE(env.outStream.str().find("1 problem found, 1 warning\n"), std::string::npos)
+        << env.outStream.str();
 }

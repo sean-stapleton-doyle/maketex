@@ -2,6 +2,8 @@
 
 #include "maketex/DiagnosticExtractor.h"
 #include "maketex/Launch.h"
+#include "maketex/diagnostics/SourceResolver.h"
+#include "maketex/diagnostics/ToolOutput.h"
 #include "maketex/driver/ToolWaves.h"
 #include "maketex/tools/InputLocator.h"
 #include "maketex/tools/ScheduledTools.h"
@@ -9,6 +11,7 @@
 #include <algorithm>
 #include <ctime>
 #include <exception>
+#include <format>
 #include <iterator>
 #include <thread>
 #include <utility>
@@ -16,6 +19,38 @@
 namespace maketex::driver {
 
 namespace fs = std::filesystem;
+
+namespace {
+
+    // What makeindex reports only in its transcript. A transcript or index
+    // that cannot be read loses a warning, never the build.
+    std::vector<Diagnostic> readTranscript(
+        const fs::path& transcript, std::span<const ToolInput> inputs, const ReadGuard& guard)
+    {
+        const diagnostics::FilesystemSourceResolver files(guard);
+        const auto log = files.readText(transcript);
+        if (!log)
+            return { };
+        const auto entries = inputs.empty() ? std::nullopt : files.readText(inputs.front().path);
+        return diagnostics::extractMakeindexTranscript(*log, entries.value_or(std::string { }));
+    }
+
+    Diagnostic missingOutputs(std::string_view tool, std::span<const fs::path> outputs)
+    {
+        std::string names;
+        for (const auto& output : outputs)
+            names += (names.empty() ? "" : ", ") + output.filename().string();
+        return Diagnostic {
+            .severity = Diagnostic::Severity::Warning,
+            .message = std::format("{} succeeded but wrote none of its declared outputs: {}", tool, names),
+            .category = "missing-output",
+            .hint = std::format("check `outputs` and `command` of this [[tool]] in maketex.toml: "
+                                "maketex looks for these files in {}",
+                outputs.front().parent_path().filename().generic_string()),
+        };
+    }
+
+} // namespace
 
 std::string toolRuleName(std::string_view toolName, std::string_view jobName)
 {
@@ -53,7 +88,7 @@ std::int64_t ToolPass::nowEpoch() const
     return m_deps.clock ? m_deps.clock() : static_cast<std::int64_t>(std::time(nullptr));
 }
 
-std::expected<bool, std::error_code> ToolPass::isStale(const ITool& tool, const Digests& inputs)
+std::expected<bool, FileError> ToolPass::isStale(const ITool& tool, const Digests& inputs)
 {
     auto ruleName = toolRuleName(tool.name(), m_inv.resolvedJobName());
     auto record = m_deps.db.getRule(ruleName);
@@ -78,7 +113,7 @@ std::expected<bool, std::error_code> ToolPass::isStale(const ITool& tool, const 
     return false;
 }
 
-std::expected<std::vector<ToolPass::PendingTool>, std::error_code> ToolPass::planStale(
+std::expected<std::vector<ToolPass::PendingTool>, FileError> ToolPass::planStale(
     std::span<ITool* const> tools, const ToolContext& ctx)
 {
     std::vector<PendingTool> pending;
@@ -120,6 +155,7 @@ std::expected<std::vector<ToolPass::PendingTool>, std::error_code> ToolPass::pla
             .outputs = std::move(outputs),
             .before = std::move(before),
             .outputKeys = std::move(outputKeys),
+            .transcript = tool->transcript(ctx),
             .args = std::move(args),
             .inv = std::move(toolInv),
         });
@@ -127,7 +163,7 @@ std::expected<std::vector<ToolPass::PendingTool>, std::error_code> ToolPass::pla
     return pending;
 }
 
-std::expected<void, std::error_code> ToolPass::refreshWaveInputs(
+std::expected<void, FileError> ToolPass::refreshWaveInputs(
     std::span<PendingTool> pending, std::span<const std::size_t> wave)
 {
     for (std::size_t idx : wave) {
@@ -211,8 +247,9 @@ void ToolPass::recordFailure(const PendingTool& item,
     }
 }
 
-std::expected<void, std::error_code> ToolPass::recordSuccess(PendingTool& item,
+std::expected<void, FileError> ToolPass::recordSuccess(PendingTool& item,
     const RunResult<ToolInvocation>& toolResult,
+    const ReadGuard& guard,
     ToolPassOutcome& outcome)
 {
     std::vector<std::pair<std::string, Hash>> producedOutputs;
@@ -245,14 +282,23 @@ std::expected<void, std::error_code> ToolPass::recordSuccess(PendingTool& item,
                 : std::string(item.tool->name()) + " rewrote "
                     + item.outputs.front().filename().string());
     }
-    std::ranges::move(diagnostics::extract(toolResult), std::back_inserter(outcome.diagnostics));
+
+    auto found = diagnostics::extract(toolResult);
+    if (!item.transcript.empty())
+        std::ranges::move(readTranscript(item.transcript, item.rawInputs, guard), std::back_inserter(found));
+    // Only for a [[tool]]: the built-in tools have good reasons to write
+    // nothing, such as an index with no entries.
+    if (item.tool->invokerKind() == InvokerKind::Custom && !item.outputs.empty() && producedOutputs.empty())
+        found.push_back(missingOutputs(item.tool->name(), item.outputs));
+    m_deps.db.setRuleDiagnostics(ruleName, found);
     return { };
 }
 
-std::expected<void, std::error_code> ToolPass::recordWaveOutcomes(
+std::expected<void, FileError> ToolPass::recordWaveOutcomes(
     std::span<PendingTool> pending,
     std::span<const std::size_t> wave,
     std::vector<RunResult<ToolInvocation>>& results,
+    const ReadGuard& guard,
     ToolPassOutcome& outcome)
 {
     for (std::size_t i = 0; i < wave.size(); ++i) {
@@ -262,7 +308,7 @@ std::expected<void, std::error_code> ToolPass::recordWaveOutcomes(
             recordFailure(item, std::move(toolResult), outcome);
             continue;
         }
-        if (auto r = recordSuccess(item, toolResult, outcome); !r)
+        if (auto r = recordSuccess(item, toolResult, guard, outcome); !r)
             return std::unexpected(r.error());
     }
     return { };
@@ -270,9 +316,22 @@ std::expected<void, std::error_code> ToolPass::recordWaveOutcomes(
 
 ToolPassOutcome ToolPass::run(std::span<ITool* const> tools, const ToolContext& ctx)
 {
+    const auto scheduled = scheduleTools(tools, ctx);
+    auto outcome = runStale(scheduled.tools, ctx);
+    if (outcome.failure || outcome.snapshotError)
+        return outcome;
+    for (const auto* tool : scheduled.tools)
+        if (tool->applies(ctx))
+            std::ranges::move(
+                m_deps.db.getRuleDiagnostics(toolRuleName(tool->name(), m_inv.resolvedJobName())),
+                std::back_inserter(outcome.diagnostics));
+    return outcome;
+}
+
+ToolPassOutcome ToolPass::runStale(std::span<ITool* const> tools, const ToolContext& ctx)
+{
     ToolPassOutcome outcome;
-    const auto scheduled = scheduleTools(tools, ctx); // outlives pending
-    auto pending = planStale(scheduled.tools, ctx);
+    auto pending = planStale(tools, ctx);
     if (!pending) {
         outcome.snapshotError = pending.error();
         return outcome;
@@ -301,7 +360,7 @@ ToolPassOutcome ToolPass::run(std::span<ITool* const> tools, const ToolContext& 
             }
         }
         auto results = executeWave(*pending, wave, toolEnv);
-        if (auto r = recordWaveOutcomes(*pending, wave, results, outcome); !r) {
+        if (auto r = recordWaveOutcomes(*pending, wave, results, ctx.readGuard(), outcome); !r) {
             outcome.snapshotError = r.error();
             return outcome;
         }

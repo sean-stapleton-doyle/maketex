@@ -69,13 +69,18 @@ struct CliArgs {
 // works. args excludes the program name.
 std::vector<std::string> normalizeArgv(std::vector<std::string> args);
 
-// Parsed arguments, or — when CLI11 already handled the invocation (help,
-// version, usage error) and printed its message — the exit code for main.
+// Parsed arguments, or the exit code for main: after --help or --version,
+// which are printed here, or with the message of a usage error.
 struct ParseResult {
     std::optional<CliArgs> args;
     int exitCode = 0;
+    std::string error;
 };
 
 ParseResult parseCliArgs(const std::vector<std::string>& args);
+
+// The message for a word that names no file, when it looks like a mistyped
+// command ("biuld"); nullopt otherwise.
+std::optional<std::string> mistypedCommand(const std::string& word);
 
 } // namespace maketex::cli

@@ -2,6 +2,7 @@
 #include "Config.h"
 #include "EffectiveOptions.h"
 #include "SignalStop.h"
+#include "TerminalText.h"
 #include "commands/BuildCommand.h"
 #include "commands/CleanCommand.h"
 #include "commands/DoctorCommand.h"
@@ -24,8 +25,11 @@ static int run(int argc, char* argv[], const std::stop_token& stop)
     auto args = normalizeArgv(std::vector<std::string>(argv + 1, argv + argc));
 
     auto parsed = parseCliArgs(args);
-    if (!parsed.args)
+    if (!parsed.args) {
+        if (!parsed.error.empty())
+            std::cerr << "maketex: " << terminalSafe(parsed.error) << "\n";
         return parsed.exitCode;
+    }
 
     // These need no document or config.
     if (parsed.args->command == Command::Version)
@@ -38,29 +42,31 @@ static int run(int argc, char* argv[], const std::stop_token& stop)
     std::optional<Config> config;
     if (!parsed.args->noConfig) {
         std::optional<fs::path> configPath = parsed.args->configPath;
-        if (!configPath) {
-            fs::path searchStart = parsed.args->texFile
-                ? fs::absolute(*parsed.args->texFile).parent_path()
-                : fs::current_path();
-            configPath = findConfigFile(searchStart);
-        }
+        if (!configPath)
+            configPath = findConfigFile(configSearchDir(*parsed.args));
         if (configPath) {
             auto loaded = loadConfig(*configPath);
             if (!loaded) {
-                std::cerr << "maketex: " << loaded.error() << "\n";
+                std::cerr << "maketex: " << terminalSafe(loaded.error()) << "\n";
                 return kExitUsage;
             }
             for (const auto& warning : loaded->warnings)
-                std::cerr << "maketex: warning: " << warning << "\n";
+                std::cerr << "maketex: warning: " << terminalSafe(warning) << "\n";
             config = std::move(*loaded);
         }
     }
 
     auto options = assembleOptions(*parsed.args, config);
     if (!options) {
-        std::cerr << "maketex: " << options.error() << "\n";
+        std::cerr << "maketex: " << terminalSafe(options.error()) << "\n";
         return kExitUsage;
     }
+
+    for (const auto& warning : options->warnings)
+        std::cerr << "maketex: warning: " << terminalSafe(warning) << "\n";
+    // doctor lists them in its report.
+    if (options->extras.verbose && options->command != Command::Doctor)
+        printSettings(*options, std::cerr);
 
     options->build.stopToken = stop;
 
@@ -92,7 +98,7 @@ int main(int argc, char* argv[])
         return code;
     } catch (const std::exception& e) {
         // Spawn failures (latex not installed), database errors, etc.
-        std::cerr << "maketex: " << e.what() << "\n";
+        std::cerr << "maketex: " << terminalSafe(e.what()) << "\n";
         return kExitEnvironment;
     }
 }

@@ -12,13 +12,17 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <format>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <mutex>
 #include <random>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #if defined(__APPLE__)
@@ -343,6 +347,10 @@ namespace {
             return resolved;
         }
 
+        bool canDownload() override { return findProgram(systemTool("curl")).has_value(); }
+
+        bool showsProgress() const override { return stdoutIsTerminal(); }
+
         std::expected<std::string, std::string> latestReleaseTag() override
         {
             // Follow the /releases/latest redirect: no API token, no rate limit.
@@ -447,6 +455,38 @@ namespace {
         std::stop_token m_stop;
     };
 
+    // Downloads url to dest, showing on a terminal how much has arrived.
+    std::expected<void, std::string> downloadWithProgress(
+        IUpdateEnv& env, const std::string& url, const fs::path& dest)
+    {
+        if (!env.showsProgress())
+            return env.download(url, dest);
+        std::size_t shown = 0;
+        std::expected<void, std::string> result;
+        {
+            // Only this thread writes to out() while the download runs.
+            std::jthread meter([&](const std::stop_token& done) {
+                std::mutex mutex;
+                std::condition_variable_any wake;
+                std::unique_lock lock(mutex);
+                while (!wake.wait_for(lock, done, std::chrono::milliseconds(250),
+                    [&done] { return done.stop_requested(); })) {
+                    std::error_code ec;
+                    const auto bytes = fs::file_size(dest, ec);
+                    if (ec)
+                        continue;
+                    const auto line = std::format("  {:.1f} MB received", static_cast<double>(bytes) / 1e6);
+                    env.out() << "\r" << line << std::flush;
+                    shown = std::max(shown, line.size());
+                }
+            });
+            result = env.download(url, dest);
+        }
+        if (shown > 0)
+            env.out() << "\r" << std::string(shown, ' ') << "\r" << std::flush;
+        return result;
+    }
+
 } // namespace
 
 int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
@@ -455,6 +495,18 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
         env.err() << "maketex: update: " << terminalSafe(message) << "\n";
         return kExitEnvironment;
     };
+    const std::string repo = std::format("https://github.com/{}", kReleaseRepo);
+    // A failure with what to do about it, unless the user ended the update.
+    auto failWithHint = [&](const std::string& message, std::string_view hint) {
+        const int code = fail(message);
+        if (!options.stop.stop_requested())
+            env.err() << "  hint: " << hint << "\n";
+        return code;
+    };
+    const std::string checkConnection
+        = std::format("check your network connection and try again, or download maketex from {}/releases", repo);
+    const std::string tryAgain = std::format("try again, or download maketex from {}/releases", repo);
+    const std::string reportIt = std::format("try again; if it keeps failing, report it at {}/issues", repo);
 
     auto target = releaseTarget();
     if (!target)
@@ -478,10 +530,13 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
         }
     }
 
+    if (!env.canDownload())
+        return failWithHint("curl, which downloads the release, is not installed", std::format("install curl and try again, or download maketex from {}/releases", repo));
+
     const std::string currentText(maketex::version());
     auto tag = env.latestReleaseTag();
     if (!tag)
-        return fail(tag.error());
+        return failWithHint("cannot look up the latest release: " + tag.error(), checkConnection);
     auto latest = parseReleaseVersion(*tag);
     if (!latest)
         return fail(std::format("the latest release tag `{}` is not a version", *tag));
@@ -515,38 +570,39 @@ int runUpdateCommand(const UpdateOptions& options, IUpdateEnv& env)
         TempDir tmp(exe->parent_path());
         env.out() << "Downloading maketex " << latestText << " (" << *target << ")...\n"
                   << std::flush;
-        if (auto r = env.download(base + "/SHA256SUMS.txt", tmp.path() / "SHA256SUMS.txt"); !r)
-            return fail(r.error());
-        if (auto r = env.download(base + "/" + archive, tmp.path() / archive); !r)
-            return fail(r.error());
+        for (const auto& file : { std::string("SHA256SUMS.txt"), archive })
+            if (auto r = downloadWithProgress(env, std::format("{}/{}", base, file), tmp.path() / file); !r)
+                return failWithHint(std::format("cannot download {}: {}", file, r.error()), checkConnection);
 
         auto sums = readFile(tmp.path() / "SHA256SUMS.txt");
         if (!sums)
-            return fail(sums.error());
+            return failWithHint(sums.error(), tryAgain);
         auto expected = checksumFor(*sums, archive);
         if (!expected)
-            return fail(std::format("{} is not listed in SHA256SUMS.txt", archive));
+            return failWithHint(std::format("{} is not listed in SHA256SUMS.txt", archive), reportIt);
         auto actual = env.sha256(tmp.path() / archive);
         if (!actual)
-            return fail(actual.error());
+            return failWithHint("cannot verify the download: " + actual.error(), tryAgain);
         if (*actual != *expected)
-            return fail(std::format("checksum mismatch for {} (expected {}, got {})", archive,
-                *expected, *actual));
+            return failWithHint(std::format("checksum mismatch for {} (expected {}, got {})", archive,
+                                    *expected, *actual),
+                reportIt);
 
         if (auto r = env.extract(tmp.path() / archive, tmp.path()); !r)
-            return fail(r.error());
+            return failWithHint(r.error(), tryAgain);
         auto binaryName = releaseBinaryName(*target);
         auto newBinary = tmp.path() / std::format("maketex-{}-{}", latestText, *target) / "bin" / binaryName;
         if (!fs::is_regular_file(newBinary))
-            return fail(std::format("{} has no bin/{}", archive, binaryName));
+            return failWithHint(std::format("{} has no bin/{}", archive, binaryName), reportIt);
         auto reported = env.runVersion(newBinary);
         if (!reported)
-            return fail(std::format("the downloaded binary does not run: {}", reported.error()));
+            return failWithHint(std::format("the downloaded binary does not run: {}", reported.error()),
+                std::format("this system may be too old for it; build maketex from source: {}", repo));
 
         if (auto r = replaceExecutable(newBinary, *exe); !r)
-            return fail(r.error());
+            return failWithHint(r.error(), tryAgain);
     } catch (const std::system_error& e) {
-        return fail(e.what());
+        return failWithHint(e.what(), tryAgain);
     }
 
     if (newer)

@@ -66,7 +66,7 @@ TEST(DiagnosticExtractorChar, latexErrorFormsAndEngineDispatch)
 
         EXPECT_EQ(diags[0].file, "ch1.tex");
         EXPECT_EQ(diags[0].line, 10);
-        EXPECT_EQ(diags[0].message, "Undefined control sequence");
+        EXPECT_EQ(diags[0].message, "Undefined control sequence \\oops");
         EXPECT_EQ(diags[0].category, "undefined-macro");
         // Context has up to 7 lines before (line2..line8), the error line, and l.10.
         EXPECT_EQ(diags[0].rawContext.find("line1\n"), std::string::npos);
@@ -76,7 +76,7 @@ TEST(DiagnosticExtractorChar, latexErrorFormsAndEngineDispatch)
         EXPECT_EQ(diags[1].file, "main.tex");
         EXPECT_EQ(diags[1].line, 15);
         EXPECT_EQ(diags[1].message, "Missing $ inserted");
-        EXPECT_EQ(diags[1].category, "");
+        EXPECT_EQ(diags[1].category, "math-mode");
 
         EXPECT_EQ(diags[2].message, "LuaTeX error: something went wrong");
         EXPECT_EQ(diags[2].line, -1);
@@ -238,7 +238,7 @@ TEST(DiagnosticExtractorChar, allLatexWarningKindsAndSummarySkipping)
     EXPECT_EQ(diags[4].message, "Font: Font shape `T1/cmr/m/sc' undefined using `T1/cmr/m/n' instead");
 
     EXPECT_EQ(diags[5].category, "missing-glyph");
-    EXPECT_EQ(diags[5].message, "Missing character: There is no X in font lm!");
+    EXPECT_EQ(diags[5].message, "font lm has no X");
 
     EXPECT_EQ(diags[6].category, "pdftex");
     EXPECT_EQ(diags[6].message, "pdfTeX warning (ext4): destination with the same identifier");
@@ -272,7 +272,7 @@ TEST(DiagnosticExtractorChar, failedEngineLeavesOutUnsettledReferencesAndCitatio
                             "Package natbib Warning: Citation `lamport' on page 1 undefined on input line 5.\n";
     auto failed = diagnostics::extract(engineRes(log + "./main.tex:6: Undefined control sequence.\nl.6 \\foo\n", 1));
     ASSERT_EQ(failed.size(), 1u);
-    EXPECT_EQ(failed[0].message, "Undefined control sequence");
+    EXPECT_EQ(failed[0].message, "Undefined control sequence \\foo");
 
     EXPECT_EQ(diagnostics::extract(engineRes(log, 0)).size(), 3u);
 

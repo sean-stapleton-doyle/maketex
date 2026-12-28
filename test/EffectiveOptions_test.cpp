@@ -6,6 +6,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <sstream>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -472,4 +473,150 @@ TEST_F(EffectiveOptionsTest, powerConfigFieldsMergeWithCliPrecedence)
     ASSERT_TRUE(fromFlag.has_value()) << fromFlag.error();
     EXPECT_EQ(fromFlag->build.jobName, "from-flag");
     EXPECT_FALSE(fromFlag->build.diagnosticPolicy.warningsAsErrors);
+}
+
+// ── Mistakes: what was meant ─────────────────────────────────────────────────
+
+TEST_F(DocumentDiscoveryTest, mistypedCommandsAndFilesAreSuggested)
+{
+    writeFile("thesis.tex", "\\documentclass{book}\n");
+    CliArgs args;
+    args.texFile = "biuld";
+    auto command = resolve(args);
+    ASSERT_FALSE(command.has_value());
+    EXPECT_NE(command.error().find("did you mean `maketex build`?"), std::string::npos) << command.error();
+
+    args.texFile = "thesys";
+    auto file = resolve(args);
+    ASSERT_FALSE(file.has_value());
+    EXPECT_NE(file.error().find("did you mean thesis.tex?"), std::string::npos) << file.error();
+
+    // A real file is never taken for a slip.
+    writeFile("biuld.tex", "\\documentclass{book}\n");
+    args.texFile = "biuld";
+    EXPECT_TRUE(resolve(args).has_value());
+}
+
+TEST_F(DocumentDiscoveryTest, aFolderIsCalledOne)
+{
+    fs::create_directories(m_dir / "sub");
+    writeFile("sub/paper.tex", "\\documentclass{article}\n");
+    CliArgs args;
+    args.texFile = "sub";
+    auto found = resolve(args);
+    ASSERT_FALSE(found.has_value());
+    EXPECT_NE(found.error().find("is a folder"), std::string::npos) << found.error();
+    EXPECT_NE(found.error().find("paper.tex"), std::string::npos) << found.error();
+}
+
+TEST_F(EffectiveOptionsTest, aMissingConfigMainNamesTheConfig)
+{
+    Config config;
+    config.sourceFile = m_dir / "maketex.toml";
+    config.main = m_dir / "ghost.tex";
+    auto options = assembleOptions(CliArgs { }, config);
+    ASSERT_FALSE(options.has_value());
+    EXPECT_NE(options.error().find("`main` in " + config.sourceFile.string()), std::string::npos) << options.error();
+}
+
+TEST_F(EffectiveOptionsTest, toolListMayHaveSpaces)
+{
+    auto args = argsWithFile();
+    args.tools = "biber, makeindex";
+    auto options = assembleOptions(args, std::nullopt);
+    ASSERT_TRUE(options.has_value()) << options.error();
+    EXPECT_EQ(options->build.tools, (std::vector<ToolKind> { ToolKind::Biber, ToolKind::Makeindex }));
+}
+
+TEST_F(EffectiveOptionsTest, magicCommentsWithoutEffectAreWarnedAbout)
+{
+    CliArgs args;
+    args.texFile = writeFile("c.tex", "% !TeX root = ../nowhere.tex\n% !TeX program = xelatx\nText.\n");
+    auto options = assembleOptions(args, std::nullopt);
+    ASSERT_TRUE(options.has_value()) << options.error();
+    ASSERT_EQ(options->warnings.size(), 2u);
+    EXPECT_NE(options->warnings[0].find("c.tex:1: `% !TeX root` names ../nowhere.tex, which does not exist"), std::string::npos)
+        << options->warnings[0];
+    EXPECT_NE(options->warnings[1].find("c.tex:2: `% !TeX program` names xelatx"), std::string::npos)
+        << options->warnings[1];
+    EXPECT_NE(options->warnings[1].find("did you mean `xelatex`?"), std::string::npos) << options->warnings[1];
+
+    // An engine chosen elsewhere makes the program comment irrelevant.
+    args.engine = "xelatex";
+    options = assembleOptions(args, std::nullopt);
+    ASSERT_TRUE(options.has_value()) << options.error();
+    EXPECT_EQ(options->warnings.size(), 1u);
+}
+
+// ── Precedence and provenance ────────────────────────────────────────────────
+
+TEST_F(EffectiveOptionsTest, engineFlagBeatsTheConfigsProgram)
+{
+    Config config;
+    config.engine = EngineKind::LuaLaTeX;
+    config.engineProgram = "lualatex-dev";
+
+    auto args = argsWithFile();
+    args.engine = "pdflatex";
+    auto other = assembleOptions(args, config);
+    ASSERT_TRUE(other.has_value()) << other.error();
+    EXPECT_TRUE(other->build.engineArguments.program.empty());
+
+    // The same engine: the config still says how to run it.
+    args.engine = "lualatex";
+    auto same = assembleOptions(args, config);
+    ASSERT_TRUE(same.has_value()) << same.error();
+    EXPECT_EQ(same->build.engineArguments.program, "lualatex-dev");
+
+    args.engine = "pdflatex";
+    args.engineProgram = "pdflatex-dev";
+    auto both = assembleOptions(args, config);
+    ASSERT_TRUE(both.has_value()) << both.error();
+    EXPECT_EQ(both->build.engineArguments.program, "pdflatex-dev");
+}
+
+TEST_F(EffectiveOptionsTest, configSearchStartsAtTheRootDocument)
+{
+    fs::create_directories(m_dir / "main");
+    fs::create_directories(m_dir / "chapters");
+    writeFile("main/main.tex", "\\documentclass{book}\n");
+    CliArgs args;
+    args.texFile = writeFile("chapters/c.tex", "% !TEX root = ../main/main.tex\n");
+    EXPECT_EQ(fs::weakly_canonical(maketex::cli::configSearchDir(args)), fs::weakly_canonical(m_dir / "main"));
+
+    // Without its .tex, too; and where the root is missing, its own folder.
+    args.texFile = m_dir / "chapters" / "c";
+    EXPECT_EQ(fs::weakly_canonical(maketex::cli::configSearchDir(args)), fs::weakly_canonical(m_dir / "main"));
+    args.texFile = writeFile("chapters/d.tex", "% !TEX root = ../nowhere.tex\n");
+    EXPECT_EQ(fs::weakly_canonical(maketex::cli::configSearchDir(args)), fs::weakly_canonical(m_dir / "chapters"));
+}
+
+TEST_F(EffectiveOptionsTest, settingsNameTheirSource)
+{
+    Config config;
+    config.sourceFile = m_dir / "maketex.toml";
+    config.engine = EngineKind::LuaLaTeX;
+    config.engineProgram = "lualatex-dev";
+    config.maxPasses = 4;
+    config.extraEnv = { { "TOKEN", "hunter2" } };
+    auto args = argsWithFile();
+    args.engine = "xelatex";
+    args.synctex = false;
+
+    auto options = assembleOptions(args, config);
+    ASSERT_TRUE(options.has_value()) << options.error();
+    std::ostringstream out;
+    maketex::cli::printSettings(*options, out);
+    EXPECT_EQ(out.str(),
+        "maketex: config file " + config.sourceFile.string() + "\n"
+            + "maketex: engine = xelatex (--engine)\n"
+              "maketex: engine-args.program = lualatex-dev, not used (--engine)\n"
+              "maketex: synctex = false (--no-synctex)\n"
+              "maketex: max-passes = 4 (maketex.toml)\n"
+              "maketex: env = TOKEN (maketex.toml)\n");
+
+    auto plain = assembleOptions(argsWithFile(), std::nullopt);
+    ASSERT_TRUE(plain.has_value()) << plain.error();
+    EXPECT_FALSE(plain->configFile.has_value());
+    EXPECT_TRUE(plain->settings.empty());
 }

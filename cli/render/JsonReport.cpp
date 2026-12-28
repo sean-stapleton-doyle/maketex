@@ -70,7 +70,8 @@ void printJsonReport(const BuildResult& result, const BuildOptions& options,
         diagnostics.push_back(std::move(entry));
     }
 
-    out << doc.dump(2) << "\n";
+    // A log quotes the document's bytes, which need not be UTF-8.
+    out << doc.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << "\n";
 }
 
 } // namespace maketex::cli

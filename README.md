@@ -188,8 +188,9 @@ maketex update             # upgrade to the latest release
 `maketex` reads the TeX and tool logs and shows the file, the line, and the source. A typo in a chapter:
 
 ```text
-error: chapters/methods.tex:7: Undefined control sequence
+error: chapters/methods.tex:7: Undefined control sequence \textbff
      7 | We found a \textbff{significant} difference.
+  hint: check the spelling, or load the package that defines it
 ```
 
 A mismatched environment:
@@ -197,6 +198,7 @@ A mismatched environment:
 ```text
 error: chapters/methods.tex:9: \begin{itemize} on input line 7 ended by \end{enumerate}
      9 | \end{enumerate}
+  hint: close each environment with its own \end, innermost first
 ```
 
 A package that isn't installed:

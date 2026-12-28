@@ -40,6 +40,7 @@ public:
     bool stdoutTty = false;
     bool interactiveTty = false;
     bool noColor = false;
+    bool waitsForLock = false;
     bool confirmAnswer = true;
     std::string hintToInject;
 
@@ -51,9 +52,21 @@ public:
     std::ostringstream outStream;
     std::ostringstream errStream;
 
-    BuildResult runBuild(const BuildOptions&) override
+    BuildResult runBuild(const BuildOptions& options) override
     {
         ++runBuildCalls;
+        if (options.observer) {
+            using Kind = maketex::BuildEvent::Kind;
+            if (waitsForLock)
+                options.observer({ .kind = Kind::WaitingForLock });
+            options.observer({ .kind = Kind::PassStarted, .pass = 1 });
+            options.observer({ .kind = Kind::PassFinished, .pass = 1 });
+            options.observer({ .kind = Kind::ToolStarted, .toolName = "biber" });
+            options.observer({ .kind = Kind::ToolFinished, .toolName = "biber" });
+            options.observer({ .kind = Kind::RerunScheduled, .pass = 2, .detail = "main.toc changed" });
+            options.observer({ .kind = Kind::PassStarted, .pass = 2 });
+            options.observer({ .kind = Kind::PassFinished, .pass = 2 });
+        }
         if (throwError)
             throw std::runtime_error(*throwError);
         return nextResult;
@@ -252,4 +265,54 @@ TEST(BuildCommandTest, installMissingWiresPolicyInteractiveOnlyForHumanTty)
     EXPECT_EQ(runBuildCommand(jsonOpts, jsonEnv), kExitSuccess);
     ASSERT_TRUE(jsonEnv.capturedPolicy.has_value());
     EXPECT_FALSE(jsonEnv.capturedPolicy->interactive);
+}
+
+TEST(BuildCommandTest, aTerminalShowsProgressWhileTheBuildRuns)
+{
+    FakeBuildEnv env;
+    env.stdoutTty = true;
+    runBuildCommand(baseOptions(), env);
+    const auto shown = env.outStream.str();
+    EXPECT_NE(shown.find("pass 1"), std::string::npos) << shown;
+    EXPECT_NE(shown.find("main.toc changed"), std::string::npos) << shown;
+    EXPECT_NE(shown.find("biber"), std::string::npos) << shown;
+    // Erased before the report.
+    EXPECT_GT(shown.rfind("✓"), shown.rfind("\r\x1b[2K")) << shown;
+
+    FakeBuildEnv piped;
+    runBuildCommand(baseOptions(), piped);
+    EXPECT_EQ(piped.outStream.str(), "maketex: done in 1 pass\n");
+
+    FakeBuildEnv json;
+    json.stdoutTty = true;
+    auto options = baseOptions();
+    options.extras.format = OutputFormat::Json;
+    runBuildCommand(options, json);
+    EXPECT_EQ(json.outStream.str().front(), '{');
+}
+
+TEST(BuildCommandTest, aWaitForAnotherBuildIsAnnouncedInEveryFormat)
+{
+    const std::string message = "maketex: waiting for another build of paper.tex to finish\n";
+    for (auto format : { OutputFormat::Human, OutputFormat::Json, OutputFormat::Github }) {
+        FakeBuildEnv quiet;
+        FakeBuildEnv waiting;
+        waiting.waitsForLock = true;
+        auto opts = baseOptions();
+        opts.extras.format = format;
+
+        runBuildCommand(opts, quiet);
+        runBuildCommand(opts, waiting);
+
+        EXPECT_EQ(waiting.errStream.str(), message + quiet.errStream.str());
+        EXPECT_EQ(waiting.outStream.str(), quiet.outStream.str());
+    }
+
+    // On a terminal, in the progress line.
+    FakeBuildEnv terminal;
+    terminal.stdoutTty = true;
+    terminal.waitsForLock = true;
+    runBuildCommand(baseOptions(), terminal);
+    EXPECT_NE(terminal.outStream.str().find("waiting for another build"), std::string::npos);
+    EXPECT_TRUE(terminal.errStream.str().empty()) << terminal.errStream.str();
 }

@@ -143,3 +143,12 @@ TEST(PackageHints, searchSkipsCopiesTexNeverReads)
     EXPECT_EQ(packageFromSearch("bare:\n"), "bare");
     EXPECT_EQ(packageFromSearch("bare:\nother:\n\ttexmf-dist/tex/latex/other/x.sty\n"), "bare");
 }
+
+TEST(PackageHints, withoutTexTheHintSaysHowToGetIt)
+{
+    auto engine = installHint("pdflatex", TexDistribution::Unknown, kNoLookup);
+    EXPECT_NE(engine.find("install TeX Live"), std::string::npos) << engine;
+    EXPECT_NE(engine.find("maketex doctor"), std::string::npos) << engine;
+    auto custom = installHint("lualatex-dev", TexDistribution::Unknown, kNoLookup);
+    EXPECT_NE(custom.find("add its folder to PATH"), std::string::npos) << custom;
+}

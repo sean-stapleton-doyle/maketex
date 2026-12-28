@@ -87,6 +87,26 @@ TEST_F(IncrementalCliTest, newIndexEntryRerunsMakeindex)
     EXPECT_TRUE(contains(content, "beta")) << content;
 }
 
+TEST_F(IncrementalCliTest, rejectedIndexEntriesAreReportedUntilTheyAreFixed)
+{
+    if (!maketex::integration::hasProgram("makeindex"))
+        GTEST_SKIP() << "not installed: makeindex";
+    auto dir = project("badindex");
+    auto doc = [](const std::string& entry) {
+        return "\\documentclass{article}\n\\usepackage{makeidx}\n\\makeindex\n\\begin{document}\n"
+               "Alpha\\index{alpha}\\index{"
+            + entry + "}.\n\\printindex\n\\end{document}\n";
+    };
+    write(dir / "main.tex", doc("a!b!c!d"));
+    for (int run = 0; run < 2; ++run) { // the second is up to date
+        auto r = m_cli->run({ }, dir);
+        EXPECT_EQ(r.exitCode, 0) << r.err;
+        EXPECT_TRUE(contains(r.err, "a!b!c!d")) << run << r.err;
+    }
+    write(dir / "main.tex", doc("a!b!c"));
+    EXPECT_FALSE(contains(m_cli->run({ }, dir).err, "index entry"));
+}
+
 TEST_F(IncrementalCliTest, deletedPdfIsRepublishedWithoutRebuilding)
 {
     auto dir = project("republish");
@@ -142,4 +162,35 @@ TEST_F(IncrementalCliTest, concurrentBuildsOfOneDocumentBothSucceed)
     EXPECT_EQ(first.exitCode, 0) << first.err;
     EXPECT_EQ(second.exitCode, 0) << second.err;
     EXPECT_TRUE(contains(build(dir), "up to date"));
+}
+
+TEST_F(IncrementalCliTest, warningsAreRepeatedUntilTheyAreFixed)
+{
+    if (!maketex::integration::hasProgram("bibtex"))
+        GTEST_SKIP() << "not installed: bibtex";
+    auto dir = project("replay");
+    write(dir / "refs.bib", "@article{a, author={Ada}, title={Notes}, journal={J}}\n");
+    write(dir / "main.tex",
+        "\\documentclass{article}\n\\begin{document}\nSee \\cite{a} and \\ref{gone}.\n"
+        "\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n");
+
+    // The second run is up to date; the policy still sees what it skipped.
+    for (int run = 0; run < 2; ++run) {
+        auto r = m_cli->run({ }, dir);
+        EXPECT_EQ(r.exitCode, 0) << r.out << r.err;
+        EXPECT_TRUE(contains(r.err, "gone")) << run << r.err;
+        EXPECT_TRUE(contains(r.err, "empty year")) << run << r.err;
+    }
+    for (int run = 0; run < 2; ++run) {
+        auto r = m_cli->run({ "--warnings-as-errors" }, dir);
+        EXPECT_EQ(r.exitCode, 1) << run << r.out << r.err;
+        EXPECT_TRUE(contains(r.err, "empty year")) << run << r.err;
+    }
+
+    write(dir / "refs.bib",
+        "@article{a, author={Ada}, title={Notes}, journal={J}, year={1843}}\n");
+    auto fixed = m_cli->run({ }, dir);
+    EXPECT_EQ(fixed.exitCode, 0) << fixed.out << fixed.err;
+    EXPECT_FALSE(contains(fixed.err, "empty year")) << fixed.err;
+    EXPECT_TRUE(contains(fixed.err, "gone")) << fixed.err;
 }

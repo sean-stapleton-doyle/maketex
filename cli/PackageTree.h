@@ -1,8 +1,11 @@
 #pragma once
 
+#include "Tlmgr.h"
+
 #include <filesystem>
 #include <optional>
 #include <ostream>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -62,9 +65,12 @@ struct TreeInstall {
     // Packages tlmgr left out although it succeeded: those with programs or
     // fixed locations can only go into the TeX installation.
     std::vector<std::string> refused;
+    // Why, when it did not succeed.
+    std::optional<TlmgrFailure> failure;
 };
 TreeInstall installIntoTree(const std::vector<std::string>& packages,
-    const std::filesystem::path& tree, const Environment& env, std::ostream& log);
+    const std::filesystem::path& tree, const Environment& env, std::ostream& log,
+    const std::stop_token& stop = { });
 
 // Rebuilds a project tree's font maps when one in systemRoots is newer. The
 // project's map hides the others, so without this a font package installed

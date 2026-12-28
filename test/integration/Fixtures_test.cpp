@@ -210,6 +210,24 @@ TEST_F(IncrementalTest, proseEditInBibtexDocumentIsOnePassWithoutBibtex)
     EXPECT_FALSE(ran(run, "bibtex"));
 }
 
+TEST_F(IncrementalTest, aForcedRebuildRunsEverythingOnce)
+{
+    requirePrograms({ "pdflatex", "bibtex" });
+    FixtureCopy fixture("bibtex");
+    ASSERT_TRUE(fixture.build().result.success);
+    ASSERT_TRUE(fixture.build().upToDate);
+
+    auto options = fixture.options();
+    options.forceRebuild = true;
+    auto forced = fixture.build(options);
+
+    ASSERT_TRUE(forced.result.success) << forced.result.lastError;
+    EXPECT_FALSE(forced.upToDate);
+    EXPECT_GE(forced.result.passes, 1);
+    EXPECT_TRUE(ran(forced, "bibtex"));
+    EXPECT_TRUE(fixture.build().upToDate);
+}
+
 TEST_F(IncrementalTest, bibCommentEditRerunsBibtexButNotLatex)
 {
     requirePrograms({ "pdflatex", "bibtex" });
@@ -482,9 +500,9 @@ TEST_F(IncrementalTest, engineRequirementHiddenInAClassIsRetried)
     ASSERT_TRUE(run.result.success) << run.result.lastError;
     EXPECT_EQ(run.result.engine, EngineKind::LuaLaTeX);
     EXPECT_TRUE(run.result.retriedEngine);
-    // Retry must not emit a bogus "stored build state was incompatible" notice.
+    // Retry must not emit a bogus "build options changed" notice.
     for (const auto& d : run.result.diagnostics)
-        EXPECT_EQ(d.message.find("incompatible"), std::string::npos) << d.message;
+        EXPECT_EQ(d.message.find("rebuilt from scratch"), std::string::npos) << d.message;
 
     // A second run remembers the discovered Unicode engine and stays up to date
     // without failing pdflatex again.

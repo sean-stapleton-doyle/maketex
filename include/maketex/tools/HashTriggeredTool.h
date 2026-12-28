@@ -26,6 +26,7 @@ public:
         // are not known (see ITool::outputs).
         std::vector<std::string> outputExtensions;
         ToolWorkingDir workingDir = ToolWorkingDir::Output;
+        std::string transcriptExtension; // see ITool::transcript
     };
 
     explicit HashTriggeredTool(Recipe recipe);
@@ -38,6 +39,7 @@ public:
     bool applies(const ToolContext& ctx) const override;
     std::vector<ToolInput> inputs(const ToolContext& ctx) const override;
     std::vector<std::filesystem::path> outputs(const ToolContext& ctx) const override;
+    std::filesystem::path transcript(const ToolContext& ctx) const override;
 
 private:
     Recipe m_recipe;

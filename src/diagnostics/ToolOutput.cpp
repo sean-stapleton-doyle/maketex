@@ -79,6 +79,31 @@ namespace {
         { InvokerKind::Custom, kCustomToolPatterns },
     } };
 
+    struct EntryHint {
+        std::string_view problem;
+        std::string_view hint;
+    };
+
+    constexpr auto kEntryHints = std::to_array<EntryHint>({
+        { "Extra `!'", "an entry has at most three levels; write \"! for a literal !" },
+        { "Extra `@'", "a level has at most one @; write \"@ for a literal @" },
+        { "Extra `|'", "an entry has at most one |; write \"| for a literal |" },
+        { "Illegal null field", "a level of the entry is empty, as in \\index{!word}" },
+        { "Incomplete first argument", "check the braces of the entry, and write \"\" for a literal \"" },
+        { "Unmatched range opening", "end the range with the same entry and |)" },
+        { "Unmatched range closing", "start the range with the same entry and |(" },
+        { "Conflicting entries", "the same page is indexed twice with different page styles" },
+    });
+
+    // The text of an index entry: "a!b" in "\indexentry{a!b}{12}".
+    std::string_view entryText(std::string_view line)
+    {
+        const auto open = line.find('{');
+        if (open == std::string_view::npos)
+            return { };
+        return line.substr(open + 1, std::min(line.rfind("}{"), line.size()) - open - 1);
+    }
+
     bool isBibtexChatter(std::string_view line)
     {
         return line.starts_with("This is BibTeX")
@@ -89,6 +114,29 @@ namespace {
             || line.starts_with("I'm skipping whatever remains")
             || line.starts_with(" : ")
             || line.empty();
+    }
+
+    // Lines that belong to the message above them. Returns whether line is one.
+    bool addBibtexDetail(std::string_view line, std::vector<Diagnostic>& diags)
+    {
+        // "--line 3 of file refs.bib" under a warning
+        static const std::regex kWarningWhere { R"(^--line (\d+) of file (.+)$)" };
+        std::match_results<std::string_view::const_iterator> where;
+        const bool located = std::regex_match(line.begin(), line.end(), where, kWarningWhere);
+        const bool previousLine = line.starts_with("(Error may have been on previous line)");
+        if (!located && !previousLine)
+            return false;
+        if (diags.empty())
+            return true;
+        auto& d = diags.back();
+        d.rawContext += "\n" + std::string(line);
+        if (previousLine) {
+            d.hint = "the mistake may be on the line before";
+        } else if (d.line < 0) {
+            d.file = where[2].str();
+            d.line = tryParseInt(where[1].str()).value_or(-1);
+        }
+        return true;
     }
 
     Diagnostic parseBibtexError(std::span<const std::string> lines, std::size_t& i)
@@ -181,6 +229,46 @@ namespace {
         d.file = d.missingFile;
     }
 
+    // "Found biblatex control file version 3.10, expected version 3.11." says
+    // which programs disagree only on its next line.
+    void explainBiberVersions(std::vector<Diagnostic>& diags, std::string_view output)
+    {
+        const auto mismatch = std::ranges::find_if(diags, [](const Diagnostic& d) {
+            return d.message.contains("Found biblatex control file version");
+        });
+        if (mismatch == diags.end())
+            return;
+        const auto lines = splitLines(output);
+        auto next = std::ranges::find(lines, mismatch->rawContext);
+        if (next != lines.end())
+            ++next;
+        if (next != lines.end() && next->starts_with("This means")) {
+            mismatch->message += " " + *next;
+            mismatch->rawContext += "\n" + *next;
+        }
+        mismatch->category = "version-mismatch";
+        mismatch->hint = "update biber and biblatex together: each biber works with one biblatex version";
+    }
+
+    // "Index style file nope.ist not found."
+    void tagMissingIndexStyle(std::vector<Diagnostic>& diags, std::string_view output)
+    {
+        static const std::regex kNotFound { R"(^Index style file (.+) not found\.$)" };
+        for (const auto& line : splitLines(output)) {
+            std::smatch m;
+            if (!std::regex_match(line, m, kNotFound))
+                continue;
+            diags.push_back(Diagnostic {
+                .severity = kError,
+                .message = line.substr(0, line.size() - 1),
+                .category = "missing-file",
+                .rawContext = line,
+                .missingFile = m[1].str(),
+                .hint = "correct the name, or add the file beside your .tex file",
+            });
+        }
+    }
+
 } // namespace
 
 std::vector<Diagnostic> extractByLinePatterns(
@@ -225,7 +313,7 @@ std::vector<Diagnostic> extractBibtex(std::string_view output)
             });
             continue;
         }
-        if (isBibtexChatter(line) || line.starts_with("---"))
+        if (addBibtexDetail(line, diags) || isBibtexChatter(line) || line.starts_with("---"))
             continue;
 
         diags.push_back(parseBibtexError(lines, i));
@@ -238,7 +326,49 @@ std::vector<Diagnostic> extractBibtex(std::string_view output)
         std::erase_if(diags, [](const Diagnostic& d) {
             return d.message.starts_with("I found no database files");
         });
+    // As "I found no style file" does a missing style.
+    if (std::ranges::any_of(diags, [](const Diagnostic& d) { return d.missingFile.ends_with(".bst"); }))
+        std::erase_if(diags, [](const Diagnostic& d) {
+            return d.message.starts_with("I found no style file");
+        });
     foldMissingDatabase(diags, BibCommand::Bibliography);
+    return diags;
+}
+
+std::vector<Diagnostic> extractMakeindexTranscript(std::string_view transcript, std::string_view index)
+{
+    // "!! Input index error (file = main.idx, line = 2):"
+    // "## Warning (input = main.idx, line = 5; output = main.ind, line = 7):"
+    static const std::regex kWhere { R"(^(!!|##) .*\((?:file|input) = (.+?), line = (\d+)[;)])" };
+    constexpr std::string_view kDetail = "   -- ";
+
+    const auto lines = splitLines(transcript);
+    const auto entries = splitLines(index);
+    std::vector<Diagnostic> diags;
+    for (std::size_t i = 0; i + 1 < lines.size(); ++i) {
+        std::smatch where;
+        if (!std::regex_search(lines[i], where, kWhere) || !lines[i + 1].starts_with(kDetail))
+            continue;
+        const int line = tryParseInt(where[3].str()).value_or(-1);
+        auto problem = lines[i + 1].substr(kDetail.size());
+        if (problem.ends_with('.'))
+            problem.pop_back();
+
+        std::string entry = "index entry";
+        if (line > 0 && static_cast<std::size_t>(line) <= entries.size())
+            entry += std::format(" \"{}\"", entryText(entries[static_cast<std::size_t>(line) - 1]));
+        const auto known = std::ranges::find_if(kEntryHints,
+            [&](const EntryHint& h) { return problem.starts_with(h.problem); });
+        diags.push_back(Diagnostic {
+            .severity = kWarning,
+            .file = where[2].str(),
+            .line = line,
+            .message = std::format("{}{}: {}", entry, where[1] == "!!" ? " was left out" : "", problem),
+            .category = "index-entry",
+            .rawContext = lines[i] + "\n" + lines[i + 1],
+            .hint = known != kEntryHints.end() ? std::string(known->hint) : std::string { },
+        });
+    }
     return diags;
 }
 
@@ -258,8 +388,11 @@ std::vector<Diagnostic> extractToolOutput(InvokerKind kind, const std::string& o
                     d.category = "undefined-citation";
                 tagBiberMissingDatabase(d);
             }
+            explainBiberVersions(diags, output);
             foldMissingDatabase(diags, BibCommand::AddBibResource);
         }
+        if (kind == InvokerKind::Makeindex)
+            tagMissingIndexStyle(diags, output);
         return diags;
     }
     return { };

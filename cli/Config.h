@@ -49,9 +49,13 @@ struct Config {
     std::vector<std::filesystem::path> watchExtraPaths;
     std::vector<std::string> cleanExtraExtensions;
 
-    std::vector<std::string> warnings; // unknown keys — reported, not fatal
+    std::vector<std::string> warnings; // unknown keys and categories — reported, not fatal
     std::filesystem::path sourceFile;
 };
+
+// The built-in tools as error messages list them.
+inline constexpr std::string_view kToolNames
+    = "biber, bib2gls, bibtex, makeindex, nomencl, makeglossaries, or pythontex";
 
 // Nearest maketex.toml in startDir or a parent, or nullopt. The search
 // stops at the repository root (.git/.hg/.svn) and before $HOME.

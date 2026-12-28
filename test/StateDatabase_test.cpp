@@ -271,6 +271,9 @@ TEST(StateDatabaseTest, jobMetaIsScopedPerJobAndClearedByForgetJob)
     EXPECT_EQ(db.getJobMeta("paper", "detected_engine"), "lualatex");
     EXPECT_EQ(db.getJobMeta("slides", "detected_engine"), "xelatex");
 
+    db.forgetJobRules("paper");
+    EXPECT_EQ(db.getJobMeta("paper", "detected_engine"), "lualatex");
+
     db.forgetJob("paper");
     EXPECT_FALSE(db.getJobMeta("paper", "detected_engine").has_value());
     EXPECT_EQ(db.getJobMeta("slides", "detected_engine"), "xelatex");
@@ -309,4 +312,40 @@ TEST_F(StateDatabaseFileTest, damagedIsToldFromMissing)
     };
     EXPECT_TRUE(damaged(writeFile("garbage.db", std::string(200, 'g'))));
     EXPECT_FALSE(damaged(m_dir / "none.db"));
+}
+
+TEST(StateDatabaseTest, ruleDiagnosticsLastUntilTheRuleRunsAgain)
+{
+    StateDatabase db(maketex::test_utils::makeMemoryDb(), { .projectRoot = "/project" });
+    const maketex::RuleRecord rule { .name = "bibtex:main", .command = "bibtex", .ran_at = 1, .succeeded = true };
+    db.recordRun(rule, { });
+    db.setRuleDiagnostics("bibtex:main", { {
+                                               .severity = maketex::Diagnostic::Severity::Warning,
+                                               .file = "refs.bib",
+                                               .sourcePath = "/project/refs.bib",
+                                               .line = 4,
+                                               .message = "empty year in 'k'",
+                                               .category = "bibtex",
+                                               .rawContext = "context",
+                                               .missingFile = "x.sty",
+                                               .hint = "add one",
+                                           },
+                                             { .message = "second" } });
+
+    auto stored = db.getRuleDiagnostics("bibtex:main");
+    ASSERT_EQ(stored.size(), 2U);
+    EXPECT_EQ(stored[0].severity, maketex::Diagnostic::Severity::Warning);
+    EXPECT_EQ(stored[0].file, "refs.bib");
+    EXPECT_EQ(stored[0].sourcePath, std::filesystem::path("/project/refs.bib"));
+    EXPECT_EQ(stored[0].line, 4);
+    EXPECT_EQ(stored[0].message, "empty year in 'k'");
+    EXPECT_EQ(stored[0].category, "bibtex");
+    EXPECT_EQ(stored[0].rawContext, "context");
+    EXPECT_EQ(stored[0].missingFile, "x.sty");
+    EXPECT_EQ(stored[0].hint, "add one");
+    EXPECT_EQ(stored[1].message, "second");
+    EXPECT_TRUE(stored[1].sourcePath.empty());
+
+    db.recordRun(rule, { });
+    EXPECT_TRUE(db.getRuleDiagnostics("bibtex:main").empty());
 }

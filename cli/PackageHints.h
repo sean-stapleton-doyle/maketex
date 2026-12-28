@@ -1,12 +1,14 @@
 #pragma once
 
 #include "PackageTree.h"
+#include "Tlmgr.h"
 
 #include "maketex/Diagnostic.h"
 
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,7 +52,25 @@ std::string installHint(const std::string& missing, TexDistribution distro,
 
 // `tlmgr search --global --file` with a timeout, cached on disk under
 // cacheDir (results are stable; the network round trip is not cheap).
-PackageLookup tlmgrLookup(std::filesystem::path cacheDir);
+// A lookup that failed (offline, say) is not repeated until retryAfter has
+// passed; onFailure hears of it each time.
+struct LookupOptions {
+    std::stop_token stop = { };
+    std::function<void(const TlmgrFailure&)> onFailure = { };
+    std::chrono::milliseconds retryAfter = kTlmgrRetryAfter;
+};
+PackageLookup tlmgrLookup(std::filesystem::path cacheDir, LookupOptions options = { });
+
+// Lets the next lookup of every file that failed go ahead at once.
+void forgetFailedLookups();
+
+// What to do about a package repository tlmgr cannot use; empty when that
+// is not why it failed.
+std::string repositoryHint(const TlmgrFailure& failure);
+
+// command, which changes the TeX installation, as this user has to run it:
+// under sudo unless they can write to the installation.
+std::string installationCommand(std::string_view command);
 
 // The package that installs the file `tlmgr search --file` was asked for,
 // from what it printed: the first that has it where TeX looks. Copies among
@@ -66,6 +86,6 @@ bool isInstallable(const Diagnostic& d);
 // what is missing and has no hint yet. Detects the distribution and looks
 // packages up only when such a diagnostic exists.
 void addInstallHints(std::vector<Diagnostic>& diagnostics,
-    const InstallDestination& destination = { });
+    const InstallDestination& destination = { }, const std::stop_token& stop = { });
 
 } // namespace maketex::cli

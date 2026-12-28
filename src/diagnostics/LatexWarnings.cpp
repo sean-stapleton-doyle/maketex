@@ -4,12 +4,31 @@
 #include "maketex/diagnostics/FileStack.h"
 #include "maketex/diagnostics/LogLines.h"
 
+#include <format>
 #include <regex>
+#include <set>
+#include <string>
 #include <string_view>
 
 namespace fs = std::filesystem;
 
 namespace maketex::diagnostics {
+
+namespace {
+
+    // "[lmroman10-regular]:+tlig;" and "name:Noto Serif:mode=node;" without
+    // the file brackets, prefix and features.
+    std::string fontName(std::string_view font)
+    {
+        for (std::string_view prefix : { "name:", "file:" })
+            if (font.starts_with(prefix))
+                font.remove_prefix(prefix.size());
+        if (font.starts_with('['))
+            return fs::path(std::string(font.substr(1, font.find(']') - 1))).filename().string();
+        return std::string(font.substr(0, font.find(':')));
+    }
+
+} // namespace
 
 WarningMatch matchLatexWarning(LineCursor& cursor)
 {
@@ -117,15 +136,23 @@ WarningMatch matchMissingCharacter(LineCursor& cursor)
     if (!line.starts_with("Missing character: "))
         return { };
     ++cursor.index;
-    return WarningMatch {
-        .matched = true,
-        .diagnostic = Diagnostic {
-            .severity = Diagnostic::Severity::Warning,
-            .message = line,
-            .category = "missing-glyph",
-            .rawContext = line,
-        },
+    Diagnostic d {
+        .severity = Diagnostic::Severity::Warning,
+        .message = line,
+        .category = "missing-glyph",
+        .rawContext = line,
     };
+    static const std::regex kGlyph { R"(^Missing character: There is no (.+) in font (.+)!$)" };
+    if (std::smatch m; std::regex_match(line, m, kGlyph)) {
+        const auto font = fontName(m[2].str());
+        if (font == "nullfont") {
+            d.hint = "no font was selected there: often stray text inside a tikzpicture";
+        } else {
+            d.message = std::format("font {} has no {}", font, m[1].str());
+            d.hint = "choose a font that has this character, or remove it";
+        }
+    }
+    return WarningMatch { .matched = true, .diagnostic = std::move(d) };
 }
 
 WarningMatch matchPdfTexWarning(LineCursor& cursor)
@@ -215,12 +242,18 @@ std::vector<Diagnostic> extractLatexWarnings(const std::string& output,
         d.sourcePath = target.abs;
     };
 
+    std::set<std::string> glyphsSeen;
     LineCursor cursor { lines, 0 };
     while (cursor.index < lines.size()) {
         bool consumed = false;
         for (WarningMatcher matcher : kMatchers) {
             if (auto m = matcher(cursor); m.matched) {
-                if (m.diagnostic) {
+                // One warning for each character and font, not for each use:
+                // the engine gives no line that would tell them apart.
+                bool repeated = false;
+                if (m.diagnostic && m.diagnostic->category == "missing-glyph")
+                    repeated = !glyphsSeen.insert(m.diagnostic->message).second;
+                if (m.diagnostic && !repeated) {
                     attribute(*m.diagnostic);
                     diags.push_back(std::move(*m.diagnostic));
                 }

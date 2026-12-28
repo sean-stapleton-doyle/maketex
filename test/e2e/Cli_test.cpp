@@ -281,6 +281,21 @@ TEST_F(CliTest, diagnosticPolicyIgnoresAndFailsOnWarnings)
     EXPECT_EQ(werror.exitCode, 1) << werror.out << werror.err;
 }
 
+// The config file can come with a document from someone else.
+TEST_F(CliTest, configTextCannotSendTerminalCodes)
+{
+    auto dir = project("escapes");
+    write(dir / "main.tex", kHello);
+    write(dir / "maketex.toml",
+        "[diagnostics]\n"
+        "ignore = [\"no-such\\u001b[2Jcategory\"]\n");
+
+    auto r = m_cli->run({ }, dir);
+    EXPECT_EQ(r.exitCode, 0) << r.err;
+    EXPECT_TRUE(contains(r.err, "no-such\\x1b[2Jcategory")) << r.err;
+    EXPECT_FALSE(contains(r.err, "\x1b")) << r.err;
+}
+
 TEST_F(CliTest, contentFiltersAllowVolatileAuxToConverge)
 {
     auto dir = project("filter");
@@ -488,4 +503,37 @@ TEST_F(CliTest, preambleCacheFallsBackGracefullyOnUnsupportedPreambleOrEngine)
         EXPECT_TRUE(fs::exists(xeDir / "main.pdf"));
         EXPECT_FALSE(fs::exists(xeDir / ".maketex" / "main-preamble.fmt"));
     }
+}
+
+TEST_F(CliTest, latexmkOptionsAreExplainedAndCreateNothing)
+{
+    auto dir = project("latexmk");
+    write(dir / "one.tex", kHello);
+    auto r = m_cli->run({ "-outdir=build", "one" }, dir);
+    EXPECT_EQ(r.exitCode, 2);
+    EXPECT_TRUE(contains(r.err, "maketex: -outdir is a latexmk option")) << r.err;
+    EXPECT_TRUE(contains(r.err, "use `-o build`")) << r.err;
+    EXPECT_FALSE(fs::exists(dir / "utdir=build"));
+    EXPECT_FALSE(fs::exists(dir / "build"));
+}
+
+TEST_F(CliTest, aChapterUsesTheConfigOfItsRoot)
+{
+    auto dir = project("sibling");
+    write(dir / "main" / "main.tex", kHello);
+    write(dir / "main" / "maketex.toml", "jobname = \"thesis\"\n");
+    write(dir / "chapters" / "c.tex", "% !TEX root = ../main/main.tex\nText.\n");
+    write(dir / "other.toml", "jobname = \"other\"\n");
+
+    auto r = m_cli->run({ "chapters/c.tex", "--verbose", "--format=json" }, dir);
+    ASSERT_EQ(r.exitCode, 0) << r.err;
+    EXPECT_TRUE(fs::exists(dir / "main" / "thesis.pdf"));
+    // stdout holds the JSON document only.
+    EXPECT_EQ(nlohmann::json::parse(r.out)["pdf"], (dir / "main" / "thesis.pdf").string());
+    EXPECT_TRUE(contains(r.err, "config file " + (dir / "main" / "maketex.toml").string())) << r.err;
+    EXPECT_TRUE(contains(r.err, "jobname = thesis (maketex.toml)")) << r.err;
+
+    r = m_cli->run({ "chapters/c.tex", "--config", "other.toml" }, dir);
+    ASSERT_EQ(r.exitCode, 0) << r.err;
+    EXPECT_TRUE(fs::exists(dir / "main" / "other.pdf"));
 }

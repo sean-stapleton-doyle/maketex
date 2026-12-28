@@ -13,6 +13,10 @@ bool stdinIsTerminal();
 bool stdoutIsTerminal();
 bool stderrIsTerminal();
 
+// Whether the environment asks for plain text: NO_COLOR is set, or
+// TERM=dumb, a terminal that shows escape sequences as text.
+bool colorUnwanted();
+
 // Whether this process may create files in dir. On Windows permissions are
 // ACLs that no mode-bit check sees, so this tries creating a file.
 bool isWritableDirectory(const std::filesystem::path& dir);
