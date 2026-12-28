@@ -284,3 +284,28 @@ TEST_F(DocumentProbeTest, aRootThatNamesItselfIsTheRoot)
     EXPECT_EQ(maketex::resolveRootDocument(chapter), root);
     EXPECT_TRUE(maketex::magicCommentProblems(chapter).empty());
 }
+
+// The options are read as LaTeX reads them, not searched for a piece of text.
+TEST_F(DocumentProbeTest, readsPackageOptionsAsAList)
+{
+    auto programFor = [this](const std::string& load) {
+        auto tex = writeFile("main.tex", "\\documentclass{article}\n" + load + "\n");
+        auto programs = maketex::analyzeRequirements(tex).programs;
+        return programs.empty() ? std::string { } : programs.front().first;
+    };
+    EXPECT_EQ(programFor("\\usepackage[style=numeric, backend = bibtex]{biblatex}"), "bibtex");
+    EXPECT_EQ(programFor("\\usepackage\n  [backend=bibtex8]\n  {biblatex}"), "bibtex");
+    EXPECT_EQ(programFor("\\usepackage[backend={bibtex}]{csquotes, biblatex}"), "bibtex");
+    EXPECT_EQ(programFor("\\usepackage[note={[a], b}, backend=bibtex]{biblatex}"), "bibtex");
+    EXPECT_EQ(programFor("\\usepackage[backend=biber]{biblatex}"), "biber");
+    // Another package's options are not biblatex's.
+    EXPECT_EQ(programFor("\\usepackage[backend=bibtex]{biblatex-helper}\\usepackage{biblatex}"), "biber");
+    EXPECT_EQ(programFor("\\usepackage[record=only]{glossaries-extra}"), "bib2gls");
+    EXPECT_EQ(programFor("\\usepackage[record=off]{glossaries-extra}"), "makeglossaries");
+}
+
+TEST_F(DocumentProbeTest, bracketsInOptionsDoNotHideAPackage)
+{
+    auto tex = writeFile("main.tex", "\\documentclass{article}\n\\usepackage[label={[1]}]{fontspec}\n");
+    EXPECT_EQ(maketex::detectEngine(tex).kind, maketex::EngineKind::LuaLaTeX);
+}

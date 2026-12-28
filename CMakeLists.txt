@@ -213,6 +213,7 @@ add_library(maketex STATIC
     src/parsers/AuxParser.cpp
     src/parsers/BcfParser.cpp
     src/parsers/IndexDeclarations.cpp
+    src/parsers/TexArguments.cpp
     src/parsers/TexSource.cpp
     src/graph/FileNode.cpp
     src/graph/RuleNode.cpp
