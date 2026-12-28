@@ -100,3 +100,17 @@ TEST_F(BuildProcessRunnerTest, outputCapReachesEveryLaunch)
         EXPECT_TRUE(spec.inheritEnvironment) << "the cap alone must not clear the environment";
     }
 }
+
+TEST_F(BuildProcessRunnerTest, droppedOutputIsReported)
+{
+    BuildOptions options;
+    options.texFile = writeFile("main.tex", "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n");
+    options.engine = EngineKind::PdfLaTeX;
+    options.maxProcessOutputBytes = 1024;
+    for (bool truncated : { false, true }) {
+        options.processRunner = [&](const ProcessLaunchSpec&) {
+            return ProcessResult { .exitCode = 1, .outputTruncated = truncated };
+        };
+        EXPECT_EQ(maketex::runBuild(options).outputTruncated, truncated);
+    }
+}

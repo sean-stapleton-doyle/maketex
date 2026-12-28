@@ -25,6 +25,7 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <iterator>
 #include <memory>
@@ -421,17 +422,24 @@ BuildResult runBuild(const BuildOptions& options)
 
     // Every launch site builds its own spec; applying the policy here keeps
     // them all covered, the runner a caller supplied included.
+    std::atomic<bool> truncated { false }; // tools run on parallel threads
     auto policed = options;
     policed.processRunner = [inner = options.processRunner,
                                 inherit = options.inheritEnvironment,
-                                maxOutput = options.maxProcessOutputBytes](const ProcessLaunchSpec& spec) {
+                                maxOutput = options.maxProcessOutputBytes,
+                                &truncated](const ProcessLaunchSpec& spec) {
         auto applied = spec;
         applied.inheritEnvironment = applied.inheritEnvironment && inherit;
         if (maxOutput)
             applied.limits.maxOutputBytes = maxOutput;
-        return inner ? inner(applied) : runSystemProcess(applied);
+        auto result = inner ? inner(applied) : runSystemProcess(applied);
+        if (result.outputTruncated)
+            truncated = true;
+        return result;
     };
-    return build::runBuild(policed, attempts);
+    auto result = build::runBuild(policed, attempts);
+    result.outputTruncated = truncated;
+    return result;
 }
 
 } // namespace maketex
