@@ -65,9 +65,15 @@ std::vector<ToolInput> HashTriggeredTool::inputs(const ToolContext& ctx) const
 std::vector<fs::path> HashTriggeredTool::outputs(const ToolContext& ctx) const
 {
     std::vector<fs::path> outputs;
+    outputs.reserve(m_recipe.outputExtensions.size());
     for (const auto& ext : m_recipe.outputExtensions)
         outputs.push_back(ctx.inv().jobFile(ext));
     return outputs;
+}
+
+fs::path HashTriggeredTool::transcript(const ToolContext& ctx) const
+{
+    return m_recipe.transcriptExtension.empty() ? fs::path { } : ctx.inv().jobFile(m_recipe.transcriptExtension);
 }
 
 } // namespace maketex

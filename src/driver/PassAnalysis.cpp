@@ -1,5 +1,7 @@
 #include "maketex/driver/PassAnalysis.h"
 
+#include "maketex/Process.h"
+
 #include <algorithm>
 #include <format>
 
@@ -20,7 +22,8 @@ std::string formatRunFailure(std::string_view what,
     int exitCode,
     bool notFound,
     bool timedOut,
-    bool cancelled)
+    bool cancelled,
+    std::optional<int> termSignal)
 {
     if (notFound)
         return std::string(program) + " is not installed (not found on PATH)";
@@ -28,7 +31,7 @@ std::string formatRunFailure(std::string_view what,
         return "cancelled";
     if (timedOut)
         return std::string(what) + " timed out";
-    return std::string(what) + " exited with code " + std::to_string(exitCode);
+    return std::string(what) + " " + describeExit(exitCode, termSignal);
 }
 
 std::optional<std::filesystem::path> firstChangedReadBack(

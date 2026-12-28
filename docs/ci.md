@@ -56,16 +56,25 @@ Prints one JSON object on stdout (notices go to stderr):
       "file": "chapters/ch1.tex",
       "path": "/work/paper/chapters/ch1.tex",
       "line": 12,
-      "message": "Undefined control sequence",
+      "message": "Undefined control sequence \\foobar",
       "category": "undefined-macro",
       "context": "…",
-      "hint": null
+      "hint": "check the spelling, or load the package that defines it"
     }
   ]
 }
 ```
 
-Match on the stable `category` field (`undefined-citation`, `undefined-reference`, `duplicate-label`, `undefined-macro`, `missing-file`, `missing-tool`, `missing-font`, `missing-glyph`, `shell-escape-required`, `package`, `class`, `font`, `pdftex`, `overfull-hbox`, `overfull-vbox`, `underfull-hbox`, `underfull-vbox`, `timeout`, `cancelled`, `no-output`, `publish`, `install`, `environment`). `maketex` warns if `fail-on` or `ignore` in `maketex.toml` names a category that is not in this list.
+Match on the stable `category` field, not on `message`:
+
+- **References and labels**: `undefined-citation`, `undefined-reference`, `duplicate-label`.
+- **Errors in the source**: `undefined-macro`, `undefined-environment`, `mismatched-environment`, `runaway-argument` (usually a `{` that is never closed), `extra-brace`, `math-mode`, `misplaced-alignment`, `option-clash`, `missing-begin-document`, `missing-end-document`, `lua`.
+- **Files and fonts**: `missing-file`, `missing-font`, `missing-glyph`, `unreadable-file`, `unsupported-graphics`, `unsupported-character`, `invalid-utf8`.
+- **Other messages from LaTeX**: `package`, `class`, `font`, `pdftex`, `shell-escape-required`, `overfull-hbox`, `overfull-vbox`, `underfull-hbox`, `underfull-vbox`.
+- **Tools**: `missing-tool`, `index-entry` (makeindex left out or questioned an entry), `missing-output` (a `[[tool]]` wrote none of its declared `outputs`), `version-mismatch` (biber and biblatex do not fit together).
+- **The build**: `not-converged`, `crash`, `timeout`, `cancelled`, `no-output`, `publish`, `install`, `environment`.
+
+Other messages have an empty category. `maketex` warns if `fail-on` or `ignore` in `maketex.toml` names a category that is not in this list.
 
 A run that finds everything up to date repeats the warnings of the build that made the PDF, in every format, so `--warnings-as-errors` and `fail-on` give the same answer each time.
 

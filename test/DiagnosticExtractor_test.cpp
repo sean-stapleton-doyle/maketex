@@ -29,7 +29,7 @@ TEST(DiagnosticExtractor, extractsErrorWithLineNumber)
 
     ASSERT_EQ(diags.size(), 1u);
     EXPECT_EQ(diags[0].severity, Diagnostic::Severity::Error);
-    EXPECT_EQ(diags[0].message, "Undefined control sequence");
+    EXPECT_EQ(diags[0].message, "Undefined control sequence \\badmacro");
     EXPECT_EQ(diags[0].line, 42);
     EXPECT_EQ(diags[0].file, "main.tex");
 }
@@ -47,7 +47,7 @@ TEST(DiagnosticExtractor, errorInsideLookAheadWindowIsNotSwallowed)
         1));
 
     ASSERT_EQ(diags.size(), 2u);
-    EXPECT_EQ(diags[0].message, "Undefined control sequence");
+    EXPECT_EQ(diags[0].message, "Undefined control sequence \\foo");
     EXPECT_EQ(diags[0].line, 10);
     EXPECT_EQ(diags[1].message, "Missing $ inserted");
     EXPECT_EQ(diags[1].line, 12);
@@ -143,7 +143,7 @@ TEST(DiagnosticExtractor, fileLineErrorMarkerIsParsed)
     EXPECT_EQ(diags[0].severity, Diagnostic::Severity::Error);
     EXPECT_EQ(diags[0].file, "chapter.tex");
     EXPECT_EQ(diags[0].line, 12);
-    EXPECT_EQ(diags[0].message, "Undefined control sequence");
+    EXPECT_EQ(diags[0].message, "Undefined control sequence \\badmacro");
     EXPECT_EQ(diags[0].category, "undefined-macro");
 }
 

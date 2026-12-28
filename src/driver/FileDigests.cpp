@@ -1,5 +1,7 @@
 #include "maketex/driver/FileDigests.h"
 
+#include <utility>
+
 namespace maketex::driver {
 
 namespace fs = std::filesystem;
@@ -11,24 +13,32 @@ FileDigests::FileDigests(BuildGraph& graph, FileStateTracker& tracker, IFileHash
 {
 }
 
+std::string describe(const FileError& error, const fs::path& dir)
+{
+    auto shown = error.path;
+    if (auto relative = shown.lexically_relative(dir); !relative.empty() && *relative.begin() != "..")
+        shown = std::move(relative);
+    return "cannot read " + shown.generic_string() + ": " + error.code.message();
+}
+
 std::string FileDigests::canonicalKey(const fs::path& path)
 {
     return fs::weakly_canonical(path).string();
 }
 
-std::expected<std::optional<Hash>, std::error_code> FileDigests::currentHash(
+std::expected<std::optional<Hash>, FileError> FileDigests::currentHash(
     const fs::path& path)
 {
     auto& node = m_graph.getOrAddFile(path, FileRole::Source);
     auto state = node.refresh(m_tracker);
     if (!state)
-        return std::unexpected(state.error());
+        return std::unexpected(FileError { path, state.error() });
     if (!state->exists)
         return std::optional<Hash> { };
     return std::optional<Hash> { state->hash };
 }
 
-std::expected<Digests, std::error_code> FileDigests::digestInputs(
+std::expected<Digests, FileError> FileDigests::digestInputs(
     std::span<const ToolInput> inputs)
 {
     Digests digests;
@@ -46,7 +56,7 @@ std::expected<Digests, std::error_code> FileDigests::digestInputs(
     return digests;
 }
 
-std::expected<Digests, std::error_code> FileDigests::takeSnapshot()
+std::expected<Digests, FileError> FileDigests::takeSnapshot()
 {
     Digests snap;
     for (auto* f : m_graph.files()) {
@@ -54,7 +64,7 @@ std::expected<Digests, std::error_code> FileDigests::takeSnapshot()
             continue;
         auto state = f->refresh(m_tracker);
         if (!state)
-            return std::unexpected(state.error());
+            return std::unexpected(FileError { f->path(), state.error() });
         if (state->exists)
             snap[f->path().string()] = state->hash;
     }

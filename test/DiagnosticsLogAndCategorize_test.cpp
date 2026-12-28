@@ -1,9 +1,14 @@
+#include "maketex/diagnostics/Categories.h"
 #include "maketex/diagnostics/Categorize.h"
 #include "maketex/diagnostics/LogLines.h"
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <optional>
+#include <regex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,11 +99,37 @@ TEST(DiagnosticsCategorize, categorizeErrorTable)
         { "Enable shell escape to run external tool", "shell-escape-required" },
         { "\\write18 is disabled", "shell-escape-required" },
         { "Package tikz Error: bad coordinate", "package" },
-        { "Missing $ inserted", "" },
+        { "Missing $ inserted", "math-mode" },
+        { "Misplaced alignment tab character &", "misplaced-alignment" },
+        { "Extra alignment tab has been changed to \\cr", "misplaced-alignment" },
+        { "Option clash for package color", "option-clash" },
+        { "Environment align undefined", "undefined-environment" },
+        { "Missing \\begin{document}", "missing-begin-document" },
+        { "Unknown graphics extension: .svg", "unsupported-graphics" },
+        { "\\begin{itemize} on input line 14 ended by \\end{document}", "mismatched-environment" },
+        { "File ended while scanning use of \\textbf", "runaway-argument" },
+        { "Paragraph ended before \\textbf was complete", "runaway-argument" },
+        { "Too many }'s", "extra-brace" },
+        { "Extra }, or forgotten $", "extra-brace" },
+        { "Invalid UTF-8 byte sequence", "invalid-utf8" },
+        { "String contains an invalid utf-8 sequence", "invalid-utf8" },
+        { "Fatal Package fontspec Error: The fontspec package requires either XeTeX or LuaTeX", "package" },
+        { "Class foo Error: bad option", "class" },
+        { "Double superscript", "" },
     };
 
     for (const auto& c : cases)
         EXPECT_EQ(categorizeError(c.msg), c.expected) << "msg=[" << c.msg << "]";
+}
+
+TEST(DiagnosticsCategorize, commonErrorsCarryAHint)
+{
+    for (std::string_view msg : { "Undefined control sequence \\foo", "Missing $ inserted",
+             "Misplaced alignment tab character &", "Option clash for package color",
+             "Environment align undefined", "Missing \\begin{document}",
+             "Unknown graphics extension: .svg", "Too many }'s" })
+        EXPECT_FALSE(classifyError(msg).hint.empty()) << msg;
+    EXPECT_TRUE(classifyError("Something else").hint.empty());
 }
 
 TEST(DiagnosticsCategorize, categorizeWarningTable)
@@ -148,4 +179,28 @@ TEST(DiagnosticsCategorize, cleanErrorMessageAndInputLineHelpers)
     std::string s4;
     stripInputLineSuffix(s4);
     EXPECT_EQ(s4, "");
+}
+
+// `fail-on` and `ignore` warn about a category missing from the list, and
+// users look the names up in the docs: the two must agree.
+TEST(Categories, theKnownListMatchesTheDocumentedOne)
+{
+    std::ifstream file(std::filesystem::path(MAKETEX_DOCS_DIR) / "ci.md");
+    ASSERT_TRUE(file.is_open());
+    static const std::regex kAside(R"(\([^)]*\))");
+    static const std::regex kName(R"(`([a-z0-9-]+)`)");
+    std::set<std::string> documented;
+    bool inList = false;
+    for (std::string line; std::getline(file, line);) {
+        inList = inList || line.starts_with("Match on the stable `category` field");
+        if (line.starts_with("Other messages have an empty category"))
+            break;
+        if (!inList || !line.starts_with("- "))
+            continue;
+        line = std::regex_replace(line, kAside, "");
+        for (std::sregex_iterator it(line.begin(), line.end(), kName), end; it != end; ++it)
+            documented.insert((*it)[1]);
+    }
+    const auto& known = maketex::diagnostics::kKnownCategories;
+    EXPECT_EQ(documented, std::set<std::string>(known.begin(), known.end()));
 }

@@ -322,6 +322,8 @@ ProcessResult Process::wait(const WaitLimits& limits)
 
     collect();
     result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (WIFSIGNALED(status))
+        result.termSignal = WTERMSIG(status);
     return result;
 }
 

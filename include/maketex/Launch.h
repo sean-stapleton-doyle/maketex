@@ -43,6 +43,7 @@ RunResult<Inv> launchProcess(const ProcessRunner& runner,
         };
         auto pr = runner ? runner(spec) : runSystemProcess(spec);
         result.exitCode = pr.exitCode;
+        result.termSignal = pr.termSignal;
         result.stdoutOutput = std::move(pr.stdoutOutput);
         result.stderrOutput = std::move(pr.stderrOutput);
         result.timedOut = pr.timedOut;

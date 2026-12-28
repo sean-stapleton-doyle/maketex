@@ -31,12 +31,13 @@ std::string formatRunFailure(std::string_view what,
     int exitCode,
     bool notFound,
     bool timedOut,
-    bool cancelled);
+    bool cancelled,
+    std::optional<int> termSignal = std::nullopt);
 
 template <typename Inv>
 std::string failureMessage(std::string_view what, const RunResult<Inv>& r)
 {
-    return formatRunFailure(what, r.program, r.exitCode, r.notFound, r.timedOut, r.cancelled);
+    return formatRunFailure(what, r.program, r.exitCode, r.notFound, r.timedOut, r.cancelled, r.termSignal);
 }
 
 // The first engine read-back file (role Generated) that existed before the pass

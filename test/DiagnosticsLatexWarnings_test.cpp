@@ -181,3 +181,30 @@ TEST(DiagnosticsLatexWarnings, auxReattributionBoxSkippingAndSourceEchoWithFakeR
     EXPECT_EQ(diags[2].file, "main.tex");
     EXPECT_EQ(diags[2].sourcePath, fs::path("/project/main.tex"));
 }
+
+TEST(DiagnosticsLatexWarnings, missingGlyphsAreReportedOncePerCharacterAndFont)
+{
+    // LuaTeX and XeTeX, from a line that uses the first character twice.
+    FakeSourceResolver resolver;
+    resolver.addFile("/project/main.tex");
+    const std::string ni = "\xe4\xbd\xa0 (U+4F60)";
+    const std::string hao = "\xe5\xa5\xbd (U+597D)";
+    auto line = [](const std::string& glyph, const std::string& font) {
+        return "Missing character: There is no " + glyph + " in font " + font + "!\n";
+    };
+    auto diags = extractLatexWarnings("(./main.tex\n"
+            + line(ni, "[lmroman10-regular]:+tlig;") + line(ni, "[lmroman10-regular]:+tlig;")
+            + line(hao, "[lmroman10-regular]:mapping=tex-text;") + line(ni, "cmr10")
+            + line(ni, "name:Noto Serif:mode=node;+tlig;") + line("; (U+003B)", "nullfont"),
+        "/project/main.tex", resolver);
+    ASSERT_EQ(diags.size(), 5u);
+    EXPECT_EQ(diags[0].message, "font lmroman10-regular has no " + ni);
+    EXPECT_FALSE(diags[0].hint.empty());
+    EXPECT_EQ(diags[1].message, "font lmroman10-regular has no " + hao);
+    EXPECT_EQ(diags[2].message, "font cmr10 has no " + ni);
+    EXPECT_EQ(diags[3].message, "font Noto Serif has no " + ni);
+    EXPECT_EQ(diags[4].message, "Missing character: There is no ; (U+003B) in font nullfont!");
+    EXPECT_TRUE(diags[4].hint.contains("tikzpicture"));
+    for (const auto& d : diags)
+        EXPECT_EQ(d.category, "missing-glyph");
+}

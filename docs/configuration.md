@@ -76,7 +76,7 @@ ignore = ["overfull-hbox", "underfull-hbox"]
 name = "asymptote"
 command = ["asy", "$job-*.asy"]
 triggers = [".asy"]
-outputs = [".pdf"]
+outputs = [".pdf"]     # the build warns if the tool writes none of them
 working-dir = "output"  # "output" (default) or "source"
 
 [watch]

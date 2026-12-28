@@ -21,8 +21,8 @@
 %   - type:    error
 %   - message: File ended while scanning use of \textbf
 %
-% Note: TeX does not report the original line number of the unclosed brace
-% in batchmode — it reports end-of-file. This is a known limitation.
+% Note: TeX reports end-of-file, not the line of the unclosed brace.
+% maketex finds that line from the text of the "Runaway argument?" above.
 
 \documentclass{article}
 

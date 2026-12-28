@@ -14,6 +14,9 @@ namespace maketex {
 
 struct ProcessResult {
     int exitCode = -1; // -1 when the process was killed or died by signal
+    // The signal that ended it, when that was not maketex's doing (POSIX;
+    // Windows reports a crash through exitCode).
+    std::optional<int> termSignal;
     std::string stdoutOutput;
     std::string stderrOutput;
     bool timedOut = false; // killed because the timeout expired
@@ -36,6 +39,14 @@ struct WaitLimits {
     // on a full pipe. Unset keeps everything.
     std::optional<std::size_t> maxOutputBytes;
 };
+
+// How a process that ran to its end ended, to follow its name in a message:
+// "exited with code 1", or for one that crashed or was killed "crashed
+// (segmentation fault)". Knows the Windows crash codes on every platform.
+std::string describeExit(int exitCode, std::optional<int> termSignal);
+
+// Whether it ended by a crash or a signal rather than by exiting.
+bool endedAbnormally(int exitCode, std::optional<int> termSignal);
 
 // Launches a subprocess and captures its stdout and stderr. Its stdin is
 // /dev/null — TeX must never wait on the user's terminal (which watch

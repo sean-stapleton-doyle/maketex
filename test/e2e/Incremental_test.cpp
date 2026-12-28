@@ -87,6 +87,26 @@ TEST_F(IncrementalCliTest, newIndexEntryRerunsMakeindex)
     EXPECT_TRUE(contains(content, "beta")) << content;
 }
 
+TEST_F(IncrementalCliTest, rejectedIndexEntriesAreReportedUntilTheyAreFixed)
+{
+    if (!maketex::integration::hasProgram("makeindex"))
+        GTEST_SKIP() << "not installed: makeindex";
+    auto dir = project("badindex");
+    auto doc = [](const std::string& entry) {
+        return "\\documentclass{article}\n\\usepackage{makeidx}\n\\makeindex\n\\begin{document}\n"
+               "Alpha\\index{alpha}\\index{"
+            + entry + "}.\n\\printindex\n\\end{document}\n";
+    };
+    write(dir / "main.tex", doc("a!b!c!d"));
+    for (int run = 0; run < 2; ++run) { // the second is up to date
+        auto r = m_cli->run({ }, dir);
+        EXPECT_EQ(r.exitCode, 0) << r.err;
+        EXPECT_TRUE(contains(r.err, "a!b!c!d")) << run << r.err;
+    }
+    write(dir / "main.tex", doc("a!b!c"));
+    EXPECT_FALSE(contains(m_cli->run({ }, dir).err, "index entry"));
+}
+
 TEST_F(IncrementalCliTest, deletedPdfIsRepublishedWithoutRebuilding)
 {
     auto dir = project("republish");

@@ -150,7 +150,12 @@ TEST_F(GlossariesAndNomenclTest, nomenclRecipeMatchesStandardInvocation)
     };
     EXPECT_EQ(tool->buildArgs(inv),
         (std::vector<std::string> {
-            "makeindex", "thesis.nlo", "-s", "nomencl.ist", "-o", "thesis.nls" }));
+            "makeindex", "thesis.nlo", "-s", "nomencl.ist", "-o", "thesis.nls",
+            "-t", "thesis.nlg" }));
+    // Its transcript is not the index's, which may run at the same time.
+    ToolContext ctx(
+        m_inv, [] { return LogRecord { }; }, [] { return AuxRecord { }; }, [] { return FlsRecord { }; });
+    EXPECT_EQ(tool->transcript(ctx), m_inv.jobFile(".nlg"));
 }
 
 TEST(ToolDiagnostics, extractsBib2glsAndCustomToolMessages)

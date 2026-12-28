@@ -65,6 +65,12 @@ MakeindexTool::MakeindexTool(Index index)
 {
 }
 
+bool MakeindexTool::renamesOutput() const
+{
+    return !m_index.input.empty()
+        && fs::path(m_index.input).replace_extension(".ind") != fs::path(m_index.output);
+}
+
 std::vector<std::string> MakeindexTool::buildArgs(const ToolInvocation& inv) const
 {
     std::vector<std::string> args { "makeindex" };
@@ -77,7 +83,7 @@ std::vector<std::string> MakeindexTool::buildArgs(const ToolInvocation& inv) con
     }
     // Named in full: the index package gives every index of a document the
     // same stem, so their default outputs and transcripts would collide.
-    if (fs::path(m_index.input).replace_extension(".ind") != fs::path(m_index.output))
+    if (renamesOutput())
         args.insert(args.end(), { "-o", m_index.output, "-t", m_index.output + ".ilg" });
     args.push_back(m_index.input);
     return args;
@@ -154,6 +160,16 @@ std::vector<fs::path> MakeindexTool::outputs(const ToolContext& ctx) const
 {
     const auto& inv = ctx.inv();
     return { m_index.output.empty() ? inv.jobFile(".ind") : inv.outputDir / m_index.output };
+}
+
+fs::path MakeindexTool::transcript(const ToolContext& ctx) const
+{
+    const auto& inv = ctx.inv();
+    if (m_index.input.empty())
+        return inv.jobFile(".ilg");
+    if (renamesOutput())
+        return inv.outputDir / (m_index.output + ".ilg");
+    return (inv.outputDir / m_index.input).replace_extension(".ilg");
 }
 
 } // namespace maketex

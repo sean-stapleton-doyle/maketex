@@ -15,6 +15,15 @@
 
 namespace maketex::driver {
 
+// A file maketex could not read, and why.
+struct FileError {
+    std::filesystem::path path;
+    std::error_code code;
+};
+
+// "cannot read refs.bib: Permission denied", with the path as seen from dir.
+std::string describe(const FileError& error, const std::filesystem::path& dir);
+
 // Graph-backed file digest queries shared by BuildDriver and ToolPass.
 // Non-owning: graph, tracker, and hasher must outlive this helper.
 class FileDigests {
@@ -25,16 +34,16 @@ public:
     static std::string canonicalKey(const std::filesystem::path& path);
 
     // Current hash of path via graph + tracker, or nullopt when absent.
-    std::expected<std::optional<Hash>, std::error_code> currentHash(
+    std::expected<std::optional<Hash>, FileError> currentHash(
         const std::filesystem::path& path);
 
     // Digest of each tool input: file contents via the tracker, derived inputs
     // via the hasher. Missing files are omitted.
-    std::expected<Digests, std::error_code> digestInputs(std::span<const ToolInput> inputs);
+    std::expected<Digests, FileError> digestInputs(std::span<const ToolInput> inputs);
 
     // Hashes every engine-written file except final products (PDF, log, ...) —
     // the files a following pass may read back.
-    std::expected<Digests, std::error_code> takeSnapshot();
+    std::expected<Digests, FileError> takeSnapshot();
 
 private:
     BuildGraph& m_graph;

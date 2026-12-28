@@ -1,6 +1,7 @@
 #include "maketex/DiagnosticExtractor.h"
 
 #include "maketex/InvokerKind.h"
+#include "maketex/Process.h"
 #include "maketex/diagnostics/LatexErrors.h"
 #include "maketex/diagnostics/LatexWarnings.h"
 #include "maketex/diagnostics/SourceResolver.h"
@@ -58,20 +59,34 @@ namespace {
     // why a run failed.
     bool isBoilerplate(std::string_view line)
     {
-        constexpr std::array<std::string_view, 11> kPrefixes = { "This is ", "restricted \\write18",
+        constexpr std::array<std::string_view, 12> kPrefixes = { "This is ", "restricted \\write18",
             "\\write18 enabled", "entering extended mode", "Transcript written on",
             "No pages of output", "Output written on", "Emergency stop", "(see the transcript file",
-            "LaTeX Warning: ", "Package natbib Warning: " };
+            "LaTeX Warning: ", "Package natbib Warning: ",
+            "avail lists:" }; // LuaTeX's memory report
         while (!line.empty() && (line.front() == ' ' || line.front() == '*'))
             line.remove_prefix(1);
-        return line.empty() || line.front() == '(' || line.front() == ')'
+        // "!  ==> Fatal error", and with a file and line in front of it.
+        if (line.contains(" ==> Fatal error occurred") || line.contains("words of node memory still in use")
+            || line.contains(" hlist, "))
+            return true;
+        return line.empty() || line.front() == '(' || line.front() == ')' || line.front() == '<'
             || std::ranges::any_of(kPrefixes, [&](auto p) { return line.starts_with(p); });
     }
 
-    std::string exitedSilently(const std::string& program, int exitCode, std::string_view fallbackName)
+    // How a run ended that did not say what was wrong.
+    template <typename Inv>
+    std::string endedSilently(const RunResult<Inv>& result, std::string_view fallbackName)
     {
-        return std::format("{} exited with code {} without reporting an error",
-            program.empty() ? fallbackName : std::string_view { program }, exitCode);
+        return std::format("{} {}{}", result.program.empty() ? fallbackName : std::string_view { result.program },
+            describeExit(result.exitCode, result.termSignal),
+            endedAbnormally(result.exitCode, result.termSignal) ? "" : " without reporting an error");
+    }
+
+    template <typename Inv>
+    bool crashed(const RunResult<Inv>& result)
+    {
+        return endedAbnormally(result.exitCode, result.termSignal);
     }
 
     // An engine failure no parser recognised: the last line that is not
@@ -86,9 +101,12 @@ namespace {
         auto lines = splitLines(result.stdoutOutput);
         auto last = std::ranges::find_if(lines.rbegin(), lines.rend(),
             [](const std::string& line) { return !isBoilerplate(line); });
-        d.message = last != lines.rend()
-            ? std::string(trimmed(*last))
-            : exitedSilently(result.program, result.exitCode, "the TeX engine");
+        // A crash cuts the output anywhere: its last line explains nothing.
+        const bool crash = crashed(result);
+        d.message = !crash && last != lines.rend() ? std::string(trimmed(*last))
+                                                   : endedSilently(result, "the TeX engine");
+        if (crash)
+            d.category = "crash";
         auto log = result.invocation.jobFile(".log");
         if (auto texDir = result.invocation.texFile.parent_path(); !texDir.empty() && log.is_absolute())
             log = log.lexically_relative(texDir);
@@ -100,7 +118,8 @@ namespace {
     {
         return Diagnostic {
             .severity = Diagnostic::Severity::Error,
-            .message = exitedSilently(result.program, result.exitCode, toolName(result.kind)),
+            .message = endedSilently(result, toolName(result.kind)),
+            .category = crashed(result) ? "crash" : "",
             .rawContext = output,
         };
     }
@@ -192,8 +211,8 @@ std::vector<Diagnostic> extract(
         break;
     }
 
-    if (!result.success() && diags.empty())
-        diags.push_back(engineFallback(result));
+    if (!result.success() && (diags.empty() || crashed(result)))
+        diags.insert(diags.begin(), engineFallback(result));
 
     return diags;
 }

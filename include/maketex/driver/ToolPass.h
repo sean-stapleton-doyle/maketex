@@ -19,7 +19,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -36,7 +35,7 @@ struct ToolPassOutcome {
     std::vector<std::string> changes;
     std::optional<RunResult<ToolInvocation>> failure;
     std::string failedToolName;
-    std::optional<std::error_code> snapshotError;
+    std::optional<FileError> snapshotError;
     // Warnings (e.g. bibtex's "I didn't find a database entry") from the
     // latest successful run of every tool that applies, now or earlier.
     std::vector<Diagnostic> diagnostics;
@@ -78,6 +77,7 @@ private:
         std::vector<std::filesystem::path> outputs;
         std::vector<std::optional<Hash>> before;
         std::unordered_set<std::string> outputKeys;
+        std::filesystem::path transcript; // see ITool::transcript
         std::vector<std::string> args;
         ToolInvocation inv;
     };
@@ -85,23 +85,25 @@ private:
     // Runs the stale tools, stopping at the first wave that fails.
     ToolPassOutcome runStale(std::span<ITool* const> tools, const ToolContext& ctx);
 
-    std::expected<bool, std::error_code> isStale(const ITool& tool, const Digests& inputs);
-    std::expected<std::vector<PendingTool>, std::error_code> planStale(
+    std::expected<bool, FileError> isStale(const ITool& tool, const Digests& inputs);
+    std::expected<std::vector<PendingTool>, FileError> planStale(
         std::span<ITool* const> tools, const ToolContext& ctx);
-    std::expected<void, std::error_code> refreshWaveInputs(
+    std::expected<void, FileError> refreshWaveInputs(
         std::span<PendingTool> pending, std::span<const std::size_t> wave);
     std::vector<RunResult<ToolInvocation>> executeWave(
         std::span<const PendingTool> pending,
         std::span<const std::size_t> wave,
         const std::vector<std::pair<std::string, std::string>>& toolEnv);
-    std::expected<void, std::error_code> recordWaveOutcomes(
+    std::expected<void, FileError> recordWaveOutcomes(
         std::span<PendingTool> pending,
         std::span<const std::size_t> wave,
         std::vector<RunResult<ToolInvocation>>& results,
+        const ReadGuard& guard,
         ToolPassOutcome& outcome);
-    std::expected<void, std::error_code> recordSuccess(
+    std::expected<void, FileError> recordSuccess(
         PendingTool& item,
         const RunResult<ToolInvocation>& toolResult,
+        const ReadGuard& guard,
         ToolPassOutcome& outcome);
     void recordFailure(
         const PendingTool& item,

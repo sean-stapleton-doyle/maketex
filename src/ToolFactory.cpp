@@ -47,9 +47,12 @@ std::unique_ptr<ITool> createTool(ToolKind kind)
         return std::make_unique<HashTriggeredTool>(HashTriggeredTool::Recipe {
             .name = "nomencl",
             .kind = InvokerKind::Makeindex,
-            .argv = { "makeindex", "$job.nlo", "-s", "nomencl.ist", "-o", "$job.nls" },
+            .argv = { "makeindex", "$job.nlo", "-s", "nomencl.ist", "-o", "$job.nls",
+                // Not the default, $job.ilg: that is the index's.
+                "-t", "$job.nlg" },
             .triggerExtensions = { ".nlo" },
             .outputExtensions = { ".nls" },
+            .transcriptExtension = ".nlg",
         });
     case ToolKind::Pythontex:
         // pythontex writes into pythontex-files-<job>/ in its cwd (outputDir);

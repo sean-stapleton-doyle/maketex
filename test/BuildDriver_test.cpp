@@ -265,6 +265,35 @@ TEST_F(BuildDriverTest, maxPassesExceededReturnsFailure)
     EXPECT_FALSE(res.lastError.empty());
 }
 
+TEST_F(BuildDriverTest, nonConvergenceNamesWhatChangedAndKeepsTheLastWarnings)
+{
+    std::vector<FakeCall> calls;
+    for (const std::string warning : { "early", "late" })
+        calls.push_back(FakeCall {
+            .stdoutOutput = "LaTeX Warning: Reference `" + warning + "' on page 1 undefined on input line 4.\n",
+            .writes = {
+                { m_dir / "main.fls", "PWD " + m_dir.string() + "\n" },
+                { m_dir / "main.log", "Rerun to get cross-references right\n" },
+            },
+        });
+    FakeEngine engine(std::move(calls));
+    int scheduled = 0;
+    auto res = BuildDriver(engine, m_db, m_hasher, makeInv(),
+        { .maxPasses = 2,
+            .observer = [&](const maketex::BuildEvent& e) {
+                scheduled += e.kind == maketex::BuildEvent::Kind::RerunScheduled ? 1 : 0;
+            } }).run();
+
+    EXPECT_EQ(res.lastError, "did not converge after 2 passes: LaTeX asked for a rerun");
+    ASSERT_EQ(res.diagnostics.size(), 2u);
+    EXPECT_EQ(res.diagnostics[0].category, "not-converged");
+    EXPECT_TRUE(res.diagnostics[0].hint.contains("--max-passes"));
+    EXPECT_TRUE(res.diagnostics[1].message.contains("late")) << res.diagnostics[1].message;
+    // No pass 3 is announced: it never runs.
+    EXPECT_EQ(res.rerunReasons.size(), 1u);
+    EXPECT_EQ(scheduled, 1);
+}
+
 TEST_F(BuildDriverTest, changedGeneratedFileTrigersRerun)
 {
     const fs::path auxFile = m_dir / "main.aux";

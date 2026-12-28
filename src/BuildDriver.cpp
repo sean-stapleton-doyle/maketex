@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <ctime>
+#include <format>
 #include <iterator>
 #include <unordered_set>
 #include <utility>
@@ -314,10 +315,37 @@ void BuildDriver::persistFileStates()
 
 // ── BuildDriver::run steps ────────────────────────────────────────────────────
 
-void BuildDriver::recordToolFailure(DriverResult& result, driver::ToolPassOutcome& outcome)
+void BuildDriver::recordUnreadable(DriverResult& result, const driver::FileError& error) const
+{
+    result.lastError = driver::describe(error, m_inv.texFile.parent_path());
+    result.diagnostics = { Diagnostic {
+        .severity = Diagnostic::Severity::Error,
+        .message = result.lastError,
+        .category = "unreadable-file",
+        .hint = "the build depends on this file: check its permissions",
+    } };
+}
+
+void BuildDriver::recordNotConverged(ConvergenceState& state) const
+{
+    auto& result = state.result;
+    result.lastError = std::format("did not converge after {} {}: {}",
+        m_maxPasses, m_maxPasses == 1 ? "pass" : "passes", state.pending);
+    result.diagnostics = { Diagnostic {
+        .severity = Diagnostic::Severity::Error,
+        .message = std::format("another pass was still needed after pass {}: {}", m_maxPasses, state.pending),
+        .category = "not-converged",
+        .hint = "allow more passes with --max-passes; if that does not help, something in the "
+                "document writes different content in every pass",
+    } };
+    std::ranges::move(state.engineDiagnostics, std::back_inserter(result.diagnostics));
+    std::ranges::move(state.toolWarnings, std::back_inserter(result.diagnostics));
+}
+
+void BuildDriver::recordToolFailure(DriverResult& result, driver::ToolPassOutcome& outcome) const
 {
     if (outcome.snapshotError) {
-        result.lastError = "snapshot failed: " + outcome.snapshotError->message();
+        recordUnreadable(result, *outcome.snapshotError);
         return;
     }
     if (!outcome.failure) {
@@ -365,14 +393,14 @@ void BuildDriver::ensurePreamble()
         m_inv.preamble = m_preambleProvider();
 }
 
-std::expected<void, std::string> BuildDriver::refreshEngineInputs(
+std::expected<void, driver::FileError> BuildDriver::refreshEngineInputs(
     RuleNode& latexRule, FileStateTracker& tracker)
 {
     if (auto fls = m_inv.jobFile(".fls"); fs::exists(fls))
         updateGraphFromFls(fls);
     for (auto* node : latexRule.inputs()) {
         if (auto r = node->refresh(tracker); !r)
-            return std::unexpected("snapshot failed: " + r.error().message());
+            return std::unexpected(driver::FileError { node->path(), r.error() });
     }
     return { };
 }
@@ -460,7 +488,7 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
 {
     auto before = digests.takeSnapshot();
     if (!before) {
-        state.result.lastError = "snapshot failed: " + before.error().message();
+        recordUnreadable(state.result, before.error());
         return PassStep::Done;
     }
 
@@ -488,14 +516,14 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
     }
 
     if (auto r = refreshEngineInputs(latexRule, tracker); !r) {
-        state.result.lastError = std::move(r.error());
+        recordUnreadable(state.result, r.error());
         return PassStep::Done;
     }
     if (!edited)
         edited = newSourceSavedSince(passStart, sourcesBefore);
     auto after = digests.takeSnapshot();
     if (!after) {
-        state.result.lastError = "snapshot failed: " + after.error().message();
+        recordUnreadable(state.result, after.error());
         return PassStep::Done;
     }
 
@@ -521,6 +549,11 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
         .xdvSplit = m_xelatexXdvSplit,
     });
     if (!reasons.empty()) {
+        if (pass + 1 == m_maxPasses) { // there is no next pass to announce
+            state.pending = driver::joinRerunReasons(reasons);
+            state.engineDiagnostics = diagnostics::extract(engineResult, m_sourceResolver);
+            return PassStep::Rerun;
+        }
         state.result.rerunReasons.push_back(driver::formatRerunReason(pass + 2, reasons));
         notify({ .kind = BuildEvent::Kind::RerunScheduled,
             .pass = pass + 2,
@@ -557,7 +590,7 @@ DriverResult BuildDriver::run()
     // A non-converged PDF must not count as current: the next invocation has
     // to rebuild rather than report "up to date".
     latexRule.markRan(m_db, false, command);
-    state.result.lastError = "did not converge after " + std::to_string(m_maxPasses) + " passes";
+    recordNotConverged(state);
     return std::move(state.result);
 }
 

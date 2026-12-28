@@ -2,6 +2,7 @@
 
 #include "maketex/InvokerKind.h"
 
+#include <optional>
 #include <string>
 
 namespace maketex {
@@ -16,6 +17,7 @@ struct RunResult {
     Inv invocation;
     InvokerKind kind;
     int exitCode = 0;
+    std::optional<int> termSignal; // see ProcessResult
     std::string stdoutOutput;
     std::string stderrOutput;
     std::string program; // argv[0], for messages
