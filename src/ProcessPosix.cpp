@@ -2,11 +2,13 @@
 
 #include "maketex/BoundedOutput.h"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
+#include <mutex>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -42,6 +44,39 @@ namespace {
         }
     };
 
+    // The children not reaped yet, for Process::endAll. The lock is held
+    // while one is spawned or reaped, so endAll misses none that is just
+    // starting, and never signals an id the system has given away again.
+    struct LiveChildren {
+        std::mutex mutex;
+        std::vector<pid_t> pids;
+        bool closed = false; // endAll ran
+    };
+
+    LiveChildren& liveChildren()
+    {
+        static LiveChildren children;
+        return children;
+    }
+
+    // A pipe whose ends no program inherits, unless told to.
+    int makePipe(int (&fds)[2])
+    {
+#ifdef __APPLE__
+        // No pipe2. Nothing leaks in between: every spawn below closes all
+        // descriptors by default.
+        if (::pipe(fds) != 0)
+            return -1;
+        for (int fd : fds)
+            ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        return 0;
+#else
+        // In one step: a program another thread starts between two would
+        // inherit the write end, and keep this pipe from ever ending.
+        return ::pipe2(fds, O_CLOEXEC);
+#endif
+    }
+
 } // namespace
 
 struct Process::Impl {
@@ -66,8 +101,15 @@ struct Process::Impl {
     }
 
     // SIGTERM, a grace period for cleanup, then SIGKILL; reaps the child.
-    // Returns its wait status.
-    int terminateAndReap() noexcept;
+    void terminateAndReap() noexcept;
+
+    // Reaps the child if it has ended, and gives its wait status. Sets
+    // error when there is no such child to wait for.
+    std::optional<int> reapIfEnded(std::error_code& error) noexcept;
+
+    // Waits for the child to end; nothing if giveUp said so first.
+    template <typename GiveUp>
+    std::optional<int> waitForEnd(const GiveUp& giveUp);
 };
 
 Process::Process(std::span<const std::string> argv,
@@ -82,21 +124,16 @@ Process::Process(std::span<const std::string> argv,
 
     int pOut[2];
     int pErr[2];
-    if (::pipe(pOut) != 0)
+    if (makePipe(pOut) != 0)
         throw std::system_error(errno, std::system_category(), "pipe(stdout)");
     // Guard all four ends so they're closed if anything below throws.
     FdGuard gOut0 { pOut[0] }, gOut1 { pOut[1] };
     FdGuard gErr0 { -1 }, gErr1 { -1 };
 
-    if (::pipe(pErr) != 0)
+    if (makePipe(pErr) != 0)
         throw std::system_error(errno, std::system_category(), "pipe(stderr)");
     gErr0.fd = pErr[0];
     gErr1.fd = pErr[1];
-
-    // Mark all four ends close-on-exec so the child only inherits what we
-    // explicitly dup2 via file actions.
-    for (int fd : { pOut[0], pOut[1], pErr[0], pErr[1] })
-        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
 
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
@@ -121,7 +158,7 @@ Process::Process(std::span<const std::string> argv,
     posix_spawnattr_setsigmask(&attr, &noSignals);
     sigset_t defaults;
     sigemptyset(&defaults);
-    for (int sig : { SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGUSR1 })
+    for (int sig : { SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE, SIGUSR1 })
         sigaddset(&defaults, sig);
     posix_spawnattr_setsigdefault(&attr, &defaults);
     // The child leads a process group of its own, so stopping it also stops
@@ -174,8 +211,17 @@ Process::Process(std::span<const std::string> argv,
         cenvp = cenv.data();
     }
 
-    pid_t pid;
-    int err = ::posix_spawnp(&pid, cargv[0], &fa, &attr, cargv.data(), cenvp);
+    pid_t pid = -1;
+    int err = ECANCELED;
+    {
+        auto& children = liveChildren();
+        std::lock_guard lock(children.mutex);
+        children.pids.reserve(children.pids.size() + 1); // may fail: before the spawn
+        if (!children.closed)
+            err = ::posix_spawnp(&pid, cargv[0], &fa, &attr, cargv.data(), cenvp);
+        if (err == 0)
+            children.pids.push_back(pid);
+    }
     posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&attr);
 
@@ -209,31 +255,71 @@ void Process::kill() noexcept
         ::kill(-m_impl->pid, SIGTERM); // the child's whole process group
 }
 
-int Process::Impl::terminateAndReap() noexcept
+void Process::endAll() noexcept
+{
+    auto& children = liveChildren();
+    std::lock_guard lock(children.mutex);
+    children.closed = true;
+    for (pid_t pid : children.pids)
+        ::kill(-pid, SIGKILL);
+}
+
+std::optional<int> Process::Impl::reapIfEnded(std::error_code& error) noexcept
+{
+    auto& children = liveChildren();
+    std::lock_guard lock(children.mutex);
+    int status = 0;
+    pid_t reaped = 0;
+    do
+        reaped = ::waitpid(pid, &status, WNOHANG);
+    while (reaped < 0 && errno == EINTR);
+    if (reaped == 0)
+        return std::nullopt;
+    if (reaped < 0)
+        error = std::error_code(errno, std::system_category());
+    std::erase(children.pids, pid);
+    pid = -1;
+    return reaped < 0 ? std::nullopt : std::optional { status };
+}
+
+template <typename GiveUp>
+std::optional<int> Process::Impl::waitForEnd(const GiveUp& giveUp)
+{
+    // Most programs end right after they close their output, so look again
+    // soon at first, then less and less often.
+    constexpr useconds_t kLongestPause = 10'000;
+    useconds_t pause = 50;
+    while (true) {
+        std::error_code error;
+        if (auto status = reapIfEnded(error))
+            return status;
+        if (error)
+            throw std::system_error(error, "waitpid");
+        if (giveUp())
+            return std::nullopt;
+        ::usleep(pause);
+        pause = std::min(pause * 2, kLongestPause);
+    }
+}
+
+void Process::Impl::terminateAndReap() noexcept
 {
     using namespace std::chrono_literals;
-    int status = 0;
     // Signals go to the child's process group (-pid): TeX and anything it
     // started. TeX and the tools exit promptly on SIGTERM; something wedged
     // (a shell-escape child ignoring signals) gets SIGKILL after the grace.
-    ::kill(-pid, SIGTERM);
-    auto deadline = std::chrono::steady_clock::now() + 2s;
-    while (true) {
-        pid_t r = ::waitpid(pid, &status, WNOHANG);
-        if (r == pid || (r < 0 && errno != EINTR))
-            break;
-        if (std::chrono::steady_clock::now() >= deadline) {
-            ::kill(-pid, SIGKILL);
-            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
-            break;
-        }
+    const pid_t group = pid;
+    ::kill(-group, SIGTERM);
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    std::error_code error;
+    while (!reapIfEnded(error) && !error) {
+        if (std::chrono::steady_clock::now() >= deadline)
+            ::kill(-group, SIGKILL);
         ::usleep(10'000);
     }
     // A grandchild that outlived its parent (one ignoring SIGTERM) is still
     // in the group; the group id cannot be reused while it is.
-    ::kill(-pid, SIGKILL);
-    pid = -1;
-    return status;
+    ::kill(-group, SIGKILL);
 }
 
 ProcessResult Process::wait(const WaitLimits& limits)
@@ -273,15 +359,15 @@ ProcessResult Process::wait(const WaitLimits& limits)
 
     std::array<char, 65536> buf;
 
-    while (open > 0) {
-        if (limits.stop.stop_requested()) {
+    auto limitReached = [&] {
+        if (limits.stop.stop_requested())
             result.cancelled = true;
-            break;
-        }
-        if (deadline && Clock::now() >= *deadline) {
+        else if (deadline && Clock::now() >= *deadline)
             result.timedOut = true;
-            break;
-        }
+        return result.cancelled || result.timedOut;
+    };
+
+    while (open > 0 && !limitReached()) {
         int n = ::poll(fds, 2, limited ? kSliceMs : -1);
         if (n < 0) {
             if (errno == EINTR)
@@ -303,7 +389,11 @@ ProcessResult Process::wait(const WaitLimits& limits)
         }
     }
 
-    if (result.cancelled || result.timedOut) {
+    // A program can close its output and run on: the limits still hold.
+    std::optional<int> ended;
+    if (!result.cancelled && !result.timedOut)
+        ended = self.waitForEnd(limitReached);
+    if (!ended) {
         for (int i = 0; i < 2; ++i)
             if (fds[i].fd >= 0)
                 closeEnd(i);
@@ -313,13 +403,7 @@ ProcessResult Process::wait(const WaitLimits& limits)
         return result;
     }
 
-    int status = 0;
-    while (::waitpid(self.pid, &status, 0) < 0) {
-        if (errno != EINTR)
-            throw std::system_error(errno, std::system_category(), "waitpid");
-    }
-    self.pid = -1;
-
+    const int status = *ended;
     collect();
     result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     if (WIFSIGNALED(status))

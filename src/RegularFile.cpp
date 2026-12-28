@@ -56,6 +56,8 @@ namespace {
 #endif
         }
 
+        std::error_code error() const { return m_error; }
+
     protected:
         int_type underflow() override
         {
@@ -69,6 +71,8 @@ namespace {
                 n = ::read(m_fd, m_buffer.data(), m_buffer.size());
             while (n < 0 && errno == EINTR);
 #endif
+            if (n < 0)
+                m_error = std::error_code(errno, std::generic_category());
             if (n <= 0)
                 return traits_type::eof();
             setg(m_buffer.data(), m_buffer.data(), m_buffer.data() + n);
@@ -77,6 +81,7 @@ namespace {
 
     private:
         int m_fd;
+        std::error_code m_error;
         std::array<char, std::size_t { 64 } * 1024> m_buffer { };
     };
 
@@ -162,7 +167,7 @@ std::expected<RegularFile, std::error_code> RegularFile::open(
     }
     // A regular file ignores O_NONBLOCK; cleared so reads are plainly blocking.
     if (int flags = ::fcntl(fd, F_GETFL); flags != -1)
-        ::fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+        ::fcntl(fd, F_SETFL, static_cast<unsigned>(flags) & ~static_cast<unsigned>(O_NONBLOCK));
 #endif
     return RegularFile(std::make_unique<Impl>(fd));
 }
@@ -179,6 +184,11 @@ RegularFile::~RegularFile() = default;
 std::istream& RegularFile::stream()
 {
     return m_impl->stream;
+}
+
+std::error_code RegularFile::readError() const
+{
+    return m_impl->buffer.error();
 }
 
 } // namespace maketex

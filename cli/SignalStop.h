@@ -7,14 +7,14 @@
 
 namespace maketex::cli {
 
-// Turns SIGINT, SIGTERM, and SIGHUP into a stop request, so stopping maketex
+// Turns SIGINT, SIGTERM, SIGHUP, and SIGQUIT into a stop request, so stopping maketex
 // stops the engine or tool it is running instead of orphaning it (TeX would
 // otherwise keep running — forever, for a document that loops).
 //
 // The signals are blocked in every thread (construct this before starting
 // any) and received by a dedicated thread with sigwait: a signal handler may
-// not touch a stop_source. A second signal exits at once, for a user who
-// doesn't want to wait for cleanup. Child processes start with the default
+// not touch a stop_source. A second signal kills the engine and exits at once,
+// for a user who doesn't want to wait for cleanup. Child processes start with the default
 // signal state (see Process), so the engine still responds to SIGTERM.
 //
 // On Windows a console control handler does the same: Ctrl-C and Ctrl-Break

@@ -163,6 +163,16 @@ bool producedNoPages(const RunResult<EngineInvocation>& result)
             });
 }
 
+bool rejectedFormat(const RunResult<EngineInvocation>& result)
+{
+    return !result.success()
+        && std::ranges::any_of(splitLines(result.stdoutOutput),
+            [](const std::string& line) {
+                return line.starts_with("(Fatal format file error")
+                    || line.contains("I can't find the format file");
+            });
+}
+
 std::vector<Diagnostic> extract(const RunResult<EngineInvocation>& result)
 {
     return extract(result, filesystemResolver());

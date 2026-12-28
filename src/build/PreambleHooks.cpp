@@ -55,7 +55,7 @@ namespace {
         try {
             ProcessLaunchSpec spec {
                 .argv = { "kpsewhich", "minted.sty" },
-                .limits = { .timeout = std::chrono::seconds(5) },
+                .limits = { .timeout = kKpsewhichTimeout },
             };
             auto r = runner ? runner(spec) : runSystemProcess(spec);
             // The first line, without the \r Windows' kpsewhich ends it with.

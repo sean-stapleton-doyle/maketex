@@ -2,6 +2,7 @@
 
 #include "PathUtil.h"
 #include "Platform.h"
+#include "TerminalText.h"
 #include "render/Condense.h"
 #include "render/SourceSnippet.h"
 
@@ -97,6 +98,16 @@ namespace {
         if (auto warnings = warningCount(result.diagnostics); !warnings.empty())
             summary += std::format("{}{}", separator, warnings);
         return summary;
+    }
+
+    // With the text of the document and of the programs it ran made safe to
+    // print. The styled report needs none of this: FTXUI drops control
+    // characters.
+    Diagnostic printable(Diagnostic diagnostic)
+    {
+        for (auto* each : { &diagnostic.file, &diagnostic.message, &diagnostic.hint, &diagnostic.rawContext })
+            *each = terminalSafe(*each);
+        return diagnostic;
     }
 
 } // namespace
@@ -238,22 +249,22 @@ void printHumanReport(const BuildResult& result, const BuildOptions& options,
         list = condense(result.diagnostics);
     for (const auto& diagnostic : list.shown) {
         // The hint goes last, under the quoted source line.
-        auto withoutHint = diagnostic;
-        withoutHint.hint.clear();
+        auto withoutHint = printable(diagnostic);
+        const auto hint = std::exchange(withoutHint.hint, { });
         diagnostics::format({ withoutHint }, err,
             verbose ? diagnostics::Verbosity::Verbose
                     : diagnostics::Verbosity::Normal);
         if (auto snippet = readSourceLine(diagnostic.sourcePath, diagnostic.line))
-            err << std::format("  {:>4} | {}\n", diagnostic.line, *snippet);
-        if (!diagnostic.hint.empty())
-            err << "  hint: " << diagnostic.hint << "\n";
+            err << std::format("  {:>4} | {}\n", diagnostic.line, terminalSafe(*snippet));
+        if (!hint.empty())
+            err << "  hint: " << hint << "\n";
     }
     if (auto note = hiddenBoxesNote(list); !note.empty())
         err << "maketex: " << note << "\n";
     // Why the build took the passes it did — "pass 2: main.aux changed".
     if (verbose)
         for (const auto& reason : result.rerunReasons)
-            err << "maketex: " << reason << "\n";
+            err << "maketex: " << terminalSafe(reason) << "\n";
     if (!result.engineReason.empty())
         err << "maketex: engine " << engineLabel(result.engine, result.engineReason) << "\n";
     const std::string details = summary(result, ", ");
@@ -266,7 +277,7 @@ void printHumanReport(const BuildResult& result, const BuildOptions& options,
         out << "maketex: done in " << passes << details << "\n";
     else
         err << "maketex: failed after " << passes << ": "
-            << result.lastError << "\n";
+            << terminalSafe(result.lastError) << "\n";
 }
 
 } // namespace maketex::cli

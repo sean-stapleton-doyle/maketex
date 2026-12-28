@@ -43,6 +43,8 @@ std::expected<Hash, std::error_code> Blake3Hasher::hashFile(
                     blake3_hasher_update(&ctx, "\n", 1);
             }
         }
+        if (auto error = opened->readError())
+            return std::unexpected(error);
     } else {
         // Binary mode: feed raw bytes in chunks.
         auto opened = RegularFile::open(path, m_guard, RegularFile::Mode::Binary);
@@ -54,6 +56,8 @@ std::expected<Hash, std::error_code> Blake3Hasher::hashFile(
             || file.gcount() > 0)
             blake3_hasher_update(&ctx, buf.data(),
                 static_cast<size_t>(file.gcount()));
+        if (auto error = opened->readError())
+            return std::unexpected(error);
     }
 
     Hash result { };

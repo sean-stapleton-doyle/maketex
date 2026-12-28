@@ -479,6 +479,21 @@ void BuildDriver::finalizeConverged(const RunResult<EngineInvocation>& engineRes
     state.result.success = true;
 }
 
+RunResult<EngineInvocation> BuildDriver::runEngine(EngineInvocation inv)
+{
+    auto result = m_engine.run(inv, m_processLimits);
+    if (inv.formatName.empty() || !diagnostics::rejectedFormat(result))
+        return result;
+    // Removed, so that the next build dumps it afresh.
+    std::error_code ec;
+    fs::remove(m_inv.outputDir / (inv.formatName + ".fmt"), ec);
+    for (auto* each : { &m_inv, &inv }) {
+        each->formatName.clear();
+        each->skipPreamble = false;
+    }
+    return m_engine.run(inv, m_processLimits);
+}
+
 BuildDriver::PassStep BuildDriver::runPass(int pass,
     FileStateTracker& tracker,
     driver::FileDigests& digests,
@@ -499,7 +514,7 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
     const auto passStart = fs::file_time_type::clock::now();
     EngineInvocation passInv = m_inv;
     passInv.draftMode = (pass == 0 && m_draftFirstPass) || m_xelatexXdvSplit;
-    auto engineResult = m_engine.run(passInv, m_processLimits);
+    auto engineResult = runEngine(std::move(passInv));
     // Checked now, before tools rewrite their outputs (.bbl is a source the
     // engine reads): only the user's saves during the pass count.
     auto edited = editedDuringPass(sourcesBefore, tracker);

@@ -34,6 +34,8 @@ By default, build files (`.aux`, `.log`, `.fls`, `.maketex.db`) go into `.makete
 
 Two builds of the same document take turns. The second one says that it is waiting; `Ctrl-C` ends the wait and leaves the first build alone.
 
+`Ctrl-C` stops a build and gives the running program two seconds to clean up. Press it again to kill the program and exit at once.
+
 ### Engine detection
 
 Unless you pass `--engine`, `maketex` picks the engine automatically:
@@ -119,7 +121,7 @@ Documents that run external programs (`minted`, `svg`) require `--shell-escape`.
 | `--format <fmt>` | `human` (default), `json`, or `github` (`build` only) |
 | `--shell-escape` / `--no-shell-escape` | Enable `\write18` (default: off) |
 | `--synctex` / `--no-synctex` | Generate SyncTeX data (default: on) |
-| `--preamble-cache` / `--no-preamble-cache` | Cache compiled `pdflatex` preamble as `.fmt` (default: off) |
+| `--preamble-cache` / `--no-preamble-cache` | Cache compiled `pdflatex` preamble as `.fmt` (default: off). A preamble that TeX can't dump is tried again only after the preamble, a file it reads or TeX changes |
 | `--halt-on-error` / `--no-halt-on-error` | Stop at the first TeX error (default: on) |
 | `--warnings-as-errors` / `--no-warnings-as-errors` | Fail build on warnings (default: off) |
 | `--max-passes <n>` | Maximum engine passes (default: `8`) |

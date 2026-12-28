@@ -5,6 +5,7 @@
 #include "maketex/Process.h"
 
 #include <chrono>
+#include <csignal>
 #include <thread>
 
 using namespace maketex::e2e;
@@ -65,6 +66,58 @@ TEST_F(FailureModesTest, stoppedBuildExitsWithTheSignalAndLeavesNoEngine)
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     EXPECT_FALSE(engineRunningIn(dir)) << "the engine outlived maketex";
 }
+
+#ifndef _WIN32
+TEST_F(FailureModesTest, noEngineSurvivesASecondCtrlCOrCtrlBackslash)
+{
+    // An engine that ignores a polite request to stop.
+    FakeToolchain fakes(m_sandbox / "fakes");
+    fakes.add("pdflatex", "trap '' TERM INT QUIT\necho $$ > \"$ENGINE_PID\"\nwhile :; do sleep 1; done");
+    m_cli->prependPath(fakes.dir());
+    const auto pidFile = m_sandbox / "engine.pid";
+    m_cli->setEnv("ENGINE_PID", pidFile.string());
+
+    auto dir = project("stubborn");
+    write(dir / "main.tex", kHello);
+    std::vector<std::string> argv { CliRunner::binary().string() };
+    auto env = m_cli->environment();
+
+    struct Case {
+        int first;
+        int second; // 0 for none
+        int exitCode;
+    };
+    for (const auto& c : { Case { SIGINT, SIGINT, 130 }, Case { SIGQUIT, 0, 131 } }) {
+        SCOPED_TRACE(c.exitCode);
+        fs::remove(pidFile);
+        maketex::Process build(argv, dir, env);
+        pid_t engine = 0;
+        for (int i = 0; engine == 0 && i < 600; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            std::ifstream(pidFile) >> engine;
+        }
+        ASSERT_GT(engine, 0) << "the engine never started";
+
+        ::kill(build.id(), c.first);
+        if (c.second != 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            ::kill(build.id(), c.second);
+        }
+        auto result = build.wait({ .timeout = std::chrono::seconds(20) });
+        EXPECT_EQ(result.exitCode, c.exitCode);
+
+        bool gone = false;
+        for (int i = 0; !gone && i < 100; ++i) {
+            // Asked of ps, as a killed orphan nobody reaped still has a pid.
+            auto state = maketex::Process(std::vector<std::string> { "ps", "-o", "stat=", "-p", std::to_string(engine) }).wait();
+            gone = state.exitCode != 0 || state.stdoutOutput.starts_with("Z");
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        EXPECT_TRUE(gone) << "the engine outlived maketex";
+        ::kill(-engine, SIGKILL);
+    }
+}
+#endif
 
 TEST_F(FailureModesTest, aBuildWaitingForAnotherSaysSoAndCanBeStopped)
 {

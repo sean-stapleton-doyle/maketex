@@ -19,7 +19,7 @@ public:
     // When ignorePattern is set, lines matching it are excluded from the hash
     // input — used to suppress volatile fields such as EPS %%CreationDate.
     // Returns an error_code (e.g. no_such_file_or_directory) if the file
-    // cannot be opened.
+    // cannot be opened, or not read to its end.
     virtual std::expected<Hash, std::error_code> hashFile(
         const std::filesystem::path& path,
         const std::optional<std::regex>& ignorePattern = { }) const = 0;

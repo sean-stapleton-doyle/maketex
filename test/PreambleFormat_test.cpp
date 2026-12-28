@@ -118,13 +118,14 @@ TEST(PreambleFormatPureTest, cacheMaterialReflectsEveryInput)
     const std::vector<std::pair<std::string, std::string>> env { { "TEXINPUTS", "styles:" } };
     const std::vector<std::pair<std::string, std::string>> inputs { { "/project/a.sty", "deadbeef" } };
 
-    auto base = preambleCacheMaterial("pdflatex", false, opts, env, "\\documentclass{article}", inputs);
-    EXPECT_NE(base, preambleCacheMaterial("other", false, opts, env, "\\documentclass{article}", inputs));
-    EXPECT_NE(base, preambleCacheMaterial("pdflatex", true, opts, env, "\\documentclass{article}", inputs));
-    EXPECT_NE(base, preambleCacheMaterial("pdflatex", false, { }, env, "\\documentclass{article}", inputs));
-    EXPECT_NE(base, preambleCacheMaterial("pdflatex", false, opts, { }, "\\documentclass{article}", inputs));
-    EXPECT_NE(base, preambleCacheMaterial("pdflatex", false, opts, env, "\\documentclass{book}", inputs));
-    EXPECT_NE(base, preambleCacheMaterial("pdflatex", false, opts, env, "\\documentclass{article}", { }));
+    auto base = preambleCacheMaterial("pdflatex", "2026", false, opts, env, "\\documentclass{article}", inputs);
+    EXPECT_NE(base, preambleCacheMaterial("other", "2026", false, opts, env, "\\documentclass{article}", inputs));
+    EXPECT_NE(base, preambleCacheMaterial("pdflatex", "2027", false, opts, env, "\\documentclass{article}", inputs));
+    EXPECT_NE(base, preambleCacheMaterial("pdflatex", "2026", true, opts, env, "\\documentclass{article}", inputs));
+    EXPECT_NE(base, preambleCacheMaterial("pdflatex", "2026", false, { }, env, "\\documentclass{article}", inputs));
+    EXPECT_NE(base, preambleCacheMaterial("pdflatex", "2026", false, opts, { }, "\\documentclass{article}", inputs));
+    EXPECT_NE(base, preambleCacheMaterial("pdflatex", "2026", false, opts, env, "\\documentclass{book}", inputs));
+    EXPECT_NE(base, preambleCacheMaterial("pdflatex", "2026", false, opts, env, "\\documentclass{article}", { }));
 }
 
 #ifdef _WIN32
@@ -269,6 +270,45 @@ TEST_F(PreambleFormatTest, preparePreambleFormatFallsBackOnFailures)
         outDir, "fail", { }, stateDb, hasher, throwing,
         std::span<const fs::path>(noSystemRoots))
             .empty());
+}
+
+TEST_F(PreambleFormatTest, aPreambleThatCannotBeDumpedIsNotTriedOnEveryBuild)
+{
+    fs::path outDir = m_dir / ".maketex";
+    fs::create_directories(outDir);
+    StateDatabase stateDb(maketex::test_utils::makeMemoryDb());
+    Blake3Hasher hasher;
+    const std::vector<fs::path> noSystemRoots;
+    BuildOptions options { .texFile = writeFile("main.tex",
+                               "\\documentclass{article}\n\\begin{document}Hi\\end{document}\n") };
+    ProcessResult outcome { .exitCode = 1, .stdoutOutput = "! LaTeX Error: File `x.sty' not found." };
+    int calls = 0;
+    ProcessRunner failing = [&](const ProcessLaunchSpec&) {
+        ++calls;
+        return outcome;
+    };
+    auto prepare = [&] {
+        EXPECT_TRUE(preparePreambleFormat(options, { }, outDir, "main", { }, stateDb, hasher, failing,
+            std::span<const fs::path>(noSystemRoots))
+                .empty());
+        return calls;
+    };
+
+    // The missing package may be installed by the next build, and a dump
+    // that was stopped says nothing about the preamble.
+    EXPECT_EQ(prepare(), 1);
+    outcome = { .exitCode = -1, .timedOut = true };
+    EXPECT_EQ(prepare(), 2);
+
+    outcome = { .exitCode = 1, .stdoutOutput = "! You can't dump inside a group." };
+    EXPECT_EQ(prepare(), 3);
+    EXPECT_EQ(prepare(), 3);
+
+    options.forceRebuild = true;
+    EXPECT_EQ(prepare(), 4);
+    options.forceRebuild = false;
+    writeFile("main.tex", "\\documentclass{report}\n\\begin{document}Hi\\end{document}\n");
+    EXPECT_EQ(prepare(), 5);
 }
 
 // The format's .fls is written by pdflatex -ini, so a document can forge

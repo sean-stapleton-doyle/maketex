@@ -3,6 +3,7 @@
 #include "PackageHints.h"
 #include "PackageInstaller.h"
 #include "PathUtil.h"
+#include "TerminalText.h"
 #include "render/Condense.h"
 #include "render/InlineReport.h"
 #include "render/ProgressLine.h"
@@ -423,7 +424,7 @@ void printInterruptedInstalls(const BuildResult& result, std::ostream& err)
     for (const auto& d : result.diagnostics) {
         if (d.category != "install" || d.severity != Diagnostic::Severity::Warning)
             continue;
-        err << "maketex: warning: " << d.message << "\n";
+        err << "maketex: warning: " << terminalSafe(d.message) << "\n";
         if (!d.hint.empty())
             err << "  hint: " << d.hint << "\n";
     }

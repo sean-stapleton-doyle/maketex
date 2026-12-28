@@ -1,5 +1,7 @@
 #include "maketex/build/PreambleFormat.h"
 
+#include "maketex/build/TexSystemRoots.h"
+
 #include "maketex/NewFile.h"
 #include "maketex/RegularFile.h"
 #include "maketex/parsers/FlsParser.h"
@@ -88,6 +90,29 @@ namespace {
         return false;
     }
 
+    // The program's real path, size and time: a TeX Live upgrade changes
+    // them. Empty when it isn't found, as with a runner that runs it
+    // elsewhere.
+    std::string programStamp(const std::string& program)
+    {
+        auto found = findOnPath(program.empty() ? "pdflatex" : program);
+        if (!found)
+            return { };
+        std::error_code ec;
+        auto real = fs::canonical(*found, ec);
+        if (ec)
+            return { };
+        return real.string() + ":" + fileStampToken(real);
+    }
+
+    // Whether the same dump would fail again. A missing file may be
+    // installed, which no input recorded so far would show.
+    bool failsForGood(const ProcessResult& result)
+    {
+        return !result.timedOut && !result.cancelled && !result.termSignal
+            && !result.stdoutOutput.contains("not found");
+    }
+
 } // namespace
 
 std::optional<std::string> extractDumpablePreambleText(std::string_view texSource)
@@ -131,6 +156,8 @@ std::optional<std::string> extractDumpablePreamble(const fs::path& texFile)
     if (!file)
         return std::nullopt;
     std::string content((std::istreambuf_iterator<char>(file->stream())), { });
+    if (file->readError())
+        return std::nullopt;
     return extractDumpablePreambleText(content);
 }
 
@@ -147,14 +174,17 @@ std::string hexDigest(const Hash& h)
 }
 
 std::string preambleCacheMaterial(std::string_view program,
+    std::string_view programStamp,
     bool shellEscape,
     std::span<const std::string> extraOptions,
     std::span<const std::pair<std::string, std::string>> extraEnv,
     std::string_view preambleText,
     std::span<const std::pair<std::string, std::string>> inputDigests)
 {
-    std::string material = "fmt-v1\n";
+    std::string material = "fmt-v2\n";
     material += program;
+    material += '\n';
+    material += programStamp;
     material += '\n';
     material += shellEscape ? "1\n" : "0\n";
     for (const auto& opt : extraOptions) {
@@ -229,6 +259,7 @@ std::string preparePreambleFormat(const BuildOptions& options,
     const fs::path preambleTex = outDir / ("maketex-" + resolvedJob + "-preamble.tex");
 
     const ReadGuard guard = readGuardFor(options);
+    const std::string stamp = programStamp(engineArguments.program);
     auto computeKey = [&] {
         auto digests = collectPreambleInputDigests(
             options.texFile.parent_path(), fmtFls, preambleTex, hasher,
@@ -236,7 +267,7 @@ std::string preparePreambleFormat(const BuildOptions& options,
                 : options.texSystemRoots ? std::optional<std::span<const fs::path>>(*options.texSystemRoots)
                                          : std::nullopt,
             guard);
-        auto material = preambleCacheMaterial(engineArguments.program, options.shellEscape,
+        auto material = preambleCacheMaterial(engineArguments.program, stamp, options.shellEscape,
             engineArguments.extraOptions, extraEnv, *preambleText, digests);
         return hexDigest(hasher.hashBytes(material));
     };
@@ -248,6 +279,8 @@ std::string preparePreambleFormat(const BuildOptions& options,
             stored && *stored == keyBefore)
             return fmtName;
     }
+    if (!options.forceRebuild && stateDb.getJobMeta(resolvedJob, "preamble_fmt_failed") == keyBefore)
+        return { };
 
     // Write preamble wrapper + \dump and run `pdflatex -ini`. Made afresh,
     // never written through a link left at its name.
@@ -274,6 +307,8 @@ std::string preparePreambleFormat(const BuildOptions& options,
         auto r = runner ? runner(spec) : runSystemProcess(spec);
         if (r.exitCode != 0 || !fs::is_regular_file(fmtPath, ec)) {
             fs::remove(fmtPath, ec);
+            if (failsForGood(r))
+                stateDb.setJobMeta(resolvedJob, "preamble_fmt_failed", computeKey());
             return { };
         }
     } catch (const std::system_error&) {

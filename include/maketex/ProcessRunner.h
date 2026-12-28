@@ -2,6 +2,7 @@
 
 #include "maketex/Process.h"
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -27,6 +28,10 @@ struct ProcessLaunchSpec {
 // Process does; ENOENT for a missing program is translated to notFound by
 // launchProcess.
 using ProcessRunner = std::function<ProcessResult(const ProcessLaunchSpec&)>;
+
+// How long a kpsewhich lookup may take. It answers in milliseconds, or
+// seconds from a slow network drive; one that hangs must not hang the build.
+inline constexpr std::chrono::seconds kKpsewhichTimeout { 30 };
 
 // Default runner: spawns directly via maketex::Process.
 ProcessResult runSystemProcess(const ProcessLaunchSpec& spec);

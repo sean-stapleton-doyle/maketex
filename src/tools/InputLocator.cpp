@@ -159,6 +159,7 @@ std::optional<fs::path> locateToolInput(std::string_view name,
             },
             .workingDir = inv.outputDir,
             .extraEnv = toolSearchEnv(inv.texFile.parent_path(), inv.extraEnv),
+            .limits = { .timeout = kKpsewhichTimeout },
         };
         auto result = runner ? runner(spec) : runSystemProcess(spec);
         auto found = result.stdoutOutput;

@@ -1,5 +1,9 @@
 #include "SignalStop.h"
 
+#include "maketex/Process.h"
+
+#include <cstdlib>
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -8,8 +12,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-
-#include <cstdlib>
 #else
 #include <pthread.h>
 #include <unistd.h>
@@ -19,8 +21,12 @@ namespace maketex::cli {
 
 void SignalStop::deliver(int sig)
 {
-    if (m_signal.exchange(sig) != 0)
-        std::_Exit(128 + sig); // the second signal: stop waiting
+    if (m_signal.exchange(sig) != 0) {
+        // The second signal: stop waiting. The engine has a process group
+        // of its own, so the terminal's Ctrl-C doesn't reach it.
+        Process::endAll();
+        std::_Exit(128 + sig);
+    }
     m_source.request_stop();
 }
 
@@ -76,6 +82,7 @@ namespace {
         sigaddset(&set, SIGINT);
         sigaddset(&set, SIGTERM);
         sigaddset(&set, SIGHUP);
+        sigaddset(&set, SIGQUIT); // Ctrl-backslash
         sigaddset(&set, SIGUSR1); // our own wake-up, to shut the thread down
         return set;
     }

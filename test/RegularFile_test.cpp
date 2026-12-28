@@ -13,6 +13,11 @@
 #include <system_error>
 #include <vector>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 using maketex::ReadGuard;
 using maketex::RegularFile;
 namespace fs = std::filesystem;
@@ -216,5 +221,30 @@ TEST_F(RegularFileTest, aDeviceSwappedInDuringTheOpenIsNeverRead)
     EXPECT_EQ(outcome.wrong, 0) << "read /dev/null through a swapped link";
     EXPECT_GT(outcome.read, 0);
     EXPECT_GT(outcome.refused, 0);
+}
+#endif
+
+#ifndef _WIN32
+TEST_F(RegularFileTest, aFailedReadIsToldFromTheEndOfTheFile)
+{
+    const auto path = m_project / "a.tex";
+    std::ofstream(path) << "some text";
+    auto whole = RegularFile::open(path);
+    ASSERT_TRUE(whole);
+    EXPECT_EQ(contents(whole->stream()), "some text");
+    EXPECT_FALSE(whole->readError());
+
+    // The next descriptor is the lowest free one. A directory put in its
+    // place makes read() fail, as a failing disk would.
+    const int next = ::dup(STDIN_FILENO);
+    ASSERT_GE(next, 0);
+    ::close(next);
+    auto broken = RegularFile::open(path);
+    ASSERT_TRUE(broken);
+    const int directory = ::open(m_project.c_str(), O_RDONLY);
+    ASSERT_EQ(::dup2(directory, next), next);
+    ::close(directory);
+    EXPECT_EQ(contents(broken->stream()), "");
+    EXPECT_EQ(broken->readError(), std::errc::is_a_directory);
 }
 #endif

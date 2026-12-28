@@ -379,6 +379,12 @@ void Process::kill() noexcept
         m_impl->terminate();
 }
 
+void Process::endAll() noexcept
+{
+    // Every child runs in a job object that ends with its last handle, and
+    // this process holds the only one: exiting kills them all.
+}
+
 ProcessResult Process::wait(const WaitLimits& limits)
 {
     using Clock = std::chrono::steady_clock;
@@ -407,6 +413,14 @@ ProcessResult Process::wait(const WaitLimits& limits)
     const bool limited = deadline || limits.stop.stop_possible();
     constexpr auto kSlice = std::chrono::milliseconds(100);
 
+    auto limitReached = [&] {
+        if (limits.stop.stop_requested())
+            result.cancelled = true;
+        else if (deadline && Clock::now() >= *deadline)
+            result.timedOut = true;
+        return result.cancelled || result.timedOut;
+    };
+
     {
         std::jthread outReader(drain, self.stdoutRead.get(), std::ref(stdoutKept));
         std::jthread errReader(drain, self.stderrRead.get(), std::ref(stderrKept));
@@ -430,14 +444,8 @@ ProcessResult Process::wait(const WaitLimits& limits)
             }
             if (drained.wait_for(lock, kSlice, [&] { return open == 0; }))
                 break;
-            if (limits.stop.stop_requested()) {
-                result.cancelled = true;
+            if (limitReached())
                 break;
-            }
-            if (deadline && Clock::now() >= *deadline) {
-                result.timedOut = true;
-                break;
-            }
         }
         unwind.armed = result.cancelled || result.timedOut;
         lock.unlock();
@@ -449,7 +457,12 @@ ProcessResult Process::wait(const WaitLimits& limits)
     result.stdoutOutput = stdoutKept.take();
     result.stderrOutput = stderrKept.take();
 
-    ::WaitForSingleObject(self.process.get(), INFINITE);
+    // A program can close its output and run on: the limits still hold.
+    const DWORD slice = limited ? static_cast<DWORD>(kSlice.count()) : INFINITE;
+    while (::WaitForSingleObject(self.process.get(), slice) == WAIT_TIMEOUT) {
+        if (!self.killed && limitReached())
+            self.terminate();
+    }
     DWORD code = 0;
     ::GetExitCodeProcess(self.process.get(), &code);
     self.process.reset();

@@ -191,6 +191,9 @@ struct BuildResult : DriverResult {
     // beside the tex file, or the PDF in an explicit output directory.
     // Empty unless the build succeeded.
     std::vector<std::filesystem::path> published;
+    // Some program printed more than BuildOptions::maxProcessOutputBytes, so
+    // diagnostics may be missing from the part that was dropped.
+    bool outputTruncated = false;
 };
 
 // Assembles the full build — engine, state database, hasher, and the default
