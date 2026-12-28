@@ -33,9 +33,13 @@ CondensedDiagnostics condense(const std::vector<Diagnostic>& diagnostics)
             ++repeats[seen->second];
             continue;
         }
-        if (isBoxWarning(d) && ++boxes[d.category] > kBoxesShown) {
-            ++result.hiddenBoxes;
-            continue;
+        if (isBoxWarning(d)) {
+            auto& count = boxes[d.category];
+            ++count;
+            if (count > kBoxesShown) {
+                ++result.hiddenBoxes;
+                continue;
+            }
         }
         indexOf.emplace(std::move(key), result.shown.size());
         result.shown.push_back(d);

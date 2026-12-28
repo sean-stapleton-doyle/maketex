@@ -313,7 +313,7 @@ TEST(InlineReport, aReportTallerThanTheScreenIsPrintedWhole)
         result.diagnostics.push_back({ .severity = Diagnostic::Severity::Warning,
             .message = "warning-" + std::to_string(i) });
     std::ostringstream out;
-    printInline(buildReport(result, { .texFile = "/tmp/a.tex" }, false), out);
+    printInline(buildReport(result, { .texFile = "/project/a.tex" }, false), out);
 
     EXPECT_NE(out.str().find("warning-199"), std::string::npos);
     EXPECT_NE(out.str().find("200 warnings"), std::string::npos);
@@ -324,7 +324,7 @@ TEST(InlineReport, repeatsAreMergedAndBoxWarningsCappedUnlessVerbose)
     BuildResult result;
     result.success = true;
     result.passes = 1;
-    result.published = { "/tmp/a.pdf" };
+    result.published = { "/project/a.pdf" };
     Diagnostic citation { .severity = Diagnostic::Severity::Warning,
         .file = "a.tex",
         .line = 3,
@@ -337,7 +337,7 @@ TEST(InlineReport, repeatsAreMergedAndBoxWarningsCappedUnlessVerbose)
             .category = "overfull-hbox" });
     auto report = [&](bool verbose) {
         std::ostringstream out;
-        printHumanReport(result, { .texFile = "/tmp/a.tex" }, verbose, /*styled=*/false, out, out);
+        printHumanReport(result, { .texFile = "/project/a.tex" }, verbose, /*styled=*/false, out, out);
         return out.str();
     };
 
