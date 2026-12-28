@@ -22,7 +22,7 @@ protected:
         if (IsSkipped())
             return;
         if (!maketex::integration::hasProgram("kpsewhich"))
-            GTEST_SKIP() << "not installed: kpsewhich";
+            MAKETEX_SKIP_WITHOUT("kpsewhich");
 
         m_root = m_sandbox / "texlive";
         fs::create_directories(m_root / "tlpkg");

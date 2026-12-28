@@ -6,11 +6,17 @@
 
 #include "maketex/Build.h"
 
+#include <gtest/gtest.h>
+
 #include <filesystem>
 #include <string>
 #include <vector>
 
 namespace maketex::integration {
+
+// Whether MAKETEX_TEST_REQUIRE_TEX is set, as in the CI job that has a full
+// TeX Live: a tool missing there is a mistake in its image.
+bool texIsRequired();
 
 // Result of one runBuild call plus what the observer saw.
 struct BuildRun {
@@ -55,3 +61,13 @@ private:
 };
 
 } // namespace maketex::integration
+
+// Skips the test because `what` is not installed; fails it when
+// MAKETEX_TEST_REQUIRE_TEX is set.
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) - it returns from the test
+#define MAKETEX_SKIP_WITHOUT(what)                                                            \
+    do {                                                                                      \
+        if (maketex::integration::texIsRequired())                                            \
+            FAIL() << "not installed: " << (what) << ", and MAKETEX_TEST_REQUIRE_TEX is set"; \
+        GTEST_SKIP() << "not installed: " << (what);                                          \
+    } while (false)

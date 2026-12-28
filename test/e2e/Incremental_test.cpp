@@ -70,7 +70,7 @@ TEST_F(IncrementalCliTest, proseEditInAnIncludedChapterIsOnePass)
 TEST_F(IncrementalCliTest, newIndexEntryRerunsMakeindex)
 {
     if (!maketex::integration::hasProgram("makeindex"))
-        GTEST_SKIP() << "not installed: makeindex";
+        MAKETEX_SKIP_WITHOUT("makeindex");
     auto dir = project("index");
     auto doc = [](const std::string& extra) {
         return "\\documentclass{article}\n\\usepackage{makeidx}\n\\makeindex\n"
@@ -90,7 +90,7 @@ TEST_F(IncrementalCliTest, newIndexEntryRerunsMakeindex)
 TEST_F(IncrementalCliTest, rejectedIndexEntriesAreReportedUntilTheyAreFixed)
 {
     if (!maketex::integration::hasProgram("makeindex"))
-        GTEST_SKIP() << "not installed: makeindex";
+        MAKETEX_SKIP_WITHOUT("makeindex");
     auto dir = project("badindex");
     auto doc = [](const std::string& entry) {
         return "\\documentclass{article}\n\\usepackage{makeidx}\n\\makeindex\n\\begin{document}\n"
@@ -167,7 +167,7 @@ TEST_F(IncrementalCliTest, concurrentBuildsOfOneDocumentBothSucceed)
 TEST_F(IncrementalCliTest, warningsAreRepeatedUntilTheyAreFixed)
 {
     if (!maketex::integration::hasProgram("bibtex"))
-        GTEST_SKIP() << "not installed: bibtex";
+        MAKETEX_SKIP_WITHOUT("bibtex");
     auto dir = project("replay");
     write(dir / "refs.bib", "@article{a, author={Ada}, title={Notes}, journal={J}}\n");
     write(dir / "main.tex",

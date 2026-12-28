@@ -57,6 +57,12 @@ namespace {
 
 } // namespace
 
+bool texIsRequired()
+{
+    const char* value = std::getenv("MAKETEX_TEST_REQUIRE_TEX");
+    return value && *value != '\0';
+}
+
 bool hasProgram(const std::string& program)
 {
     // PATH as maketex reads it: ';' and PATHEXT (pdflatex.exe) on Windows.

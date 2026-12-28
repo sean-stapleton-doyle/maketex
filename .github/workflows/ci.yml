@@ -89,9 +89,13 @@ jobs:
         run: ctest --test-dir build --label-exclude "integration|e2e" --output-on-failure -j 4
 
       - name: Integration tests
+        env:
+          MAKETEX_TEST_REQUIRE_TEX: "1" # the image has it all: never skip
         run: ctest --test-dir build --label-regex integration --output-on-failure -j 4
 
       - name: End-to-end tests (the maketex binary)
+        env:
+          MAKETEX_TEST_REQUIRE_TEX: "1"
         run: ctest --test-dir build --label-regex e2e --output-on-failure -j 4
 
       - name: Generate coverage report (gcovr)
@@ -256,7 +260,95 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ./build/maketex_tests --gtest_brief=1
 
-  # Unit tests on the primary development platform.
+  # Data races: parallel tools, watch mode, and the threads that wait for
+  # processes and signals. Every dependency is instrumented too, or its
+  # locks and threads would be reported falsely.
+  threads:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-14 ninja-build ccache
+
+      - name: Cache CPM sources
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cli/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-${{ runner.os }}-
+
+      - name: Cache ccache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-ci-${{ runner.os }}-${{ runner.arch }}-debug-tsan-v1-${{ github.sha }}
+          restore-keys: |
+            ccache-ci-${{ runner.os }}-${{ runner.arch }}-debug-tsan-v1-
+
+      - name: Configure (TSan)
+        env:
+          CPM_SOURCE_CACHE: ~/.cache/CPM
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=gcc-14
+          -DCMAKE_CXX_COMPILER=g++-14
+          -DCMAKE_C_FLAGS=-fsanitize=thread
+          "-DCMAKE_CXX_FLAGS=-fsanitize=thread -Wno-tsan"
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build unit tests
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          export CCACHE_MAXSIZE=1G
+          export CCACHE_COMPRESS=true
+          ccache -z
+          cmake --build build --target maketex_tests
+          ccache -s
+
+      - name: Unit tests (TSan)
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          # TSan cannot place its shadow memory with the kernel's default.
+          sudo sysctl vm.mmap_rnd_bits=28
+          ./build/maketex_tests --gtest_brief=1
+
+  # maketex as part of another project, with add_subdirectory.
+  subproject:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-14 ninja-build
+
+      - name: Cache CPM sources
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cli/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-${{ runner.os }}-
+
+      - name: Build and run a project that uses maketex
+        env:
+          CPM_SOURCE_CACHE: ~/.cache/CPM
+        run: |
+          cmake -S test/consumer -B build -G Ninja \
+            -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+          cmake --build build
+          ./build/consumer
+
+  # The primary development platform, with BasicTeX: tests whose packages it
+  # lacks are skipped here and run in the linux job.
   macos:
     runs-on: macos-15
     steps:
@@ -266,7 +358,10 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install ninja ccache
+        run: |
+          brew install ninja ccache ghostscript # which epstopdf runs
+          brew install --cask basictex
+          echo /Library/TeX/texbin >> "$GITHUB_PATH"
 
       - name: Cache CPM sources
         uses: actions/cache@v6
@@ -305,12 +400,12 @@ jobs:
       - name: Unit tests
         run: ctest --test-dir build --label-exclude "integration|e2e" --output-on-failure -j 4
 
-  # Windows support is in progress: this job reports what does not build or
-  # pass yet without blocking pull requests. Drop continue-on-error once the
-  # port is complete.
+      - name: Integration and end-to-end tests
+        run: ctest --test-dir build --label-regex "integration|e2e" --output-on-failure -j 4
+
+  # Unit tests only: there is no TeX here.
   windows:
     runs-on: windows-2025
-    continue-on-error: true
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
