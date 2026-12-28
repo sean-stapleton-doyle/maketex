@@ -591,3 +591,30 @@ TEST_F(ToolPassTest, driverDiagnosticPolicyFailsToolOnlyUpToDatePath)
         EXPECT_EQ(engine.calls(), 2); // no extra engine pass
     }
 }
+
+TEST_F(ToolPassTest, aToolThatCannotStartInAParallelWaveThrowsToTheCaller)
+{
+    fs::create_directories(m_dir / "out");
+    auto in1 = writeFile("out/a.in", "1");
+    auto in2 = writeFile("out/b.in", "2");
+
+    StateDatabase db(maketex::test_utils::makeMemoryDb());
+    Blake3Hasher hasher;
+    FileStateTracker tracker(db, hasher);
+    BuildGraph graph;
+    FileDigests digests(graph, tracker, hasher);
+    StubTool first("tool-a", { { .path = in1 } }, { m_dir / "out" / "a.out" });
+    StubTool second("tool-b", { { .path = in2 } }, { m_dir / "out" / "b.out" });
+    std::vector<ITool*> tools { &first, &second };
+    auto inv = makeInv();
+    auto ctx = makeEmptyCtx(inv);
+    ProcessRunner runner = [](const ProcessLaunchSpec&) -> ProcessResult {
+        throw std::system_error(std::make_error_code(std::errc::permission_denied), "spawn");
+    };
+    // ToolPass keeps references to these.
+    WaitLimits limits;
+    BuildObserver observer;
+    ToolPass pass({ db, digests, runner, limits, observer, { } }, inv);
+
+    EXPECT_THROW(pass.run(tools, ctx), std::system_error);
+}

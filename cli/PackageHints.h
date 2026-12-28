@@ -52,6 +52,12 @@ std::string installHint(const std::string& missing, TexDistribution distro,
 // cacheDir (results are stable; the network round trip is not cheap).
 PackageLookup tlmgrLookup(std::filesystem::path cacheDir);
 
+// The package that installs the file `tlmgr search --file` was asked for,
+// from what it printed: the first that has it where TeX looks. Copies among
+// a package's documentation or sources, and pre-release ones, do not count.
+// A package listed without any files is taken at its word.
+std::optional<std::string> packageFromSearch(std::string_view output);
+
 // Whether d reports a missing package, class, or program that a TeX
 // distribution could provide — not the user's own \input file.
 bool isInstallable(const Diagnostic& d);

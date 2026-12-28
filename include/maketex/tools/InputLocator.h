@@ -35,4 +35,10 @@ std::optional<std::filesystem::path> locateToolInput(std::string_view name,
     std::optional<std::string_view> kpsewhichFormat,
     const ProcessRunner& runner = { });
 
+// The files a shell-style pattern names, sorted: `*`, `?`, `[…]` and
+// `{a,b}`, a directory at a time, relative ones from dir. A name starting
+// with a dot has to be asked for, as in a shell.
+std::vector<std::filesystem::path> globFiles(
+    std::string_view pattern, const std::filesystem::path& dir);
+
 } // namespace maketex

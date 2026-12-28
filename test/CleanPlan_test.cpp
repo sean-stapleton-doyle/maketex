@@ -12,6 +12,7 @@ using maketex::BuildFileSets;
 using maketex::cli::CleanPlan;
 using maketex::cli::computeCleanPlan;
 using maketex::cli::mergePlans;
+using maketex::cli::OutputDirKind;
 using maketex::cli::preserveSharedDatabase;
 
 namespace {
@@ -232,4 +233,33 @@ TEST_F(CleanPlanTest, preserveSharedDatabaseHandlesAbsentSingleAndMultiJob)
     EXPECT_FALSE(removes(shared, db));
     ASSERT_EQ(shared.remove.size(), 1u);
     EXPECT_EQ(shared.remove[0], m_dir / "main.aux");
+}
+
+TEST_F(CleanPlanTest, onlyTheDefaultDirectorysGitignoreIsMaketexs)
+{
+    auto ignore = writeFile(".gitignore", "mine");
+    auto plan = [&](OutputDirKind kind) {
+        return computeCleanPlan(std::nullopt, m_texFile, m_dir, "main", /*all=*/true, { }, { }, kind);
+    };
+
+    EXPECT_TRUE(removes(plan(OutputDirKind::Default), ignore));
+    EXPECT_FALSE(removes(plan(OutputDirKind::Custom), ignore));
+    EXPECT_FALSE(removes(plan(OutputDirKind::Sources), ignore));
+}
+
+TEST_F(CleanPlanTest, aDatabaseKeptForOthersKeepsItsGitignore)
+{
+    auto db = writeFile(".maketex.db", "x");
+    auto ignore = writeFile(".gitignore", "*");
+    auto plan = computeCleanPlan(std::nullopt, m_texFile, m_dir, "main", /*all=*/true, { }, { },
+        OutputDirKind::Default);
+
+    ASSERT_TRUE(preserveSharedDatabase(plan, db, "main", { "main", "other" }));
+    EXPECT_FALSE(removes(plan, ignore));
+}
+
+TEST_F(CleanPlanTest, thePreambleSourceIsRemoved)
+{
+    auto preamble = writeFile("maketex-main-preamble.tex", "x");
+    EXPECT_TRUE(removes(computeCleanPlan(std::nullopt, m_texFile, m_dir, "main", /*all=*/false, { }), preamble));
 }

@@ -65,3 +65,88 @@ TEST_F(FailureModesTest, stoppedBuildExitsWithTheSignalAndLeavesNoEngine)
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     EXPECT_FALSE(engineRunningIn(dir)) << "the engine outlived maketex";
 }
+
+TEST_F(FailureModesTest, aDocumentThatLostItsPagesHasNoPdf)
+{
+    for (const std::string engine : { "pdflatex", "xelatex", "lualatex" }) {
+        if (!maketex::integration::hasProgram(engine))
+            continue;
+        SCOPED_TRACE(engine);
+        auto dir = project("empty-" + engine);
+        write(dir / "main.tex", kHello);
+        for (const std::vector<std::string>& out : { std::vector<std::string> { }, { "-o", "out" } }) {
+            auto with = [&](std::vector<std::string> args) {
+                args.insert(args.end(), { "--engine", engine });
+                args.insert(args.end(), out.begin(), out.end());
+                return m_cli->run(args, dir);
+            };
+            write(dir / "main.tex", kHello);
+            ASSERT_EQ(with({ }).exitCode, 0);
+            write(dir / "main.tex", "\\documentclass{article}\n\\begin{document}\n\\end{document}\n");
+
+            auto r = with({ "--format", "json" });
+            EXPECT_EQ(r.exitCode, 0) << r.err;
+            EXPECT_TRUE(contains(r.out, "\"pdf\": null")) << r.out;
+            EXPECT_TRUE(contains(r.out, "main.tex produced no pages")) << r.out;
+        }
+        EXPECT_FALSE(fs::exists(dir / "out" / "main.pdf"));
+    }
+}
+
+TEST_F(FailureModesTest, aPdfThatCannotBePublishedIsReported)
+{
+    auto dir = project("blocked");
+    write(dir / "main.tex", kHello);
+    fs::create_directories(dir / "main.pdf");
+
+    for (int run = 0; run < 2; ++run) { // the second is up to date
+        auto r = m_cli->run({ }, dir);
+        EXPECT_EQ(r.exitCode, 0);
+        EXPECT_TRUE(contains(r.err, "cannot write main.pdf")) << r.err;
+        EXPECT_TRUE(contains(r.err, ".maketex/main.pdf")) << r.err;
+    }
+    EXPECT_EQ(m_cli->run({ "--warnings-as-errors" }, dir).exitCode, 1);
+}
+
+TEST_F(FailureModesTest, aDamagedStateDatabaseIsReplaced)
+{
+    auto dir = project("damaged");
+    write(dir / "main.tex", kHello);
+    ASSERT_EQ(m_cli->run({ }, dir).exitCode, 0);
+    write(dir / ".maketex" / ".maketex.db", std::string(300, 'g'));
+
+    auto r = m_cli->run({ }, dir);
+    EXPECT_EQ(r.exitCode, 0) << r.err;
+    EXPECT_TRUE(contains(r.err, "build state was damaged")) << r.err;
+    EXPECT_TRUE(contains(m_cli->run({ }, dir).out, "up to date"));
+}
+
+TEST_F(FailureModesTest, toolsThatCannotStartTogetherFailCleanly)
+{
+    auto dir = project("tools");
+    write(dir / "main.tex", kHello);
+    write(dir / "t.sh", "not executable\n");
+    const auto tool = (dir / "t.sh").generic_string();
+    std::string config;
+    for (const std::string name : { "one", "two" })
+        config += "[[tool]]\nname = \"" + name + "\"\ncommand = [\"" + tool
+            + "\"]\ntriggers = [\".aux\"]\noutputs = [\"." + name + "\"]\n";
+    write(dir / "maketex.toml", config);
+
+    auto r = m_cli->run({ }, dir);
+    EXPECT_EQ(r.exitCode, 3) << r.err;
+    EXPECT_TRUE(contains(r.err, "t.sh")) << r.err;
+}
+
+TEST_F(FailureModesTest, aRelativeConfigPathResolvesThePathsInIt)
+{
+    auto dir = project("relconfig");
+    fs::create_directories(dir / "proj" / "styles");
+    write(dir / "proj" / "styles" / "local.sty", "\\ProvidesPackage{local}\n");
+    write(dir / "proj" / "main.tex",
+        "\\documentclass{article}\n\\usepackage{local}\n\\begin{document}\nHi.\n\\end{document}\n");
+    write(dir / "proj" / "maketex.toml", "texinputs = [\"styles\"]\n");
+
+    auto r = m_cli->run({ "proj/main.tex", "--config", "proj/maketex.toml", "--no-install-missing" }, dir);
+    EXPECT_EQ(r.exitCode, 0) << r.err;
+}

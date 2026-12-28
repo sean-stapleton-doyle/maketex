@@ -2,6 +2,11 @@
 
 #include "E2eSupport.h"
 
+#include "maketex/Process.h"
+
+#include <chrono>
+#include <thread>
+
 using namespace maketex::e2e;
 namespace fs = std::filesystem;
 
@@ -78,4 +83,42 @@ TEST_F(CleanTest, sourceDirectoryOutputKeepsHandWrittenFiles)
     EXPECT_EQ(r.exitCode, 0) << r.err;
     EXPECT_FALSE(fs::exists(dir / "main.aux"));
     EXPECT_TRUE(fs::exists(dir / "main.ist"));
+}
+
+TEST_F(CleanTest, aGitignoreInAChosenDirectoryIsTheUsers)
+{
+    auto dir = project("ignored");
+    write(dir / "main.tex", kHello);
+    fs::create_directories(dir / "out");
+    write(dir / "out" / ".gitignore", "mine\n");
+    ASSERT_EQ(m_cli->run({ "-o", "out" }, dir).exitCode, 0);
+
+    auto r = m_cli->run({ "clean", "--all", "-o", "out" }, dir);
+    EXPECT_EQ(r.exitCode, 0) << r.err;
+    EXPECT_FALSE(fs::exists(dir / "out" / "main.pdf"));
+    EXPECT_TRUE(fs::exists(dir / "out" / ".gitignore"));
+}
+
+TEST_F(CleanTest, waitsForARunningBuild)
+{
+    auto dir = project("busy");
+    write(dir / "main.tex",
+        "\\documentclass{article}\n\\newcount\\n\n"
+        "\\loop\\advance\\n by 1 \\ifnum\\n<15000000 \\repeat\n"
+        "\\begin{document}\nSlow.\n\\end{document}\n");
+    std::vector<std::string> argv { CliRunner::binary().string() };
+    auto env = m_cli->environment();
+    maketex::Process build(argv, dir, env);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!fs::exists(dir / ".maketex" / "main.log") && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+    auto r = m_cli->run({ "clean", "--all" }, dir);
+    EXPECT_EQ(r.exitCode, 0) << r.err;
+    EXPECT_TRUE(contains(r.err, "waiting for a running build")) << r.err;
+    EXPECT_EQ(build.wait().exitCode, 0);
+    EXPECT_FALSE(fs::exists(dir / ".maketex"));
+
+    write(dir / "main.tex", kHello);
+    EXPECT_EQ(m_cli->run({ }, dir).exitCode, 0);
 }

@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -43,6 +44,11 @@ namespace {
             s.pop_back();
         return s;
     }
+
+    // Named anew when what is looked up for a file changes, so that answers
+    // from before (packages.json: the first match, right or wrong) are not
+    // used again.
+    constexpr std::string_view kLookupCacheName = "packages-2.json";
 
     // Files and programs common enough to answer without a lookup — also
     // the offline fallback. Programs map to the package that ships them.
@@ -197,11 +203,40 @@ std::string installHint(const std::string& missing, TexDistribution distro,
     return installHint(missing, distro, lookup);
 }
 
+std::optional<std::string> packageFromSearch(std::string_view output)
+{
+    // A "tlmgr: package repository …" line, then each package name on its
+    // own line ending in ':' followed by the indented paths of its matches.
+    std::string package;
+    bool listsFiles = true;
+    // splitLines drops the \r of tlmgr's CRLF output on Windows.
+    for (const auto& line : diagnostics::splitLines(output)) {
+        if (line.empty())
+            continue;
+        if (line.front() != ' ' && line.front() != '\t') {
+            if (!listsFiles)
+                return package;
+            package = line.back() == ':' && !line.starts_with("tlmgr")
+                ? line.substr(0, line.size() - 1)
+                : std::string { };
+            listsFiles = package.empty();
+            continue;
+        }
+        listsFiles = true;
+        const bool notInstalled = std::ranges::any_of(
+            std::array { "texmf-dist/doc/", "texmf-dist/source/", "/latex-dev/" },
+            [&](std::string_view part) { return line.contains(part); });
+        if (!package.empty() && !notInstalled)
+            return package;
+    }
+    return listsFiles ? std::nullopt : std::optional { package };
+}
+
 PackageLookup tlmgrLookup(fs::path cacheDir)
 {
     return [cacheDir = std::move(cacheDir)](const std::string& file) -> std::optional<std::string> {
         using namespace std::chrono_literals;
-        auto cacheFile = cacheDir.empty() ? fs::path { } : cacheDir / "packages.json";
+        auto cacheFile = cacheDir.empty() ? fs::path { } : cacheDir / kLookupCacheName;
         nlohmann::json cache = nlohmann::json::object();
         if (!cacheFile.empty()) {
             std::ifstream in(cacheFile);
@@ -227,8 +262,6 @@ PackageLookup tlmgrLookup(fs::path cacheDir)
                 return std::nullopt;
         }
 
-        // Output: a "tlmgr: package repository …" line, then each package
-        // name on its own line ending in ':' followed by indented paths.
         // Anchor with '$' because --file takes a Perl regex: without it,
         // `/foo.sty` would match `/foo.sty.bak` or doc files first.
         // tlmgr downloads the repository's package database on every search:
@@ -244,15 +277,7 @@ PackageLookup tlmgrLookup(fs::path cacheDir)
             failedThisProcess.emplace(cacheFile, file);
             return std::nullopt;
         }
-        std::optional<std::string> package;
-        // splitLines drops the \r of tlmgr's CRLF output on Windows.
-        for (const auto& line : diagnostics::splitLines(*out)) {
-            if (!line.empty() && line.back() == ':' && !line.starts_with("tlmgr")
-                && !line.starts_with(' ') && !line.starts_with('\t')) {
-                package = line.substr(0, line.size() - 1);
-                break;
-            }
-        }
+        auto package = packageFromSearch(*out);
         // tlmgr answered (it was reachable): remember the result either way,
         // so a program no package provides (pygmentize) costs one network
         // round trip, not one per build. An unreachable tlmgr caches nothing.

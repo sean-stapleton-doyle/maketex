@@ -6,11 +6,14 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -34,6 +37,9 @@ public:
 
     std::vector<std::pair<fs::path, std::string>> forgottenJobs;
     std::vector<fs::path> removedPaths;
+    std::vector<fs::path> lockedPaths;
+    std::vector<fs::path> removedBeforeUnlock;
+    std::function<void()> onLock;
     std::vector<fs::path> cleanedEmptyDirs;
     std::ostringstream outStream;
     std::ostringstream errStream;
@@ -54,8 +60,16 @@ public:
     std::vector<std::string> readDbJobs(const fs::path&) override
     {
         if (throwOnReadDb)
-            throw std::runtime_error("file is not a database");
+            throw std::runtime_error("database is locked");
         return dbJobs;
+    }
+
+    std::shared_ptr<void> lockBuild(const fs::path& path, const std::stop_token&) override
+    {
+        lockedPaths.push_back(path);
+        if (onLock)
+            onLock();
+        return std::shared_ptr<void>(nullptr, [this](void*) { removedBeforeUnlock = removedPaths; });
     }
 
     void forgetDbJob(const fs::path& db, const std::string& jobName) override
@@ -188,20 +202,62 @@ TEST_F(CleanCommandTest, sharedDatabaseForgetsJobInsteadOfDeletingDb)
     }
 }
 
-TEST_F(CleanCommandTest, corruptDatabaseFallsBackToRemovingDbFile)
+TEST_F(CleanCommandTest, aDatabaseNamingNoJobsIsRemoved)
 {
-    fs::path outDir = m_dir / ".maketex";
-    fs::create_directories(outDir);
+    fs::create_directories(m_dir / ".maketex");
     auto db = writeFile(".maketex/.maketex.db", "not-sqlite");
+
+    FakeCleanEnv env;
+    EXPECT_EQ(runCleanCommand(makeOptions(/*all=*/true, /*dryRun=*/false), env), 0);
+    EXPECT_TRUE(env.forgottenJobs.empty());
+    EXPECT_FALSE(fs::exists(db));
+}
+
+TEST_F(CleanCommandTest, aDatabaseThatCannotBeReadNowIsKept)
+{
+    fs::create_directories(m_dir / ".maketex");
+    auto db = writeFile(".maketex/.maketex.db", "busy");
+    auto aux = writeFile(".maketex/main.aux", "x");
 
     FakeCleanEnv env;
     env.throwOnReadDb = true;
 
-    int code = runCleanCommand(makeOptions(/*all=*/true, /*dryRun=*/false), env);
+    EXPECT_NE(runCleanCommand(makeOptions(/*all=*/true, /*dryRun=*/false), env), 0);
+    EXPECT_TRUE(fs::exists(db));
+    EXPECT_FALSE(fs::exists(aux));
+    EXPECT_NE(env.errStream.str().find("database is locked"), std::string::npos);
+}
 
-    EXPECT_EQ(code, 0);
-    EXPECT_TRUE(env.forgottenJobs.empty());
-    EXPECT_FALSE(fs::exists(db));
+TEST_F(CleanCommandTest, holdsTheBuildLockAndRemovesItLast)
+{
+    fs::create_directories(m_dir / ".maketex");
+    auto lock = writeFile(".maketex/.main.lock", "");
+    writeFile(".maketex/main.aux", "x");
+    writeFile(".maketex/main.log", "x");
+
+    FakeCleanEnv dry;
+    EXPECT_EQ(runCleanCommand(makeOptions(/*all=*/true, /*dryRun=*/true), dry), 0);
+    EXPECT_TRUE(dry.lockedPaths.empty());
+
+    FakeCleanEnv env;
+    EXPECT_EQ(runCleanCommand(makeOptions(/*all=*/true, /*dryRun=*/false), env), 0);
+    EXPECT_EQ(env.lockedPaths, (std::vector<fs::path> { lock }));
+    ASSERT_EQ(env.removedBeforeUnlock.size(), 3u);
+    EXPECT_EQ(env.removedBeforeUnlock.back(), lock);
+}
+
+TEST_F(CleanCommandTest, stoppedWhileWaitingForABuildRemovesNothing)
+{
+    fs::create_directories(m_dir / ".maketex");
+    writeFile(".maketex/.main.lock", "");
+    std::stop_source stop;
+    auto options = makeOptions(/*all=*/true, /*dryRun=*/false);
+    options.build.stopToken = stop.get_token();
+
+    FakeCleanEnv env;
+    env.onLock = [&] { stop.request_stop(); };
+    EXPECT_NE(runCleanCommand(options, env), 0);
+    EXPECT_TRUE(env.removedPaths.empty());
 }
 
 TEST_F(CleanCommandTest, reportsSkippedOutsideAndPartialRemovalFailures)

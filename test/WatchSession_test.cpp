@@ -489,3 +489,19 @@ TEST(WatchSessionTest, runWatchPlainFormatsPlainAndStyledReports)
             std::string::npos);
     }
 }
+
+TEST(WatchSessionTest, filesFoundByABuildAndSavedDuringItCountAsChanged)
+{
+    using Entry = IFileWatcher::Entry;
+    const auto start = fs::file_time_type::clock::now();
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(start.time_since_epoch()).count();
+    const Entry known { .path = "main.tex", .mtimeNs = ns + 5, .size = 1, .exists = true };
+    const Entry saved { .path = "chap.tex", .mtimeNs = ns + 5, .size = 1, .exists = true };
+    const Entry old { .path = "intro.tex", .mtimeNs = ns - 5, .size = 1, .exists = true };
+    const Entry absent { .path = "later.tex" };
+
+    std::vector<Entry> baseline { known };
+    maketex::cli::markEditedSince(start, { known, saved, old, absent }, baseline);
+
+    EXPECT_EQ(baseline, (std::vector<Entry> { known, { .path = "chap.tex" } }));
+}

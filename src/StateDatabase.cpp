@@ -1,5 +1,7 @@
 #include "maketex/StateDatabase.h"
 
+#include <sqlite3.h>
+
 #include <cstring>
 #include <stdexcept>
 #include <string_view>
@@ -50,7 +52,36 @@ namespace {
         return h;
     }
 
+    // How long to wait for another maketex to finish writing.
+    constexpr int kBusyTimeoutMs = 10'000;
+
+    std::vector<std::string> fingerprintedJobs(const SQLite::Database& db)
+    {
+        constexpr std::string_view kPrefix = "fingerprint:";
+        std::vector<std::string> jobs;
+        SQLite::Statement q(db, "SELECT key FROM meta WHERE key LIKE 'fingerprint:%'");
+        while (q.executeStep())
+            jobs.push_back(q.getColumn(0).getString().substr(kPrefix.size()));
+        return jobs;
+    }
+
 } // namespace
+
+bool isDamagedDatabase(const SQLite::Exception& error)
+{
+    return error.getErrorCode() == SQLITE_NOTADB || error.getErrorCode() == SQLITE_CORRUPT;
+}
+
+std::vector<std::string> recordedJobs(const fs::path& path)
+{
+    // Read-write, though nothing is written: a read-only connection leaves
+    // the journal files it had to create behind.
+    auto db = openDatabaseFile(path, SQLite::OPEN_READWRITE);
+    db->setBusyTimeout(kBusyTimeoutMs);
+    if (!db->tableExists("meta"))
+        return { };
+    return fingerprintedJobs(*db);
+}
 
 std::unique_ptr<SQLite::Database> openDatabaseFile(const fs::path& path, int flags)
 {
@@ -86,7 +117,7 @@ StateDatabase::StateDatabase(std::unique_ptr<SQLite::Database> db,
 {
     // Two maketex processes on one output directory (a watch session and a
     // manual build) take turns instead of failing with SQLITE_BUSY.
-    m_db->setBusyTimeout(10'000);
+    m_db->setBusyTimeout(kBusyTimeoutMs);
     m_db->exec("PRAGMA journal_mode=WAL");
     m_db->exec("PRAGMA foreign_keys=ON");
     applySchema();
@@ -193,11 +224,7 @@ void StateDatabase::deleteJobRules(const std::string& jobName)
 
 std::vector<std::string> StateDatabase::jobs() const
 {
-    std::vector<std::string> jobs;
-    SQLite::Statement q(*m_db, "SELECT key FROM meta WHERE key LIKE 'fingerprint:%'");
-    while (q.executeStep())
-        jobs.push_back(q.getColumn(0).getString().substr(12));
-    return jobs;
+    return fingerprintedJobs(*m_db);
 }
 
 void StateDatabase::forgetJob(const std::string& jobName)

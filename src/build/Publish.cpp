@@ -13,8 +13,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <iterator>
 #include <string>
 #include <system_error>
+#include <tuple>
 
 namespace fs = std::filesystem;
 
@@ -57,7 +60,8 @@ std::vector<fs::path> publishResultArtifacts(bool upToDate,
     const fs::path& destDir,
     const std::string& resolvedJob,
     StateDatabase& stateDb,
-    const ReadGuard& guard)
+    const ReadGuard& guard,
+    std::vector<PublishFailure>* failures)
 {
     auto recorded = stateDb.getJobMeta(resolvedJob, "published_stamp");
     auto nowStamp = upToDate ? publishedStamp(outDir, destDir, resolvedJob) : std::string { };
@@ -71,7 +75,15 @@ std::vector<fs::path> publishResultArtifacts(bool upToDate,
         }
         return reused;
     }
-    auto published = publishArtifacts(outDir, destDir, resolvedJob, guard);
+    std::vector<PublishFailure> failed;
+    auto published = publishArtifacts(outDir, destDir, resolvedJob, guard, &failed);
+    if (!failed.empty()) {
+        // No stamp: it would vouch for the old copy still in place, and the
+        // next build would take that for this one's.
+        if (failures)
+            std::ranges::move(failed, std::back_inserter(*failures));
+        return published;
+    }
     if (auto fresh = publishedStamp(outDir, destDir, resolvedJob); !fresh.empty())
         stateDb.setJobMeta(resolvedJob, "published_stamp", fresh);
     return published;
@@ -116,11 +128,11 @@ namespace {
     // file. src is read as RegularFile and the temp file made as NewFile,
     // both through guard, so a link at either name is never followed.
     // dest gets src's mode, as copy_file gave it.
-    bool publishOne(const fs::path& src, const fs::path& dest, const ReadGuard& guard)
+    std::error_code publishOne(const fs::path& src, const fs::path& dest, const ReadGuard& guard)
     {
         auto in = RegularFile::open(src, guard, RegularFile::Mode::Binary);
         if (!in)
-            return false;
+            return in.error();
         // The temp name carries the pid so two processes publishing at once
         // never write the same temp file.
         fs::path tmp = dest;
@@ -133,15 +145,31 @@ namespace {
         auto mode = fs::status(src, ec).permissions();
         auto out = NewFile::create(tmp, guard, NewFile::IfExists::Replace, ec ? NewFile::kDefaultMode : mode);
         if (!out)
-            return false;
-        out->stream() << in->stream().rdbuf();
-        return !out->renameTo(dest.filename());
+            return out.error();
+        const auto expected = fs::file_size(src, ec);
+        std::uintmax_t copied = 0;
+        std::array<char, 65536> buffer;
+        while (in->stream()) {
+            in->stream().read(buffer.data(), buffer.size());
+            out->stream().write(buffer.data(), in->stream().gcount());
+            copied += static_cast<std::uintmax_t>(in->stream().gcount());
+        }
+        // A read error ends the stream as the end of the file does: never
+        // put half a PDF in place of a whole one.
+        if (ec || copied != expected) {
+            std::ignore = out->close();
+            std::error_code ignored;
+            fs::remove(tmp, ignored);
+            return ec ? ec : std::make_error_code(std::errc::io_error);
+        }
+        return out->renameTo(dest.filename());
     }
 
 } // namespace
 
 std::vector<fs::path> publishArtifacts(const fs::path& outDir,
-    const fs::path& destDir, const std::string& jobName, const ReadGuard& guard)
+    const fs::path& destDir, const std::string& jobName, const ReadGuard& guard,
+    std::vector<PublishFailure>* failures)
 {
     std::vector<fs::path> published;
     std::error_code ec;
@@ -155,10 +183,12 @@ std::vector<fs::path> publishArtifacts(const fs::path& outDir,
         fs::path dest = destDir / (jobName + ext);
         // Already published from this build: copying again would only bump
         // the mtime and make PDF viewers reload for nothing. Publish
-        // failures are non-fatal (the build already succeeded): the missing
-        // artifact is reflected by its absence from what is returned.
-        if (sameContent(src, dest, guard) || publishOne(src, dest, guard))
+        // failures are non-fatal (the build already succeeded).
+        auto error = sameContent(src, dest, guard) ? std::error_code { } : publishOne(src, dest, guard);
+        if (!error)
             published.push_back(std::move(dest));
+        else if (failures)
+            failures->push_back({ .path = std::move(dest), .error = error });
     }
     return published;
 }

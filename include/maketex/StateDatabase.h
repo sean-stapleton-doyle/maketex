@@ -64,6 +64,17 @@ struct StateDbConfig {
 // Throws SQLite::Exception as SQLite::Database does.
 std::unique_ptr<SQLite::Database> openDatabaseFile(const std::filesystem::path& path, int flags);
 
+// Whether error says the file is not a usable database (overwritten,
+// truncated), rather than busy or out of reach. The state is only a cache,
+// so such a file is best deleted.
+bool isDamagedDatabase(const SQLite::Exception& error);
+
+// The jobs (documents) with state in the database file at path, found
+// without changing what it stores: opening a StateDatabase drops the state
+// of an incompatible version. Empty for a database too old to name them.
+// Throws SQLite::Exception.
+std::vector<std::string> recordedJobs(const std::filesystem::path& path);
+
 // Wraps all SQL operations against the maketex state database.
 // Takes ownership of the SQLite::Database — pass an in-memory database in
 // tests, a file-backed one in production.

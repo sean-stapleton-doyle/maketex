@@ -16,6 +16,8 @@ struct BcfRecord {
     // Database names from <bcf:datasource type="file" …>NAME</bcf:datasource>,
     // as given to \addbibresource — the caller locates the files.
     std::vector<std::string> dataSources;
+    // Patterns, from \addbibresource[glob]{bib/*.bib}: biber expands them.
+    std::vector<std::string> globSources;
 };
 
 class BcfParser {

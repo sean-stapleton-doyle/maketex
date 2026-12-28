@@ -77,8 +77,11 @@ namespace {
             "TeX engine: pdflatex, xelatex, or lualatex");
         sub.add_option("--engine-program", out.engineProgram,
             "Engine executable to spawn instead of the default");
+        // One value each: left to itself, a list option also takes the words
+        // after its value, the document's name among them.
         sub.add_option("--engine-opt", out.engineOptions,
-            "Extra option passed through to the engine verbatim (repeatable)");
+               "Extra option passed through to the engine verbatim (repeatable)")
+            ->allow_extra_args(false);
         sub.add_option("--tools", out.tools,
             "Comma-separated auxiliary tool roster "
             "(biber,bibtex,makeindex,nomencl,makeglossaries,bib2gls,pythontex)");

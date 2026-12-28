@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <exception>
 #include <iterator>
 #include <thread>
 #include <utility>
@@ -163,6 +164,10 @@ std::vector<RunResult<ToolInvocation>> ToolPass::executeWave(
             .toolName = std::string(pending[idx].tool->name()) });
 
     results.resize(wave.size());
+    // An exception leaving a thread ends the process, so each is carried
+    // back to this one: a tool that cannot be started reports the same error
+    // here as it does running alone.
+    std::vector<std::exception_ptr> errors(wave.size());
     {
         std::vector<std::jthread> workers;
         workers.reserve(wave.size());
@@ -170,11 +175,18 @@ std::vector<RunResult<ToolInvocation>> ToolPass::executeWave(
             const std::size_t idx = wave[i];
             workers.emplace_back([&, i, idx] {
                 const auto& p = pending[idx];
-                results[i] = launchProcess(m_deps.runner, p.args, p.inv.workingDir,
-                    p.tool->invokerKind(), p.inv, toolEnv, m_deps.limits);
+                try {
+                    results[i] = launchProcess(m_deps.runner, p.args, p.inv.workingDir,
+                        p.tool->invokerKind(), p.inv, toolEnv, m_deps.limits);
+                } catch (...) {
+                    errors[i] = std::current_exception();
+                }
             });
         }
     }
+    for (const auto& error : errors)
+        if (error)
+            std::rethrow_exception(error);
     for (std::size_t i = 0; i < wave.size(); ++i)
         notify({ .kind = BuildEvent::Kind::ToolFinished,
             .toolName = std::string(pending[wave[i]].tool->name()),

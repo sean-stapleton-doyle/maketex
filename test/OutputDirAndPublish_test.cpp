@@ -195,3 +195,37 @@ TEST_F(OutputDirAndPublishTest, engineMemoryAndBuildLockRoundTrip)
     }
     BuildLock missingDirLock(m_dir / "no_such_dir" / ".main.lock");
 }
+
+TEST_F(OutputDirAndPublishTest, aStopEndsTheWaitForAHeldLock)
+{
+    const auto path = m_dir / ".main.lock";
+    BuildLock held(path);
+    std::stop_source stop;
+    int waits = 0;
+    BuildLock second(path, stop.get_token(), [&] {
+        ++waits;
+        stop.request_stop();
+    });
+    EXPECT_EQ(waits, 1);
+}
+
+// `clean --all` deletes the lock file it holds: a build that was waiting on
+// it must end up on the file others will lock.
+TEST_F(OutputDirAndPublishTest, aLockWhoseFileWasDeletedIsTakenAfresh)
+{
+    const auto path = m_dir / ".main.lock";
+    auto held = std::make_unique<BuildLock>(path);
+    BuildLock second(path, { }, [&] {
+        fs::remove(path);
+        held.reset();
+    });
+    EXPECT_TRUE(fs::exists(path));
+
+    bool waited = false;
+    std::stop_source stop;
+    BuildLock third(path, stop.get_token(), [&] {
+        waited = true;
+        stop.request_stop();
+    });
+    EXPECT_TRUE(waited);
+}

@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
+#include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -21,6 +23,12 @@ public:
     virtual std::optional<BuildFileSets> scanBuildFiles(const BuildOptions& build) = 0;
     virtual std::vector<std::filesystem::path> publishedArtifactPaths(
         const BuildOptions& build) = 0;
+    // Waits for the build holding the lock at lockPath, if one does, then
+    // keeps others out until the result is released.
+    virtual std::shared_ptr<void> lockBuild(const std::filesystem::path& lockPath,
+        const std::stop_token& stop) = 0;
+    // The jobs recorded in db, without changing it: none when it is damaged,
+    // for then nobody can use it. Throws when it cannot be read just now.
     virtual std::vector<std::string> readDbJobs(const std::filesystem::path& db) = 0;
     virtual void forgetDbJob(const std::filesystem::path& db,
         const std::string& jobName) = 0;

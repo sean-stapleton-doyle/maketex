@@ -184,4 +184,4 @@ maketex clean thesis.tex --all      # also remove PDF, SyncTeX, and .maketex/
 maketex clean thesis.tex --dry-run  # preview files without deleting
 ```
 
-Never deletes `.tex` source files. Add extra extensions under `[clean] extra-extensions` in [`maketex.toml`](configuration.md).
+Never deletes `.tex` source files. If the document is being built, `clean` waits for the build to finish. Add extra extensions under `[clean] extra-extensions` in [`maketex.toml`](configuration.md).
