@@ -349,3 +349,37 @@ TEST(StateDatabaseTest, ruleDiagnosticsLastUntilTheRuleRunsAgain)
     db.recordRun(rule, { });
     EXPECT_TRUE(db.getRuleDiagnostics("bibtex:main").empty());
 }
+
+TEST(StateDatabase, anotherVersionsTablesAreReplaced)
+{
+    // The same table names with other columns, a table this version lacks,
+    // and a row that references another.
+    auto raw = makeMemoryDb();
+    raw->exec("CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);"
+              "INSERT INTO meta VALUES ('schema_version', '99'), ('job:main:x', 'old');"
+              "CREATE TABLE rules (id INTEGER PRIMARY KEY, label TEXT);"
+              "INSERT INTO rules VALUES (1, 'old');"
+              "CREATE TABLE later (rule INTEGER REFERENCES rules(id));"
+              "INSERT INTO later VALUES (1);"
+              "CREATE TABLE file_states (location TEXT);");
+
+    StateDatabase db(std::move(raw), { .fingerprint = "f", .jobName = "main" });
+    EXPECT_TRUE(db.wasReset());
+    EXPECT_FALSE(db.getJobMeta("main", "x").has_value());
+    db.upsertRule({ .name = "latex:main", .command = "main.tex", .succeeded = true });
+    EXPECT_TRUE(db.getRule("latex:main").has_value());
+    db.upsertFileState(maketex::FileState::absent("/a.tex"));
+    EXPECT_TRUE(db.getFileState("/a.tex").has_value());
+}
+
+TEST(StateDatabase, forgettingAJobKeepsThoseWithSimilarNames)
+{
+    StateDatabase db(makeMemoryDb());
+    for (const char* job : { "my_paper", "my-paper", "MY_PAPER", "my_paper:2" })
+        db.setJobMeta(job, "key", job);
+
+    db.forgetJob("my_paper");
+    EXPECT_FALSE(db.getJobMeta("my_paper", "key").has_value());
+    for (const char* job : { "my-paper", "MY_PAPER", "my_paper:2" })
+        EXPECT_EQ(db.getJobMeta(job, "key"), job);
+}

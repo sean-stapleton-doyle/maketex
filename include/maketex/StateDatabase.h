@@ -156,6 +156,8 @@ private:
     void writeRuleInputs(const std::string& ruleName,
         const std::vector<std::pair<std::string, Hash>>& inputs);
     void applySchema();
+    // Starts afresh when another version's schema made the database.
+    void resetForeignSchema();
     void resetIncompatibleState(const std::string& fingerprint,
         const std::string& jobName);
     std::optional<std::string> getMeta(const std::string& key) const;

@@ -134,14 +134,56 @@ StateDatabase::StateDatabase(std::unique_ptr<SQLite::Database> db,
     // manual build) take turns instead of failing with SQLITE_BUSY.
     m_db->setBusyTimeout(kBusyTimeoutMs);
     m_db->exec("PRAGMA journal_mode=WAL");
-    m_db->exec("PRAGMA foreign_keys=ON");
+    // Off until the schema is known to be this version's, so that another's
+    // tables can be dropped in any order.
+    m_db->exec("PRAGMA foreign_keys=OFF");
     applySchema();
+    resetForeignSchema();
+    m_db->exec("PRAGMA foreign_keys=ON");
     resetIncompatibleState(config.fingerprint, config.jobName);
 }
 
 void StateDatabase::applySchema()
 {
     m_db->exec(k_schema);
+}
+
+void StateDatabase::resetForeignSchema()
+{
+    // Every version keeps its number in this table, so its own columns
+    // must never change.
+    auto storedVersion = getMeta("schema_version");
+    if (storedVersion == std::to_string(kSchemaVersion))
+        return;
+    bool holdsState = storedVersion.has_value();
+    if (!holdsState) {
+        // No manifest: either a brand-new database or one written before
+        // the meta table existed (schema v1, absolute paths).
+        SQLite::Statement q(*m_db,
+            "SELECT EXISTS (SELECT 1 FROM file_states)"
+            " OR EXISTS (SELECT 1 FROM rules)");
+        holdsState = q.executeStep() && q.getColumn(0).getInt() != 0;
+    }
+    if (!holdsState)
+        return;
+
+    // Never try to migrate: wrong state silently corrupts incremental
+    // decisions, while an empty database merely costs one full build. The
+    // tables themselves go, not only their rows: another version's may have
+    // other columns, and CREATE TABLE IF NOT EXISTS would keep those.
+    std::vector<std::string> tables;
+    {
+        SQLite::Statement q(*m_db,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'");
+        while (q.executeStep())
+            tables.push_back(q.getColumn(0).getString());
+    }
+    SQLite::Transaction tx(*m_db);
+    for (const auto& table : tables)
+        m_db->exec("DROP TABLE IF EXISTS \"" + table + "\"");
+    applySchema();
+    tx.commit();
+    m_wasReset = true;
 }
 
 // ── Manifest ──────────────────────────────────────────────────────────────────
@@ -167,35 +209,14 @@ void StateDatabase::setMeta(const std::string& key, const std::string& value)
 void StateDatabase::resetIncompatibleState(const std::string& fingerprint,
     const std::string& jobName)
 {
-    auto storedVersion = getMeta("schema_version");
     const std::string fingerprintKey = jobName.empty() ? "fingerprint" : "fingerprint:" + jobName;
     auto storedFingerprint = getMeta(fingerprintKey);
 
-    bool schemaIncompatible = false;
-    if (!storedVersion.has_value()) {
-        // No manifest: either a brand-new database or one written before
-        // the meta table existed (schema v1, absolute paths). The latter
-        // has rows and must be wiped — its keys won't match this version's.
-        SQLite::Statement q(*m_db,
-            "SELECT EXISTS (SELECT 1 FROM file_states)"
-            " OR EXISTS (SELECT 1 FROM rules)");
-        schemaIncompatible = q.executeStep() && q.getColumn(0).getInt() != 0;
-    } else {
-        schemaIncompatible = *storedVersion != std::to_string(kSchemaVersion);
-    }
     bool fingerprintChanged = !fingerprint.empty() && storedFingerprint.has_value()
         && *storedFingerprint != fingerprint;
 
     SQLite::Transaction tx(*m_db);
-    // Never try to migrate: wrong state silently corrupts incremental
-    // decisions, while an empty database merely costs one full build.
-    if (schemaIncompatible) {
-        m_db->exec("DELETE FROM rule_inputs;"
-                   "DELETE FROM rules;"
-                   "DELETE FROM file_states;"
-                   "DELETE FROM meta;");
-        m_wasReset = true;
-    } else if (fingerprintChanged) {
+    if (fingerprintChanged) {
         // Only this job's rules: every rule name ends in ":<job>", plus a
         // "#…" suffix for derived records. file_states is a pure content
         // cache and stays valid.
@@ -246,9 +267,14 @@ void StateDatabase::forgetJob(const std::string& jobName)
 {
     SQLite::Transaction tx(*m_db);
     deleteJobRules(jobName);
-    SQLite::Statement del(*m_db, "DELETE FROM meta WHERE key = ? OR key LIKE ?");
+    // Not LIKE, which ignores case and takes the _ in a job's name for any
+    // character. A key has no colon of its own: one after the prefix belongs
+    // to a job whose name starts with this one and a colon.
+    SQLite::Statement del(*m_db,
+        "DELETE FROM meta WHERE key = ?1 OR"
+        " (substr(key, 1, length(?2)) = ?2 AND instr(substr(key, length(?2) + 1), ':') = 0)");
     del.bind(1, "fingerprint:" + jobName);
-    del.bind(2, "job:" + jobName + ":%");
+    del.bind(2, "job:" + jobName + ":");
     del.exec();
     tx.commit();
 }
