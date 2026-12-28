@@ -1,11 +1,13 @@
 #include "maketex/ToolFactory.h"
 
+#include "maketex/ITool.h"
 #include "maketex/tools/Bib2glsTool.h"
 #include "maketex/tools/BiberTool.h"
 #include "maketex/tools/BibtexTool.h"
 #include "maketex/tools/HashTriggeredTool.h"
 #include "maketex/tools/MakeglossariesTool.h"
 #include "maketex/tools/MakeindexTool.h"
+#include "maketex/tools/ToolRecipe.h"
 
 #include <utility>
 
@@ -44,7 +46,7 @@ std::unique_ptr<ITool> createTool(ToolKind kind)
     case ToolKind::Makeindex:
         return std::make_unique<MakeindexTool>();
     case ToolKind::Nomencl:
-        return std::make_unique<HashTriggeredTool>(HashTriggeredTool::Recipe {
+        return std::make_unique<HashTriggeredTool>(ToolRecipe {
             .name = "nomencl",
             .kind = InvokerKind::Makeindex,
             .argv = { "makeindex", "$job.nlo", "-s", "nomencl.ist", "-o", "$job.nls",
@@ -59,7 +61,7 @@ std::unique_ptr<ITool> createTool(ToolKind kind)
         // which of those files the engine reads back depends on the document,
         // so outputs stay unknown and every pythontex run is followed by an
         // engine pass.
-        return std::make_unique<HashTriggeredTool>(HashTriggeredTool::Recipe {
+        return std::make_unique<HashTriggeredTool>(ToolRecipe {
             .name = "pythontex",
             .kind = InvokerKind::Pythontex,
             .argv = { "pythontex", "$job" },

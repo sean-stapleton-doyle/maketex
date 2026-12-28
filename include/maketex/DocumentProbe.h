@@ -1,6 +1,6 @@
 #pragma once
 
-#include "maketex/engines/EngineFactory.h"
+#include "maketex/engines/EngineKind.h"
 
 #include <filesystem>
 #include <optional>

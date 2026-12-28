@@ -223,6 +223,7 @@ add_library(maketex STATIC
     src/driver/ToolPass.cpp
     src/driver/ToolWaves.cpp
     src/BuildDriver.cpp
+    src/DriverResult.cpp
     src/engines/EngineFactory.cpp
     src/build/BuildContext.cpp
     src/build/Environment.cpp

@@ -1,4 +1,5 @@
 #include "maketex/FileStateTracker.h"
+#include "maketex/StateDatabase.h"
 
 #include <cerrno>
 #include <chrono>

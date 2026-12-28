@@ -1,6 +1,7 @@
 #include "maketex/build/PreambleFormat.h"
 
 #include "maketex/Blake3Hasher.h"
+#include "maketex/StateDatabase.h"
 #include "test_utils.h"
 
 #include <gtest/gtest.h>

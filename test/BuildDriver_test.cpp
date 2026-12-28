@@ -217,6 +217,7 @@ TEST_F(BuildDriverTest, latexFailureStops)
     EXPECT_FALSE(res.success);
     EXPECT_EQ(res.passes, 1);
     EXPECT_FALSE(res.lastError.empty());
+    EXPECT_EQ(res.failureKind, maketex::FailureKind::EngineFailed);
 }
 
 TEST_F(BuildDriverTest, rerunSignalTrigersSecondPass)
@@ -263,6 +264,7 @@ TEST_F(BuildDriverTest, maxPassesExceededReturnsFailure)
     EXPECT_FALSE(res.success);
     EXPECT_EQ(res.passes, 4);
     EXPECT_FALSE(res.lastError.empty());
+    EXPECT_EQ(res.failureKind, maketex::FailureKind::NotConverged);
 }
 
 TEST_F(BuildDriverTest, nonConvergenceNamesWhatChangedAndKeepsTheLastWarnings)
@@ -690,6 +692,7 @@ TEST_F(BuildDriverTest, toolFailureLeavesTheBuildStale)
         auto res = BuildDriver(engine, m_db, m_hasher, makeInv(), { .tools = { &tool } }).run();
         ASSERT_FALSE(res.success);
         EXPECT_NE(res.lastError.find("fake-tool"), std::string::npos);
+        EXPECT_EQ(res.failureKind, maketex::FailureKind::ToolFailed);
     }
 
     // Nothing changed on disk, but the last build failed: it must rebuild.
@@ -874,6 +877,7 @@ TEST_F(BuildDriverTest, missingToolBinaryIsADiagnosticNotACrash)
 
     ASSERT_FALSE(res.success);
     EXPECT_NE(res.lastError.find("not installed"), std::string::npos) << res.lastError;
+    EXPECT_EQ(res.failureKind, maketex::FailureKind::MissingProgram);
     ASSERT_EQ(res.diagnostics.size(), 1u);
     EXPECT_EQ(res.diagnostics[0].category, "missing-tool");
     EXPECT_EQ(res.diagnostics[0].missingFile, "maketex-no-such-tool-xyz");
@@ -933,6 +937,7 @@ TEST_F(BuildDriverTest, zeroMaxPassesIsAnError)
     auto res = BuildDriver(engine, m_db, m_hasher, makeInv(), { .maxPasses = 0 }).run();
     EXPECT_FALSE(res.success);
     EXPECT_FALSE(res.lastError.empty());
+    EXPECT_EQ(res.failureKind, maketex::FailureKind::InvalidOptions);
 }
 
 TEST_F(BuildDriverTest, observerReceivesPassEvents)

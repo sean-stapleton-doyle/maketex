@@ -40,6 +40,8 @@ void printJsonReport(const BuildResult& result, const BuildOptions& options,
     doc["rerunReasons"] = result.rerunReasons;
     doc["error"] = result.success ? nlohmann::json(nullptr)
                                   : nlohmann::json(result.lastError);
+    doc["errorKind"] = result.success ? nlohmann::json(nullptr)
+                                      : nlohmann::json(failureKindName(result.failureKind));
     doc["document"] = options.texFile.string();
     doc["engine"] = engineKindName(result.engine);
     doc["engineReason"] = result.engineReason.empty() ? nlohmann::json(nullptr)

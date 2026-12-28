@@ -1,6 +1,7 @@
 #include "maketex/Build.h"
 
 #include "maketex/Blake3Hasher.h"
+#include "maketex/BuildDriver.h"
 #include "maketex/DocumentProbe.h"
 #include "maketex/EngineInvocation.h"
 #include "maketex/ITool.h"
@@ -21,6 +22,7 @@
 #include "maketex/build/Publish.h"
 #include "maketex/build/TexSystemRoots.h"
 #include "maketex/engines/EngineFactory.h"
+#include "maketex/tools/HashTriggeredTool.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <sqlite3.h>
@@ -158,6 +160,7 @@ namespace {
         if (auto error = applyDiagnosticPolicy(warnings, context.options.diagnosticPolicy)) {
             result.success = false;
             result.upToDate = false;
+            result.failureKind = FailureKind::DiagnosticPolicy;
             result.lastError = std::move(*error);
             result.published.clear();
         }
@@ -232,6 +235,7 @@ namespace {
     {
         BuildResult result;
         result.engine = engine;
+        result.failureKind = FailureKind::Cancelled;
         result.lastError = "cancelled";
         result.diagnostics.push_back(Diagnostic {
             .severity = Diagnostic::Severity::Error,
@@ -366,6 +370,7 @@ BuildResult runBuild(const BuildOptions& options)
         if (problem) {
             BuildResult refused;
             refused.success = false;
+            refused.failureKind = FailureKind::OutsideProject;
             refused.lastError = *problem;
             refused.diagnostics.push_back(Diagnostic {
                 .severity = Diagnostic::Severity::Error,

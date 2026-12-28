@@ -1,6 +1,8 @@
 #include "maketex/PathList.h"
 #include "maketex/build/Environment.h"
 #include "maketex/build/Fingerprint.h"
+#include "maketex/tools/HashTriggeredTool.h"
+#include "maketex/tools/ToolRecipe.h"
 
 #include <gtest/gtest.h>
 
@@ -12,6 +14,7 @@
 
 using maketex::BuildOptions;
 using maketex::HashTriggeredTool;
+using maketex::ToolRecipe;
 using maketex::ToolWorkingDir;
 using maketex::build::buildFingerprint;
 using maketex::build::EnvLookup;
@@ -135,7 +138,7 @@ TEST(FingerprintTest, reflectsCustomToolDetails)
 {
     const EnvLookup emptyEnv = mapEnv({ });
     BuildOptions o1 { .texFile = "/project/main.tex" };
-    HashTriggeredTool::Recipe recipe {
+    ToolRecipe recipe {
         .name = "svg2pdf",
         .argv = { "inkscape", "{job}.svg" },
         .triggerExtensions = { ".svg" },

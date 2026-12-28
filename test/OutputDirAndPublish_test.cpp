@@ -1,4 +1,5 @@
 #include "maketex/Build.h"
+#include "maketex/StateDatabase.h"
 #include "maketex/build/BuildFileSets.h"
 #include "maketex/build/BuildLock.h"
 #include "maketex/build/EngineMemory.h"
@@ -249,6 +250,7 @@ TEST_F(OutputDirAndPublishTest, aBuildStoppedWhileWaitingForAnotherIsCancelledAn
     EXPECT_EQ(programsRun, 0);
     EXPECT_FALSE(result.success);
     EXPECT_EQ(result.lastError, "cancelled");
+    EXPECT_EQ(result.failureKind, maketex::FailureKind::Cancelled);
     ASSERT_EQ(result.diagnostics.size(), 1u);
     EXPECT_EQ(result.diagnostics[0].category, "cancelled");
     EXPECT_FALSE(fs::exists(outDir / ".maketex.db"));

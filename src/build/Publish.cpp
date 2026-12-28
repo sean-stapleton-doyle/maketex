@@ -3,6 +3,7 @@
 #include "maketex/Build.h"
 #include "maketex/NewFile.h"
 #include "maketex/RegularFile.h"
+#include "maketex/StateDatabase.h"
 #include "maketex/build/TexSystemRoots.h"
 
 #ifdef _WIN32

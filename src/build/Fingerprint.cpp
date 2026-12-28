@@ -1,11 +1,12 @@
 #include "maketex/build/Fingerprint.h"
+#include "maketex/tools/ToolRecipe.h"
 
 namespace maketex::build {
 
 namespace {
 
     void appendCustomTools(std::string& fp,
-        const std::vector<HashTriggeredTool::Recipe>& customTools)
+        const std::vector<ToolRecipe>& customTools)
     {
         for (const auto& c : customTools) {
             fp += ";custom=";

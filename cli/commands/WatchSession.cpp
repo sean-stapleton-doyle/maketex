@@ -381,6 +381,7 @@ void runWatchLoop(const EffectiveOptions& options, IFileWatcher& watcher,
             // Engine not installed, database trouble — surface it like a failed
             // build instead of tearing down the watch session.
             result.success = false;
+            result.failureKind = FailureKind::Environment;
             result.lastError = e.what();
         }
         auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(

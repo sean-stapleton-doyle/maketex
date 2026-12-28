@@ -5,6 +5,7 @@
 #include "maketex/IFileHasher.h"
 #include "maketex/ITool.h"
 #include "maketex/Launch.h"
+#include "maketex/StateDatabase.h"
 #include "maketex/ToolContext.h"
 #include "maketex/ToolInvocation.h"
 #include "maketex/build/BuildFileSets.h"
@@ -317,6 +318,7 @@ void BuildDriver::persistFileStates()
 
 void BuildDriver::recordUnreadable(DriverResult& result, const driver::FileError& error) const
 {
+    result.failureKind = FailureKind::UnreadableFile;
     result.lastError = driver::describe(error, m_inv.texFile.parent_path());
     result.diagnostics = { Diagnostic {
         .severity = Diagnostic::Severity::Error,
@@ -329,6 +331,7 @@ void BuildDriver::recordUnreadable(DriverResult& result, const driver::FileError
 void BuildDriver::recordNotConverged(ConvergenceState& state) const
 {
     auto& result = state.result;
+    result.failureKind = FailureKind::NotConverged;
     result.lastError = std::format("did not converge after {} {}: {}",
         m_maxPasses, m_maxPasses == 1 ? "pass" : "passes", state.pending);
     result.diagnostics = { Diagnostic {
@@ -349,9 +352,11 @@ void BuildDriver::recordToolFailure(DriverResult& result, driver::ToolPassOutcom
         return;
     }
     if (!outcome.failure) {
+        result.failureKind = FailureKind::ToolFailed;
         result.lastError = outcome.failedToolName + " failed";
         return;
     }
+    result.failureKind = driver::failureKindOf(*outcome.failure, FailureKind::ToolFailed);
     result.lastError = driver::failureMessage(outcome.failedToolName, *outcome.failure);
     result.diagnostics = diagnostics::extract(*outcome.failure);
 }
@@ -375,6 +380,7 @@ std::optional<DriverResult> BuildDriver::finishWithoutEnginePass(driver::FileDig
     result.diagnostics = m_db.getRuleDiagnostics(engineRuleName());
     std::ranges::move(tools.diagnostics, std::back_inserter(result.diagnostics));
     if (auto policyError = applyDiagnosticPolicy(result.diagnostics, m_diagnosticPolicy)) {
+        result.failureKind = FailureKind::DiagnosticPolicy;
         result.lastError = std::move(*policyError);
         result.success = false;
         return result;
@@ -435,6 +441,7 @@ bool BuildDriver::finalizeXdv(RuleNode& latexRule,
         .success = xdvRes.success() });
     if (!xdvRes.success()) {
         latexRule.markRan(m_db, false, command);
+        state.result.failureKind = driver::failureKindOf(xdvRes, FailureKind::ToolFailed);
         state.result.lastError = driver::failureMessage("xdvipdfmx", xdvRes);
         state.result.diagnostics = diagnostics::extract(xdvRes);
         return false;
@@ -468,6 +475,7 @@ void BuildDriver::finalizeConverged(const RunResult<EngineInvocation>& engineRes
         // invocation does not skip as "up to date".
         latexRule.markRan(m_db, false, command);
         persistFileStates();
+        state.result.failureKind = FailureKind::DiagnosticPolicy;
         state.result.lastError = std::move(*policyError);
         state.result.success = false;
         return;
@@ -525,6 +533,7 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
 
     if (!engineResult.success()) {
         latexRule.markRan(m_db, false, command);
+        state.result.failureKind = driver::failureKindOf(engineResult, FailureKind::EngineFailed);
         state.result.lastError = driver::failureMessage("latex", engineResult);
         state.result.diagnostics = diagnostics::extract(engineResult, m_sourceResolver);
         return PassStep::Done;
@@ -583,7 +592,7 @@ BuildDriver::PassStep BuildDriver::runPass(int pass,
 DriverResult BuildDriver::run()
 {
     if (m_maxPasses < 1)
-        return DriverResult { .lastError = "max passes must be at least 1" };
+        return DriverResult { .failureKind = FailureKind::InvalidOptions, .lastError = "max passes must be at least 1" };
 
     auto tracker = makeTracker();
     driver::FileDigests digests(m_graph, tracker, m_hasher);

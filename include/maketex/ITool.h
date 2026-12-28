@@ -3,6 +3,7 @@
 #include "maketex/InvokerKind.h"
 #include "maketex/ToolContext.h"
 #include "maketex/ToolInvocation.h"
+#include "maketex/tools/ToolRecipe.h"
 
 #include <filesystem>
 #include <memory>
@@ -22,12 +23,6 @@ struct ToolInput {
     // Set for a derived input: the bytes whose digest stands in for the
     // file's. Unset means "hash the file at path".
     std::optional<std::string> content;
-};
-
-// Which directory an auxiliary tool prefers as its working directory.
-enum class ToolWorkingDir {
-    Output, // outputDir (default; required by bibtex openout_any=p)
-    Source, // the document's directory (so relative ../ paths resolve)
 };
 
 // Auxiliary LaTeX tools (biber, bibtex, makeindex, etc.).

@@ -1,4 +1,5 @@
 #include "maketex/EngineInvocation.h"
+#include "maketex/ITool.h"
 #include "maketex/ReadGuard.h"
 #include "maketex/ToolFactory.h"
 #include "maketex/parsers/AuxParser.h"

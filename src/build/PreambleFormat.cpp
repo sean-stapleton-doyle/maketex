@@ -4,6 +4,7 @@
 
 #include "maketex/NewFile.h"
 #include "maketex/RegularFile.h"
+#include "maketex/StateDatabase.h"
 #include "maketex/parsers/FlsParser.h"
 
 #include <array>
