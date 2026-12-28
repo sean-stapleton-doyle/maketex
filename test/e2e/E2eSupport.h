@@ -24,7 +24,7 @@ protected:
     void SetUp() override
     {
         if (!integration::hasProgram("pdflatex"))
-            GTEST_SKIP() << "not installed: pdflatex";
+            MAKETEX_SKIP_WITHOUT("pdflatex");
         m_sandbox = test_utils::uniqueTempDir("maketex_e2e");
         std::filesystem::create_directories(m_sandbox);
         m_sandbox = std::filesystem::canonical(m_sandbox);

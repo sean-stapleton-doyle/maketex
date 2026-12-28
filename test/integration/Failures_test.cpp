@@ -125,10 +125,10 @@ TEST_P(FailureFixtureTest, reportsTheDocumentedDiagnostic)
     programs.emplace_back(engineKindName(c.engine));
     for (const auto& p : programs)
         if (!hasProgram(p))
-            GTEST_SKIP() << "not installed: " << p;
+            MAKETEX_SKIP_WITHOUT(p);
     for (const auto& f : c.texFiles)
         if (!hasTexFile(f))
-            GTEST_SKIP() << "not installed: " << f;
+            MAKETEX_SKIP_WITHOUT(f);
 
     FixtureCopy fixture("failures/" + c.name);
     auto options = fixture.options();

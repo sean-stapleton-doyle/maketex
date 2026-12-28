@@ -222,7 +222,7 @@ TEST_F(CliTest, customToolRunsOnTriggerAndConverges)
 TEST_F(CliTest, texinputsAndBibinputsResolveConfiguredDirectories)
 {
     if (!maketex::integration::hasProgram("bibtex"))
-        GTEST_SKIP() << "not installed: bibtex";
+        MAKETEX_SKIP_WITHOUT("bibtex");
     auto dir = project("searchpaths");
     write(dir / "shared" / "nested" / "mycustom.sty",
         "\\NeedsTeXFormat{LaTeX2e}\\ProvidesPackage{mycustom}\n"
@@ -349,7 +349,7 @@ TEST_F(CliTest, subfilesChapterDoesNotCauseRootAmbiguity)
 TEST_F(CliTest, nomenclBuiltInToolRunsOnNloFile)
 {
     if (!maketex::integration::hasProgram("makeindex"))
-        GTEST_SKIP() << "not installed: makeindex";
+        MAKETEX_SKIP_WITHOUT("makeindex");
     auto dir = project("nomencl");
     // Minimal nomencl.ist so the test runs even on BasicTeX without nomencl.sty.
     write(dir / "nomencl.ist",
