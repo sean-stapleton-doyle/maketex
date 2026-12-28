@@ -22,12 +22,12 @@ EngineInvocation BuildContext::invocation() const
 
 BuildContext makeBuildContext(const BuildOptions& options, EngineKind engine)
 {
-    auto [engineArguments, jobName] = splitJobName(options.engineArguments);
+    auto [engineArguments, flagJobName] = splitJobName(options.engineArguments);
     BuildContext context {
         .options = options,
         .engine = engine,
         .outDir = options.resolvedOutputDir(),
-        .jobName = options.jobName ? options.jobName : std::move(jobName),
+        .jobName = options.jobName ? options.jobName : flagJobName,
         .env = searchPathEnv(options),
         .systemRoots = texSystemRootsFor(options),
     };
