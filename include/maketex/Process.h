@@ -28,7 +28,8 @@ struct ProcessResult {
 // How long wait() may block, and how a caller can interrupt it.
 struct WaitLimits {
     // Kill the process (SIGTERM, then SIGKILL after a grace period) once it
-    // has run this long. Unset waits indefinitely.
+    // has run this long, whether or not it still has its output open. Unset
+    // waits indefinitely.
     std::optional<std::chrono::milliseconds> timeout;
     // Kill the process when stop is requested — how watch mode's quit
     // interrupts an engine pass.
@@ -88,6 +89,12 @@ public:
 
     // The operating system's id for the process (its pid).
     int id() const noexcept;
+
+    // Kills every process now running, and whatever those started, without
+    // waiting for any to clean up, and lets no more start. For a program
+    // about to exit without unwinding, such as on a second Ctrl-C. Windows
+    // does this by itself when a program ends.
+    static void endAll() noexcept;
 
 private:
     // The platform's handles (a pid and pipe fds on POSIX), defined in

@@ -9,6 +9,7 @@
 //   process_child bytes N         N zero bytes on stdout
 //   process_child stdin           copies stdin to stdout until EOF
 //   process_child sleep MS        sleeps, then exits 0
+//   process_child quiet MS        closes stdout and stderr, then sleeps
 //   process_child args A...       each argument as [A] on its own line
 //   process_child cwd             the working directory
 //   process_child pid             its own process id
@@ -77,6 +78,10 @@ int main(int argc, char* argv[])
     } else if (cmd == "stdin") {
         std::cout << std::cin.rdbuf();
     } else if (cmd == "sleep") {
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::atol(argv[2])));
+    } else if (cmd == "quiet") {
+        std::fclose(stdout);
+        std::fclose(stderr);
         std::this_thread::sleep_for(std::chrono::milliseconds(std::atol(argv[2])));
     } else if (cmd == "args") {
         for (int i = 2; i < argc; ++i)

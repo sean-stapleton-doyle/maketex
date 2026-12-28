@@ -319,6 +319,31 @@ TEST(ProcessTest, stopTokenCancelsTheProcess)
     EXPECT_FALSE(result.timedOut);
 }
 
+TEST(ProcessTest, limitsHoldAfterTheProcessClosesItsOutput)
+{
+    using namespace std::chrono_literals;
+    // The limits must be reached after the output is closed: start the
+    // child once first, as its first start can be slow, and allow a second.
+    EXPECT_EQ(Process(child({ "quiet", "0" })).wait().exitCode, 0);
+    auto start = std::chrono::steady_clock::now();
+    auto late = Process(child({ "quiet", "20000" })).wait({ .timeout = 1s });
+    EXPECT_TRUE(late.timedOut);
+    EXPECT_EQ(late.exitCode, -1);
+
+    std::stop_source stop;
+    std::jthread canceller([&] {
+        std::this_thread::sleep_for(1s);
+        stop.request_stop();
+    });
+    auto stopped = Process(child({ "quiet", "20000" })).wait({ .stop = stop.get_token() });
+    EXPECT_TRUE(stopped.cancelled);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 10s);
+
+    // Without a limit, or within one, its exit is still waited for.
+    EXPECT_EQ(Process(child({ "quiet", "200" })).wait().exitCode, 0);
+    EXPECT_EQ(Process(child({ "quiet", "200" })).wait({ .timeout = 20s }).exitCode, 0);
+}
+
 TEST(ProcessTest, stdinIsNotTheTerminal)
 {
     // Copying stdin from /dev/null (NUL on Windows) ends at once, with no

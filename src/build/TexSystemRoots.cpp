@@ -238,6 +238,7 @@ std::vector<fs::path> resolveTexSystemRoots(
     try {
         ProcessLaunchSpec spec {
             .argv = { kpse->string(), query },
+            .limits = { .timeout = kKpsewhichTimeout },
         };
         auto result = runner ? runner(spec) : runSystemProcess(spec);
         if (result.exitCode != 0)
